@@ -892,6 +892,8 @@
           }
           if (isFloatingSurfaceVisible(mediaContextMenu)) {
             hideMediaContextMenu();
+            // Fullscreen media owns this history entry; its menu has none.
+            if (!imageViewer.classList.contains('hidden')) mediaViewerController?.closeMediaViewerFromHistory?.();
             return;
           }
           if (!imageViewer.classList.contains('hidden')) {

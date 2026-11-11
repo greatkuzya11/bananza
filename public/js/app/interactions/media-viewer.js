@@ -54,6 +54,10 @@ function createMediaViewer(options = {}) {
   const actions = objectOrDefault(opts.actions);
   const config = objectOrDefault(opts.config || root.config);
   const deps = { window: win, document: doc, history: win.history, location: win.location, Image: win.Image, Element: win.Element, HTMLElement: win.HTMLElement, imageViewer: dom.imageViewer, ivStrip: dom.ivStrip, messagesEl: dom.messagesEl, currentChatId: getter(() => state.getCurrentChatId?.() || null), MESSAGE_CACHE_LIMIT: config.MESSAGE_CACHE_LIMIT ?? 800, api: opts.api || actions.api || (() => Promise.resolve({})), esc: opts.esc || ((value) => String(value == null ? '' : value)), getAttachmentPreviewUrl: actions.getAttachmentPreviewUrl || (() => ''), getAttachmentPosterUrl: actions.getAttachmentPosterUrl || (() => ''), ensureAttachmentPoster: actions.ensureAttachmentPoster || (() => Promise.resolve('')), markAttachmentPosterAvailable: actions.markAttachmentPosterAvailable || function noop() {}, applyPosterToVideoElement: actions.applyPosterToVideoElement || function noop() {}, closeMobileComposerTransientUi: actions.closeMobileComposerTransientUi || function noop() {}, dismissMobileComposer: actions.dismissMobileComposer || function noop() {}, isMobileLayoutViewport: actions.isMobileLayoutViewport || (() => false), scheduleMobileViewportRecovery: actions.scheduleMobileViewportRecovery || function noop() {}, isGroupLikeCurrentChat: actions.isGroupLikeCurrentChat || (() => false), openAvatarUserMenu: actions.openAvatarUserMenu || function noop() {} };
+  deps.contextMenus = getter(() => opts.getContextMenus?.());
+  deps.createMessageEl = actions.createMessageEl || (() => null);
+  deps.jumpToMessage = actions.jumpToMessage || (() => Promise.resolve(false));
+  deps.MEDIA_CONTEXT_LONG_PRESS_MS = config.MEDIA_CONTEXT_LONG_PRESS_MS ?? 500;
   const scope = createLegacyScope(deps, win);
   with (scope) {
 // MEDIA VIEWER
@@ -65,6 +69,8 @@ const GALLERY_LOADING_TEXT = '\u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u
 const GALLERY_FIRST_TEXT = '\u042d\u0442\u043e \u043f\u0435\u0440\u0432\u043e\u0435 \u043c\u0435\u0434\u0438\u0430';
 const GALLERY_LAST_TEXT = '\u042d\u0442\u043e \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0435 \u043c\u0435\u0434\u0438\u0430';
 const GALLERY_LOAD_ERROR_TEXT = '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c. \u041f\u043e\u043f\u0440\u043e\u0431\u0443\u0439\u0442\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437';
+let viewerContextPressTimer = null;
+let viewerContextTouchConsumed = false;
 let galleryItems = []; // { id, chatId, src, type, fileName, fileMime, fileSize, posterSrc, message }
 let galleryIndex = 0;
 let gallerySourceChatId = 0;
@@ -773,6 +779,10 @@ function openImageViewer(src, options = {}) { openMediaViewer(src, 'image', opti
 function closeMediaViewer() {
   if (imageViewer.classList.contains('hidden')) return;
   gallerySessionId += 1;
+  clearTimeout(viewerContextPressTimer);
+  if (contextMenus?.getMediaContextMenuState()?.context?.fromMediaViewer) {
+    contextMenus.hideMediaContextMenu({ immediate: true });
+  }
   ivClearZoomTransition();
   mediaViewerSuppressClickUntil = 0;
   resetImageViewerCloseVisibility();
@@ -854,9 +864,83 @@ async function galleryNav(dir) {
 
 // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
 
+function showViewerContextMenu(target, x, y, source) {
+  const item = galleryItems[galleryIndex];
+  const slide = target?.closest?.('.iv-slide');
+  if (imageViewer.classList.contains('hidden') || slide !== getGallerySlideElement() || !item?.message) return false;
+  const row = messagesEl.querySelector(`.msg-row[data-msg-id="${Number(item.id)}"]`)
+    || createMessageEl(item.message);
+  const context = contextMenus?.getMessageMediaContext(row, slide, item.message);
+  if (!context) return false;
+  context.fromMediaViewer = true;
+  context.beforeMessageAction = async (action, activeContext) => {
+    // Finish the viewer's history.back before opening another modal or chat.
+    const closed = ivHistoryPushed
+      ? new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }))
+      : Promise.resolve();
+    closeMediaViewer();
+    await closed;
+    if (action !== 'forward' && !activeContext.row?.isConnected) {
+      if (!await jumpToMessage(item.message)) return false;
+      activeContext.row = messagesEl.querySelector(`.msg-row[data-msg-id="${Number(item.id)}"]`);
+      if (!activeContext.row) return false;
+    }
+    return true;
+  };
+  resetImageViewerTouchState();
+  setGalleryStripPosition(false);
+  ivApplyTransform();
+  mediaViewerSuppressClickUntil = Date.now() + 900;
+  contextMenus.showMediaContextMenuForContext(context, { target: slide, x, y, source });
+  return true;
+}
+
+function bindViewerContextMenu() {
+  let start = null;
+  const cancelPress = () => { clearTimeout(viewerContextPressTimer); start = null; };
+  imageViewer.addEventListener('contextmenu', (event) => {
+    cancelPress();
+    if (showViewerContextMenu(event.target, event.clientX, event.clientY, 'contextmenu')) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  });
+  imageViewer.addEventListener('touchstart', (event) => {
+    cancelPress();
+    viewerContextTouchConsumed = false;
+    if (event.touches.length !== 1 || !event.target.closest('.iv-slide')) return;
+    const touch = event.touches[0];
+    const video = event.target.closest('video');
+    // Keep the native video control bar's touch handling.
+    if (video && touch.clientY >= video.getBoundingClientRect().bottom - 52) return;
+    start = { x: touch.clientX, y: touch.clientY };
+    viewerContextPressTimer = setTimeout(() => {
+      if (!start) return;
+      viewerContextTouchConsumed = showViewerContextMenu(event.target, start.x, start.y, 'long-press');
+      start = null;
+    }, MEDIA_CONTEXT_LONG_PRESS_MS);
+  }, { capture: true, passive: true });
+  imageViewer.addEventListener('touchmove', (event) => {
+    if (start && (event.touches.length !== 1
+      || Math.hypot(event.touches[0].clientX - start.x, event.touches[0].clientY - start.y) > 10)) cancelPress();
+    if (viewerContextTouchConsumed) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, { capture: true, passive: false });
+  const endPress = (event) => {
+    cancelPress();
+    if (!viewerContextTouchConsumed) return;
+    viewerContextTouchConsumed = false;
+    mediaViewerSuppressClickUntil = Date.now() + 900;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  imageViewer.addEventListener('touchend', endPress, { capture: true, passive: false });
+  imageViewer.addEventListener('touchcancel', endPress, { capture: true, passive: false });
+}
+
 function bindEvents() {
   if (bindEvents.__bound) return;
   bindEvents.__bound = true;
+  bindViewerContextMenu();
   // A fresh gesture after dismissal is intentional, not its compatibility click.
   const allowNewGestureAfterClose = () => {
     if (imageViewer.classList.contains('hidden')) mediaViewerFollowupClickSuppressUntil = 0;
@@ -894,6 +978,14 @@ function bindEvents() {
     });  
     document.addEventListener('keydown', (e) => {  
       if (imageViewer.classList.contains('hidden')) return;  
+      if (contextMenus?.getMediaContextMenuState()?.context?.fromMediaViewer) {
+        if (e.key === 'Escape') {
+          contextMenus.hideMediaContextMenu({ immediate: true });
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
       if (e.key === 'ArrowLeft') galleryNav(-1);  
       else if (e.key === 'ArrowRight') galleryNav(1);  
       else if (e.key === 'Escape') closeMediaViewer();  

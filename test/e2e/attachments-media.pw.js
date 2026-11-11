@@ -508,3 +508,70 @@ test('single image previews fill the bubble and stay within the visible message 
   await checkLayout();
   await expect.poll(() => page.locator('#messages').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
 });
+
+test('fullscreen media offers the chat context menu for the current attachment', async ({ page }, testInfo) => {
+  await registerViaUi(page, makeUser('pwviewmenu'));
+  await openPrivateChat(page, getContext().bobUser.displayName);
+  await page.locator('#fileInputGallery').setInputFiles([
+    { name: 'menu-first.png', mimeType: 'image/png', buffer: PNG_BYTES },
+    { name: 'menu-second.png', mimeType: 'image/png', buffer: PNG_BYTES },
+  ]);
+  const caption = `Viewer menu ${Date.now()}`;
+  await page.locator('#msgInput').fill(caption);
+  await page.locator('#sendBtn').click();
+  const row = messageRowByText(page, caption);
+  await expect(row).not.toHaveAttribute('data-outbox', '1');
+  const second = row.locator('.msg-album-tile').nth(1);
+  await expect(second).toBeVisible();
+  const menu = page.locator('#mediaContextMenu');
+  const openContext = async (target) => {
+    if (isDesktopProject(testInfo)) {
+      await target.click({ button: 'right' });
+    } else {
+      const box = await target.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+      await expect(menu).toHaveClass(/is-open/);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    }
+    await expect(menu).toHaveClass(/is-open/);
+  };
+  const menuActions = () => menu.locator('[data-media-action]').evaluateAll(buttons => buttons.map(button => button.dataset.mediaAction));
+  await second.click({ button: 'right' });
+  await expect(menu).toHaveClass(/is-open/);
+  const expectedActions = await menuActions();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  // The chat long-press guard intentionally suppresses its compatibility click.
+  await page.waitForTimeout(950);
+  await second.click();
+  const viewer = page.locator('#imageViewer');
+  await expect(viewer).toBeVisible();
+  const slide = viewer.locator('.iv-slide').nth(1);
+  await openContext(slide);
+  expect(await menuActions()).toEqual(expectedActions);
+  await expect(menu).toContainText('menu-second.png');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(viewer).toBeVisible();
+  await openContext(slide);
+  const downloadEvent = page.waitForEvent('download');
+  await menu.locator('[data-media-action="save-media"]').click();
+  expect((await downloadEvent).suggestedFilename()).toBe('menu-second.png');
+  await expect(viewer).toBeVisible();
+  if (!isDesktopProject(testInfo)) {
+    await openContext(slide);
+    await page.goBack();
+    await expect(menu).toBeHidden();
+    await expect(viewer).toBeHidden();
+    await second.click();
+    await expect(viewer).toBeVisible();
+  }
+  // Buffered gallery messages can outlive the rendered chat row.
+  await row.evaluate(element => element.remove());
+  await openContext(slide);
+  await menu.locator('[data-media-action="forward"]').click();
+  await expect(viewer).toBeHidden();
+  await expect(page.locator('#forwardMessageModal')).toBeVisible();
+});

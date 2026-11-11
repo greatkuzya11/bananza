@@ -136,6 +136,7 @@
         },
       });
       mediaViewerController = mediaViewerFactory({
+        getContextMenus: () => contextMenusController,
         window,
         document,
         dom: appDom,
@@ -148,6 +149,8 @@
         },
         actions: {
           getAttachmentPreviewUrl: (source) => getAttachmentPreviewUrl(source),
+          createMessageEl: (message) => createMessageEl(message),
+          jumpToMessage: (message) => searchController.jumpToSearchResult(message),
           getAttachmentPosterUrl: (source) => getAttachmentPosterUrl(source),
           ensureAttachmentPoster: (source, options = {}) => ensureAttachmentPoster(source, options),
           markAttachmentPosterAvailable: (message) => markAttachmentPosterAvailable(message),

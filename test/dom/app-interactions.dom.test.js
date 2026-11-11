@@ -264,15 +264,23 @@ function createControllers(dom, overrides = {}) {
     },
   });
   const mediaViewer = window.BananzaApp.interactions.mediaViewer.createMediaViewer({
+    getContextMenus: () => contextMenus,
     window,
     document,
     dom: domRefs,
     state,
-    config: window.BananzaApp.config,
+    config: { ...window.BananzaApp.config, MEDIA_CONTEXT_LONG_PRESS_MS: 20 },
     api,
     esc: window.BananzaApp.formatters.esc,
     actions: {
       getAttachmentPreviewUrl: (source) => source?.client_file_url || (source?.file_stored ? `/uploads/${source.file_stored}/preview` : ''),
+      createMessageEl: (message) => {
+        const row = createRow(dom, { id: message.id, media: message.file_type });
+        row.__messageData = message;
+        row.remove();
+        return row;
+      },
+      jumpToMessage: async (message) => { createRow(dom, { id: message.id, media: message.file_type }); return true; },
       getAttachmentPosterUrl: () => '',
       ensureAttachmentPoster: () => Promise.resolve(''),
       markAttachmentPosterAvailable() {},
@@ -648,4 +656,105 @@ test('full app bridge keeps media viewer testing API compatible', async (t) => {
   BananzaAppBridge.__testing.closeMediaViewer();
   await wait(dom.window, 20);
   assert.equal(document.getElementById('imageViewer').classList.contains('hidden'), true);
+});
+
+test('fullscreen media reuses chat menu for the selected album attachment and exits for reply', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  const { document } = window;
+  const { mediaViewer, contextMenus, calls } = createControllers(dom);
+  const row = createRow(dom, { id: 601, media: 'image' });
+  row.__messageData.attachments = [
+    { file_id: 1, file_type: 'image', file_stored: 'first.png', file_name: 'first.png' },
+    { file_id: 2, file_type: 'image', file_stored: 'second.png', file_name: 'second.png' },
+  ];
+  const image = row.querySelector('.msg-image');
+  image.dataset.attachmentIndex = '1';
+  contextMenus.showMediaContextMenuForRow(row, image);
+  const menu = document.getElementById('mediaContextMenu');
+  const actions = () => Array.from(menu.querySelectorAll('[data-media-action]'), el => el.dataset.mediaAction);
+  const chatActions = actions();
+  contextMenus.hideMediaContextMenu({ immediate: true });
+  mediaViewer.bindEvents();
+  mediaViewer.openImageViewer('/uploads/second.png/preview');
+  const openMenu = () => mediaViewer.getGallerySlideElement().dispatchEvent(new window.MouseEvent('contextmenu', {
+    bubbles: true, cancelable: true, clientX: 120, clientY: 120,
+  }));
+  assert.equal(openMenu(), false);
+  assert.deepEqual(actions(), chatActions);
+  assert.equal(contextMenus.getMediaContextMenuState().context.downloadUrl, '/uploads/second.png');
+  assert.equal(contextMenus.getMediaContextMenuState().context.msg.file_id, 2);
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  assert.equal(mediaViewer.getMediaViewerState().galleryIndex, 1);
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(contextMenus.getMediaContextMenuState(), null);
+  assert.equal(document.getElementById('imageViewer').classList.contains('hidden'), false);
+  openMenu();
+  await contextMenus.handleMediaContextMenuAction('copy-link', contextMenus.getMediaContextMenuState().context);
+  assert.equal(document.getElementById('imageViewer').classList.contains('hidden'), false);
+  openMenu();
+  await contextMenus.handleMediaContextMenuAction('reply', contextMenus.getMediaContextMenuState().context);
+  assert.ok(calls.some(call => call.action === 'reply'));
+  assert.equal(document.getElementById('imageViewer').classList.contains('hidden'), true);
+});
+
+test('fullscreen long press consumes release and cancels on swipe, pinch or close', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  const { mediaViewer, contextMenus } = createControllers(dom);
+  createRow(dom, { id: 602, media: 'image' });
+  mediaViewer.bindEvents();
+  mediaViewer.openImageViewer('/uploads/photo.png/preview');
+  const slide = mediaViewer.getGallerySlideElement();
+  const touch = (type, points) => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    const touches = points.map(([x, y], identifier) => ({ identifier, clientX: x, clientY: y }));
+    Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: touches.length ? touches : [{ identifier: 0, clientX: 100, clientY: 100 }] } });
+    slide.dispatchEvent(event);
+    return event;
+  };
+  touch('touchstart', [[100, 100]]);
+  await wait(window, 35);
+  assert.ok(contextMenus.getMediaContextMenuState()?.context.fromMediaViewer);
+  assert.equal(touch('touchend', []).defaultPrevented, true);
+  assert.equal(mediaViewer.getMediaViewerState().scale, 1);
+  contextMenus.hideMediaContextMenu({ immediate: true });
+  touch('touchstart', [[100, 100]]);
+  touch('touchmove', [[140, 100]]);
+  await wait(window, 35);
+  assert.equal(contextMenus.getMediaContextMenuState(), null);
+  touch('touchend', []);
+  touch('touchstart', [[100, 100]]);
+  touch('touchstart', [[100, 100], [200, 100]]);
+  await wait(window, 35);
+  assert.equal(contextMenus.getMediaContextMenuState(), null);
+  touch('touchend', []);
+  touch('touchstart', [[100, 100]]);
+  mediaViewer.closeMediaViewer();
+  await wait(window, 35);
+  assert.equal(contextMenus.getMediaContextMenuState(), null);
+});
+
+test('fullscreen video menu uses video actions and reloads a missing row for message actions', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  const { document } = window;
+  const { mediaViewer, contextMenus, calls } = createControllers(dom);
+  const row = createRow(dom, { id: 603, media: 'video' });
+  mediaViewer.bindEvents();
+  mediaViewer.openMediaViewer('/uploads/clip.mp4/preview', 'video');
+  row.remove();
+  const video = mediaViewer.getGalleryVideoElement();
+  video.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  const context = contextMenus.getMediaContextMenuState().context;
+  assert.equal(context.mediaKind, 'video');
+  assert.equal(context.filename, 'clip.mp4');
+  assert.equal(context.row.isConnected, false);
+  assert.equal(document.querySelector('[data-media-action="copy-image"]'), null);
+  await contextMenus.handleMediaContextMenuAction('edit', context);
+  assert.ok(calls.some(call => call.action === 'edit'));
+  assert.equal(context.row.isConnected, true);
 });

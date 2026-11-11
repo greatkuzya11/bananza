@@ -137,12 +137,12 @@ function getAbsoluteMessageMediaUrl(url) {
   }
 }
 
-function getMessageMediaContext(row, target) {
+function getMessageMediaContext(row, target, attachment = null) {
   const message = row?.__messageData || {};
   const index = target?.closest?.('[data-attachment-index]')?.dataset.attachmentIndex;
-  const msg = index != null && message.attachments?.[Number(index)]
-    ? { ...message, ...message.attachments[Number(index)] } : message;
-  const mediaTarget = getMessageMediaContextTarget(target);
+  const msg = attachment || (index != null && message.attachments?.[Number(index)]
+    ? { ...message, ...message.attachments[Number(index)] } : message);
+  const mediaTarget = attachment ? target : getMessageMediaContextTarget(target);
   if (!row || !mediaTarget || row.dataset.outbox === '1' || row.querySelector('.msg-deleted')) return null;
   let mediaKind = 'file';
   if (mediaTarget.closest('.video-note-stage') || msg.is_video_note) mediaKind = 'video-note';
@@ -438,7 +438,7 @@ function showMediaContextMenuForContext(context, { row = null, target = null, x 
   if (!context || !mediaContextMenu || !mediaContextMenuBackdrop) return;
   const messageId = Number(context.msg?.id || row?.dataset?.msgId || 0);
   const contextKey = String(context.mediaContextKey || `${messageId}:${context.absoluteUrl || ''}`);
-  if (isFloatingSurfaceVisible(mediaContextMenu) && mediaContextMenuState?.contextKey === contextKey) {
+  if (isFloatingSurfaceVisible(mediaContextMenu) && !mediaContextMenu.classList.contains('is-closing') && mediaContextMenuState?.contextKey === contextKey) {
     return;
   }
   hideMediaContextMenu({ immediate: true });
@@ -523,6 +523,15 @@ function showMediaContextMenuForRow(row, target, { x = null, y = null, source = 
 
 async function handleMediaContextMenuAction(action, context) {
   if (!context || !action) return;
+  if (context.beforeMessageAction && ['reply', 'forward', 'edit', 'toggle-pin', 'react'].includes(action)) {
+    hideMediaContextMenu({ immediate: true });
+    try {
+      if (await context.beforeMessageAction(action, context) === false) return;
+    } catch (error) {
+      showCenterToast(error?.message || 'Action failed');
+      return;
+    }
+  }
   const keepComposerFocus = Boolean(reactionPickerKeepKeyboard || mediaContextMenuState?.keyboardAttached || isMobileComposerKeyboardOpen());
   if (action === 'react') {
     hideMediaContextMenu();
