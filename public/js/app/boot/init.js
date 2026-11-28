@@ -142,6 +142,14 @@
           return;
         }
     
+        // Upgrade pre-session tokens to revocable sessions and refresh the media cookie
+        // before the WebSocket connects with the token.
+        try {
+          syncCoreStateToRuntime();
+          await authService.ensureServerSession?.();
+          syncCoreStateFromRuntime();
+        } catch {}
+
         // Update UI
         perf?.mark?.('bananza:post-auth-ui-start');
         updateCurrentUserFooter();

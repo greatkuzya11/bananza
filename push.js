@@ -308,19 +308,20 @@ function createPushFeature({ app, db, auth, rateLimit }) {
     return getSettings(userId);
   }
 
-  function saveSubscription(userId, subscription, userAgent) {
+  function saveSubscription(userId, subscription, userAgent, sessionId = null) {
     db.prepare(`
-      INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at, last_error, disabled_at)
-      VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'), NULL, NULL)
+      INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, session_id, created_at, updated_at, last_error, disabled_at)
+      VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), NULL, NULL)
       ON CONFLICT(endpoint) DO UPDATE SET
         user_id=excluded.user_id,
         p256dh=excluded.p256dh,
         auth=excluded.auth,
         user_agent=excluded.user_agent,
+        session_id=excluded.session_id,
         updated_at=datetime('now'),
         last_error=NULL,
         disabled_at=NULL
-    `).run(userId, subscription.endpoint, subscription.p256dh, subscription.auth, userAgent || null);
+    `).run(userId, subscription.endpoint, subscription.p256dh, subscription.auth, userAgent || null, sessionId || null);
   }
 
   function disableEndpoint(endpoint, reason = 'disabled') {
@@ -562,7 +563,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
     if (!isConfigured) return res.status(503).json({ error: 'Push server keys are not configured' });
     const subscription = validateSubscription(req.body?.subscription || req.body);
     if (!subscription) return res.status(400).json({ error: 'Invalid push subscription' });
-    saveSubscription(req.user.id, subscription, req.headers['user-agent']);
+    saveSubscription(req.user.id, subscription, req.headers['user-agent'], req.authSessionId || null);
     const settings = saveSettings(req.user.id, { ...getSettings(req.user.id), push_enabled: true });
     res.json({ ok: true, settings, active_subscriptions: activeSubscriptionsStmt.all(req.user.id).length });
   });

@@ -212,6 +212,158 @@
       syncApiTokenLifetimeControls();
     }
 
+    function escapeHtml(value) {
+      return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function setDevicesStatus(message, type = '') {
+      const el = byId('devicesStatus');
+      if (!el) return;
+      el.textContent = message || '';
+      el.classList.toggle('is-error', type === 'error');
+      el.classList.toggle('is-success', type === 'success');
+      el.classList.toggle('is-pending', type === 'pending');
+    }
+
+    // Server timestamps are SQLite UTC strings ("YYYY-MM-DD HH:MM:SS").
+    function formatSessionTime(value) {
+      if (!value) return '';
+      const text = String(value);
+      const iso = /[zZ]$|[+-]\d\d:?\d\d$/.test(text) ? text : `${text.replace(' ', 'T')}Z`;
+      const date = new Date(iso);
+      return Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
+    }
+
+    function sessionTitle(session) {
+      if (session.kind === 'api') return session.label || tx('API tokens');
+      if (session.kind === 'android' && !session.os) return tx('Android app');
+      const parts = [session.browser, session.os].filter(Boolean);
+      return parts.length ? parts.join(' · ') : tx('Unknown device');
+    }
+
+    function renderSessionItem(session) {
+      const meta = [];
+      if (session.last_seen_at) meta.push(tx('Last active {time}', { time: formatSessionTime(session.last_seen_at) }));
+      if (session.kind === 'api') {
+        meta.push(session.expires_at
+          ? tx('Expires {time}', { time: formatSessionTime(session.expires_at) })
+          : tx('Never expires'));
+      } else if (session.created_at) {
+        meta.push(tx('Signed in {time}', { time: formatSessionTime(session.created_at) }));
+      }
+      if (session.ip) meta.push(tx('IP {ip}', { ip: session.ip }));
+      const actionLabel = session.current
+        ? tx('Sign out')
+        : (session.kind === 'api' ? tx('Revoke token') : tx('End session'));
+      const badge = session.current
+        ? `<span class="devices-item-badge">${escapeHtml(tx('This device'))}</span>`
+        : '';
+      return `
+        <div class="devices-item${session.current ? ' is-current' : ''}" data-session-id="${escapeHtml(session.id)}">
+          <div class="devices-item-main">
+            <div class="devices-item-title">${escapeHtml(sessionTitle(session))}${badge}</div>
+            <div class="devices-item-meta">${escapeHtml(meta.join(' · '))}</div>
+          </div>
+          <button type="button" class="devices-item-action" data-session-action="revoke" data-session-id="${escapeHtml(session.id)}" data-session-kind="${escapeHtml(session.kind)}" data-session-current="${session.current ? '1' : '0'}">${escapeHtml(actionLabel)}</button>
+        </div>`;
+    }
+
+    function renderDevices(data, { loading = false } = {}) {
+      const sessionList = byId('devicesSessionList');
+      const apiList = byId('devicesApiTokenList');
+      const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
+      const apiTokens = Array.isArray(data?.api_tokens) ? data.api_tokens : [];
+      if (sessionList) {
+        sessionList.innerHTML = sessions.length || loading
+          ? sessions.map(renderSessionItem).join('')
+          : `<div class="devices-empty">${escapeHtml(tx('Unknown device'))}</div>`;
+      }
+      if (apiList) {
+        apiList.innerHTML = apiTokens.length || loading
+          ? apiTokens.map(renderSessionItem).join('')
+          : `<div class="devices-empty">${escapeHtml(tx('No active API tokens'))}</div>`;
+      }
+      const revokeOthers = byId('devicesRevokeOthersBtn');
+      if (revokeOthers) revokeOthers.disabled = loading || (!sessions.some((session) => !session.current) && !apiTokens.length);
+    }
+
+    async function loadDevices() {
+      if (!api) return;
+      setDevicesStatus(tx('Loading devices...'), 'pending');
+      try {
+        const data = await api('/api/auth/sessions');
+        if (!data) return;
+        renderDevices(data);
+        setDevicesStatus('');
+      } catch (error) {
+        setDevicesStatus(error?.message || tx('Could not load devices'), 'error');
+      }
+    }
+
+    async function confirmAction(message) {
+      if (win.BananzaDialogs?.confirm) return win.BananzaDialogs.confirm(message);
+      return typeof win.confirm === 'function' ? win.confirm(message) : true;
+    }
+
+    function signOutLocally() {
+      if (typeof actions.logout === 'function') actions.logout({ notifyServer: false });
+      else win.location.href = '/login.html';
+    }
+
+    async function revokeDeviceSession(button) {
+      const sessionId = button?.dataset?.sessionId;
+      if (!sessionId || !api) return;
+      const isCurrent = button.dataset.sessionCurrent === '1';
+      const isApi = button.dataset.sessionKind === 'api';
+      const question = isApi
+        ? tx('Revoke this API token? Clients using it will lose access.')
+        : tx('End this session? The device will be signed out.');
+      if (!(await confirmAction(question))) return;
+      button.disabled = true;
+      try {
+        await api(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+        if (isCurrent) {
+          signOutLocally();
+          return;
+        }
+        await loadDevices();
+        setDevicesStatus(tx('Session ended'), 'success');
+      } catch (error) {
+        button.disabled = false;
+        setDevicesStatus(error?.message || tx('Could not end session'), 'error');
+      }
+    }
+
+    async function revokeOtherSessions() {
+      if (!api) return;
+      if (!(await confirmAction(tx('End all other sessions? Those devices will be signed out.')))) return;
+      const button = byId('devicesRevokeOthersBtn');
+      if (button) button.disabled = true;
+      try {
+        const data = await api('/api/auth/sessions/revoke-others', { method: 'POST' });
+        if (data?.current_revoked) {
+          signOutLocally();
+          return;
+        }
+        await loadDevices();
+        setDevicesStatus(tx('Other sessions ended: {count}', { count: Number(data?.revoked || 0) }), 'success');
+      } catch (error) {
+        if (button) button.disabled = false;
+        setDevicesStatus(error?.message || tx('Could not end session'), 'error');
+      }
+    }
+
+    function openDevicesModal() {
+      openModal('devicesModal', { replaceStack: getTopModal()?.id !== 'settingsModal' });
+      renderDevices({ sessions: [], api_tokens: [] }, { loading: true });
+      loadDevices();
+    }
+
     function openLanguageSettingsModal() {
       openModal('languageSettingsModal', { replaceStack: getTopModal()?.id !== 'settingsModal' });
       ui.renderLanguagePicker?.();
@@ -314,6 +466,14 @@
       byId('settingsSoundsPanel')?.addEventListener('click', openSoundSettingsModal);
       byId('settingsLanguagePanel')?.addEventListener('click', openLanguageSettingsModal);
       byId('settingsApiTokensPanel')?.addEventListener('click', openApiTokensModal);
+      byId('settingsDevicesPanel')?.addEventListener('click', openDevicesModal);
+      byId('devicesRevokeOthersBtn')?.addEventListener('click', revokeOtherSessions);
+      ['devicesSessionList', 'devicesApiTokenList'].forEach((id) => {
+        byId(id)?.addEventListener('click', (event) => {
+          const button = event.target?.closest?.('[data-session-action="revoke"]');
+          if (button) revokeDeviceSession(button);
+        });
+      });
       byId('apiTokenLifetimePreset')?.addEventListener('change', () => {
         clearApiTokenResult();
         syncApiTokenLifetimeControls();
@@ -398,6 +558,7 @@
       openAnimationSettingsModal,
       openMobileFontSettingsModal,
       openApiTokensModal,
+      openDevicesModal,
       openWeatherSettingsModal,
       openMapSettingsModal,
       openNotificationSettingsModal,

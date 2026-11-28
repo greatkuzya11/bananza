@@ -12,6 +12,7 @@
       handleMessage: null,
       onOpen: null,
       onBlocked: null,
+      onSessionRevoked: null,
       onStateChange: null,
     };
 
@@ -84,6 +85,10 @@
         if (getSocket() === socket) setSocket(null);
         if (event.code === 4003) {
           hooks.onBlocked?.(event);
+          return;
+        }
+        if (event.code === 4001) {
+          hooks.onSessionRevoked?.(event);
           return;
         }
         if (!hooks.getToken?.()) return;

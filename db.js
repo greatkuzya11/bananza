@@ -1034,4 +1034,39 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_folder_pins_folder_order ON chat_folder_pins(folder_id, pin_order);
 `);
 
+// Auth sessions: every issued JWT carries a session id (sid) that can be revoked.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS user_sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'web' CHECK(kind IN ('web','android','api')),
+    label TEXT DEFAULT NULL,
+    user_agent TEXT DEFAULT NULL,
+    ip TEXT DEFAULT NULL,
+    created_at TEXT DEFAULT (datetime('now')),
+    last_seen_at TEXT DEFAULT (datetime('now')),
+    expires_at TEXT DEFAULT NULL,
+    revoked_at TEXT DEFAULT NULL,
+    revoked_reason TEXT DEFAULT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked_at);
+  CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at);
+`);
+try {
+  db.prepare("SELECT sessions_valid_after FROM users LIMIT 1").get();
+} catch {
+  db.exec("ALTER TABLE users ADD COLUMN sessions_valid_after INTEGER DEFAULT 0");
+}
+try {
+  db.prepare("SELECT session_id FROM push_subscriptions LIMIT 1").get();
+} catch {
+  db.exec("ALTER TABLE push_subscriptions ADD COLUMN session_id TEXT DEFAULT NULL");
+}
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_push_subscriptions_session ON push_subscriptions(session_id);
+  CREATE INDEX IF NOT EXISTS idx_files_stored_name ON files(stored_name);
+  CREATE INDEX IF NOT EXISTS idx_messages_file ON messages(file_id) WHERE file_id IS NOT NULL;
+`);
+
 module.exports = db;

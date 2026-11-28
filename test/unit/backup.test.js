@@ -19,6 +19,7 @@ const {
   applyRestoreSession,
   assertSafeExternalRestoreTarget,
   patchRecoveryAdmin,
+  invalidateRestoredSessions,
   validateArchiveEntryPath,
 } = require('../../backup');
 
@@ -547,6 +548,95 @@ test('backup restores local image settings and generated uploads while declaring
     assert.equal(fs.readFileSync(path.join(uploadsDir, 'ai-local-image.png')).toString('hex'), '89504e470d0a1a0a');
   } finally {
     db?.close();
+    if (session) fs.rmSync(session.sessionRoot, { recursive: true, force: true });
+    if (backup) await backup.cleanup().catch(() => {});
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('invalidateRestoredSessions upgrades legacy databases and invalidates tokens', () => {
+  const tempDir = makeTempDir();
+  try {
+    const dbPath = path.join(tempDir, 'bananza.db');
+    createRestoreDatabase(dbPath);
+    const now = new Date('2026-11-28T12:00:00Z');
+    const result = invalidateRestoredSessions({ dbPath, now });
+    assert.equal(result.revoked_sessions, 0);
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      const row = db.prepare('SELECT sessions_valid_after FROM users LIMIT 1').get();
+      assert.equal(row.sessions_valid_after, Math.floor(now.getTime() / 1000));
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('restore revokes every stored login session and keeps the database valid', async () => {
+  const tempDir = makeTempDir();
+  const uploadsDir = path.join(tempDir, 'uploads');
+  let db = null;
+  let backup = null;
+  let session = null;
+  try {
+    const dbPath = path.join(tempDir, 'bananza.db');
+    createRestoreDatabase(dbPath);
+    const seed = new Database(dbPath);
+    seed.exec(`
+      ALTER TABLE users ADD COLUMN sessions_valid_after INTEGER DEFAULT 0;
+      CREATE TABLE user_sessions (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'web',
+        label TEXT DEFAULT NULL,
+        user_agent TEXT DEFAULT NULL,
+        ip TEXT DEFAULT NULL,
+        created_at TEXT DEFAULT (datetime('now')),
+        last_seen_at TEXT DEFAULT (datetime('now')),
+        expires_at TEXT DEFAULT NULL,
+        revoked_at TEXT DEFAULT NULL,
+        revoked_reason TEXT DEFAULT NULL
+      );
+    `);
+    const userId = seed.prepare('SELECT id FROM users LIMIT 1').get().id;
+    seed.prepare("INSERT INTO user_sessions(id, user_id, kind) VALUES('active-session', ?, 'web'), ('api-session', ?, 'api')").run(userId, userId);
+    seed.close();
+    fs.mkdirSync(uploadsDir, { recursive: true });
+
+    db = new Database(dbPath);
+    backup = await createBackupArchive({ db, rootDir: tempDir, uploadsDir, tempDir });
+    assert.ok(backup.manifest.notes.some((note) => note.includes('user_sessions')));
+    session = await createRestorePreview({ archivePath: backup.archivePath, tempDir, rootDir: tempDir });
+    await applyRestoreSession({
+      db,
+      session,
+      rootDir: tempDir,
+      uploadsDir,
+      recoveryAdmin: { username: 'restore_admin', password: 'restore-password' },
+      deferRuntimeReplace: true,
+    });
+    db.close();
+    db = null;
+    applyPendingRestoreOnStartup({ rootDir: tempDir, uploadsDir });
+
+    const restored = new Database(dbPath, { readonly: true });
+    try {
+      assert.equal(restored.pragma('integrity_check', { simple: true }), 'ok');
+      const sessions = restored.prepare('SELECT id, revoked_at, revoked_reason FROM user_sessions ORDER BY id').all();
+      assert.equal(sessions.length, 2);
+      sessions.forEach((row) => {
+        assert.ok(row.revoked_at, `${row.id} is revoked`);
+        assert.equal(row.revoked_reason, 'backup_restore');
+      });
+      const validAfter = restored.prepare('SELECT MIN(sessions_valid_after) AS value FROM users').get().value;
+      assert.ok(validAfter > 0);
+    } finally {
+      restored.close();
+    }
+  } finally {
+    if (db) db.close();
     if (session) fs.rmSync(session.sessionRoot, { recursive: true, force: true });
     if (backup) await backup.cleanup().catch(() => {});
     fs.rmSync(tempDir, { recursive: true, force: true });

@@ -41,7 +41,9 @@ applyPendingRestoreOnStartup({
 });
 
 const db = require('./db');
-const { setupWebSocket, broadcastToChatAll, sendToUser, clients } = require('./websocket');
+const { setupWebSocket, broadcastToChatAll, sendToUser, sendToSession, closeSessionSockets, clients } = require('./websocket');
+const { createSessionService } = require('./sessions');
+const { createFileAccess } = require('./fileAccess');
 const { extractUrls, fetchPreview } = require('./linkPreview');
 const { createVoiceFeature } = require('./voice');
 const { createWeatherFeature } = require('./weather');
@@ -77,7 +79,36 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(httpLogging(logger));
 const server = http.createServer(app);
-setupWebSocket(server, JWT_SECRET);
+const disableSessionPushStmt = db.prepare(`
+  UPDATE push_subscriptions
+  SET disabled_at=datetime('now'), last_error='session_revoked', updated_at=datetime('now')
+  WHERE user_id=? AND session_id=? AND disabled_at IS NULL
+`);
+const disableUnboundPushStmt = db.prepare(`
+  UPDATE push_subscriptions
+  SET disabled_at=datetime('now'), last_error='session_revoked', updated_at=datetime('now')
+  WHERE user_id=? AND session_id IS NULL AND disabled_at IS NULL
+`);
+const sessionService = createSessionService({
+  db,
+  jwtSecret: JWT_SECRET,
+  onSessionsRevoked: ({ userId, sessionIds, reason, allLegacy }) => {
+    for (const sessionId of sessionIds) {
+      disableSessionPushStmt.run(userId, sessionId);
+      sendToSession(userId, sessionId, { type: 'session_revoked', reason });
+    }
+    closeSessionSockets(userId, sessionIds, { includeLegacy: allLegacy });
+    if (allLegacy) disableUnboundPushStmt.run(userId);
+  },
+});
+sessionService.prune();
+const fileAccess = createFileAccess({
+  db,
+  sessionService,
+  mode: process.env.UPLOADS_ACCESS_MODE,
+});
+setInterval(() => sessionService.prune(), 6 * 60 * 60 * 1000).unref();
+setupWebSocket(server, { verifyToken: (token, req) => sessionService.verifyAccessToken(token, { req, reportBlocked: true }) });
 
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
 app.use(express.json({
@@ -335,18 +366,37 @@ function normalizeApiTokenLifetime(input = {}) {
   return { neverExpires: false, expiresInSeconds: seconds };
 }
 
-function issueApiTokenForUser(user, lifetime) {
-  const options = lifetime.neverExpires ? {} : { expiresIn: lifetime.expiresInSeconds };
-  const token = jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, options);
+function issueApiTokenForUser(user, lifetime, { req = null, label = null } = {}) {
+  const { token, sessionId } = sessionService.createSession(user, {
+    kind: 'api',
+    req,
+    ttlSeconds: lifetime.neverExpires ? null : lifetime.expiresInSeconds,
+    label: label || 'API token',
+  });
   const decoded = jwt.decode(token) || {};
   return {
     token,
+    session_id: sessionId,
     token_type: 'Bearer',
     expires_in_seconds: lifetime.neverExpires ? null : lifetime.expiresInSeconds,
     expires_at: decoded.exp ? new Date(decoded.exp * 1000).toISOString() : null,
     never_expires: Boolean(lifetime.neverExpires),
     user: publicUser(user),
   };
+}
+
+function apiTokenLabel(value) {
+  return typeof value === 'string' ? value.trim().slice(0, 80) || null : null;
+}
+
+// Creates a revocable session for an interactive login and sets the media cookie.
+function startUserSession(req, res, user) {
+  const { token, ttlSeconds } = sessionService.createSession(user, {
+    kind: sessionService.detectClientKind(req),
+    req,
+  });
+  sessionService.setSessionCookie(req, res, token, ttlSeconds);
+  return token;
 }
 
 function realtimeUser(u) {
@@ -360,9 +410,13 @@ function auth(req, res, next) {
   const h = req.headers.authorization;
   if (!h || !h.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized' });
   try {
-    const payload = jwt.verify(h.slice(7), JWT_SECRET);
-    const u = db.prepare(`SELECT ${USER_PUBLIC_FIELDS}, can_add_bots_to_chats FROM users WHERE id=?`).get(payload.id);
+    const verified = sessionService.verifyAccessToken(h.slice(7), { req, reportBlocked: true });
+    if (verified?.blocked) return res.status(403).json({ error: 'Blocked' });
+    if (!verified) return res.status(401).json({ error: 'Invalid token' });
+    const u = db.prepare(`SELECT ${USER_PUBLIC_FIELDS}, can_add_bots_to_chats FROM users WHERE id=?`).get(verified.userId);
     if (!u || u.is_blocked) return res.status(403).json({ error: 'Blocked' });
+    req.authSessionId = verified.sessionId;
+    req.authLegacyToken = verified.legacy;
     const user = publicUser(u);
     Object.defineProperty(user, 'can_add_bots_to_chats', {
       value: Number(u.can_add_bots_to_chats) || 0,
@@ -383,8 +437,9 @@ function adminOnly(req, res, next) {
 require('./adminLogs').registerAdminLogs({
   app, auth, adminOnly, logger,
   canReadLogs: (req) => {
-    const payload = jwt.verify(req.headers.authorization.slice(7), JWT_SECRET);
-    const user = db.prepare('SELECT is_admin, is_blocked FROM users WHERE id=?').get(payload.id);
+    const verified = sessionService.verifyAccessToken(sessionService.bearerToken(req), { req });
+    if (!verified) return false;
+    const user = db.prepare('SELECT is_admin, is_blocked FROM users WHERE id=?').get(verified.userId);
     return Boolean(user?.is_admin && !user.is_blocked);
   },
 });
@@ -1672,7 +1727,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     if (gen) db.prepare('INSERT OR IGNORE INTO chat_members(chat_id,user_id) VALUES(?,?)').run(gen.id, userId);
     ensureNotesChatForUser(userId);
 
-    const token = jwt.sign({ id: userId, username: username.toLowerCase() }, JWT_SECRET, { expiresIn: '30d' });
+    const token = startUserSession(req, res, { id: userId, username: username.toLowerCase() });
     res.json({ token, user: publicUser({ id: userId, username: username.toLowerCase(), display_name: name, is_admin: isAdmin, is_blocked: 0, avatar_color: color, avatar_url: null, ui_theme: 'bananza', ui_visual_mode: 'classic', ui_modal_animation: 'soft', ui_modal_animation_speed: UI_MODAL_ANIMATION_SPEED_DEFAULT, ui_mobile_font_size: UI_MOBILE_FONT_SIZE_DEFAULT, ui_language: language, ui_show_chat_folder_strip_in_all_chats: 0 }) });
   } catch (e) { console.error(e); res.status(500).json({ error: 'Server error' }); }
 });
@@ -1691,7 +1746,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
 
     ensureNotesChatForUser(u.id);
-    const token = jwt.sign({ id: u.id, username: u.username }, JWT_SECRET, { expiresIn: '30d' });
+    const token = startUserSession(req, res, u);
     try { db.prepare("UPDATE users SET last_activity = datetime('now') WHERE id = ?").run(u.id); } catch (e) {}
     res.json({ token, user: publicUser(u) });
   } catch (e) { console.error(e); res.status(500).json({ error: 'Server error' }); }
@@ -1703,7 +1758,7 @@ app.post('/api/auth/tokens', auth, (req, res) => {
     if (!user) return res.status(404).json({ error: 'Not found' });
     if (user.is_ai_bot) return res.status(400).json({ error: 'API tokens are available for human users only' });
     const lifetime = normalizeApiTokenLifetime(req.body || {});
-    res.json(issueApiTokenForUser(user, lifetime));
+    res.json(issueApiTokenForUser(user, lifetime, { req, label: apiTokenLabel(req.body?.label) }));
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message || 'Server error' });
   }
@@ -1711,6 +1766,74 @@ app.post('/api/auth/tokens', auth, (req, res) => {
 
 app.get('/api/auth/me', auth, (req, res) => {
   res.json({ user: req.user });
+});
+
+const bindPushEndpointToSessionStmt = db.prepare(`
+  UPDATE push_subscriptions SET session_id=?, updated_at=datetime('now')
+  WHERE user_id=? AND endpoint=?
+`);
+
+// Called by clients on boot: upgrades a legacy (pre-session) token to a
+// revocable session, refreshes the media cookie and binds this device's push
+// subscription to the session.
+app.post('/api/auth/session', auth, (req, res) => {
+  let token = null;
+  let sessionId = req.authSessionId;
+  let ttlSeconds;
+  if (!sessionId) {
+    const created = sessionService.createSession(req.user, {
+      kind: sessionService.detectClientKind(req),
+      req,
+    });
+    token = created.token;
+    sessionId = created.sessionId;
+    ttlSeconds = created.ttlSeconds;
+    sessionService.setSessionCookie(req, res, token, ttlSeconds);
+  } else {
+    const session = sessionService.getSession(sessionId);
+    const expiresAtMs = session?.expires_at ? Date.parse(`${session.expires_at.replace(' ', 'T')}Z`) : null;
+    ttlSeconds = expiresAtMs ? Math.max(0, Math.floor((expiresAtMs - Date.now()) / 1000)) : null;
+    sessionService.setSessionCookie(req, res, sessionService.bearerToken(req), ttlSeconds);
+  }
+  const pushEndpoint = typeof req.body?.pushEndpoint === 'string' ? req.body.pushEndpoint.trim() : '';
+  if (pushEndpoint) bindPushEndpointToSessionStmt.run(sessionId, req.user.id, pushEndpoint.slice(0, 2048));
+  res.json({ ok: true, token, upgraded: Boolean(token), session_id: sessionId });
+});
+
+app.get('/api/auth/sessions', auth, (req, res) => {
+  const all = sessionService.listSessions(req.user.id, { currentSessionId: req.authSessionId });
+  res.json({
+    current_session_id: req.authSessionId || null,
+    sessions: all.filter((session) => session.kind !== 'api'),
+    api_tokens: all.filter((session) => session.kind === 'api'),
+  });
+});
+
+app.delete('/api/auth/sessions/:id', auth, (req, res) => {
+  const sessionId = String(req.params.id || '');
+  const revoked = sessionService.revokeSession(req.user.id, sessionId, 'user');
+  if (!revoked) return res.status(404).json({ error: 'Session not found' });
+  const current = sessionId === req.authSessionId;
+  if (current) sessionService.clearSessionCookie(req, res);
+  res.json({ ok: true, current });
+});
+
+app.post('/api/auth/sessions/revoke-others', auth, (req, res) => {
+  const revoked = sessionService.revokeAllForUser(req.user.id, {
+    exceptSessionId: req.authSessionId,
+    reason: 'user_revoke_others',
+  });
+  const currentRevoked = !req.authSessionId;
+  if (currentRevoked) sessionService.clearSessionCookie(req, res);
+  res.json({ ok: true, revoked, current_revoked: currentRevoked });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const verified = sessionService.verifyAccessToken(sessionService.bearerToken(req), { req, touchSession: false })
+    || sessionService.verifyRequestCookie(req);
+  if (verified?.sessionId) sessionService.revokeSession(verified.userId, verified.sessionId, 'logout');
+  sessionService.clearSessionCookie(req, res);
+  res.json({ ok: true });
 });
 
 // USER ROUTES
@@ -1861,7 +1984,8 @@ documentsFeature = createDocumentsFeature({
   server,
   db,
   auth,
-  jwtSecret: JWT_SECRET,
+  verifyToken: (token, req) => sessionService.verifyAccessToken(token, { req, reportBlocked: true }),
+  onGuestSession: (req, res, token) => fileAccess.rememberDocumentGuest(req, res, token),
   sendToUser,
   broadcastToChatAll,
   publicChatPayload,
@@ -2070,14 +2194,14 @@ function applyStoredFileHeaders(res, file, { dispositionType = 'attachment' } = 
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Content-Disposition', buildContentDisposition(dispositionType, file?.original_name));
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Cache-Control', fileAccess.cacheControl());
 }
 
 function applyVideoPosterHeaders(res, filename = 'video-poster.jpg') {
   res.setHeader('Content-Type', 'image/jpeg');
   res.setHeader('Content-Disposition', buildContentDisposition('inline', filename));
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Cache-Control', fileAccess.cacheControl());
 }
 
 function applySvgPreviewSecurityHeaders(res) {
@@ -4222,10 +4346,11 @@ app.get('/uploads/backgrounds/:filename', (req, res) => {
   const filename = path.basename(req.params.filename);
   const filePath = path.join(BACKGROUNDS_DIR, filename);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Not found' });
+  if (!fileAccess.authorizeBackground(req, res, '/uploads/backgrounds/' + filename)) return;
   const ext = path.extname(filename).toLowerCase();
   const mimes = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
   res.setHeader('Content-Type', mimes[ext] || 'image/jpeg');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', fileAccess.mode === 'off' ? 'public, max-age=86400' : 'private, max-age=86400');
   res.sendFile(filePath);
 });
 
@@ -4323,6 +4448,7 @@ app.get('/uploads/:filename', (req, res) => {
 
   const file = db.prepare('SELECT * FROM files WHERE stored_name=?').get(filename);
   if (!file) return res.status(404).json({ error: 'Not found' });
+  if (!fileAccess.authorizeFile(req, res, file)) return;
 
   applyStoredFileHeaders(res, file, { dispositionType: 'attachment' });
   res.sendFile(filePath);
@@ -4335,6 +4461,7 @@ app.get('/uploads/:filename/preview', (req, res) => {
 
   const file = db.prepare('SELECT * FROM files WHERE stored_name=?').get(filename);
   if (!file) return res.status(404).json({ error: 'Not found' });
+  if (!fileAccess.authorizeFile(req, res, file)) return;
   if (!isPreviewableFileType(file.type)) {
     return res.status(404).json({ error: 'Preview not available' });
   }
@@ -4350,6 +4477,7 @@ app.get('/uploads/:filename/poster', (req, res) => {
   const filename = path.basename(req.params.filename);
   const file = db.prepare('SELECT * FROM files WHERE stored_name=?').get(filename);
   if (!file) return res.status(404).json({ error: 'Not found' });
+  if (!fileAccess.authorizeFile(req, res, file)) return;
   if (file.type !== 'video') {
     return res.status(404).json({ error: 'Poster not available' });
   }
@@ -4381,7 +4509,10 @@ app.post('/api/admin/users/:id/tokens', auth, adminOnly, (req, res) => {
     if (!user) return res.status(404).json({ error: 'Not found' });
     if (user.is_ai_bot) return res.status(400).json({ error: 'AI bots are managed from the AI bot settings' });
     const lifetime = normalizeApiTokenLifetime(req.body || {});
-    res.json(issueApiTokenForUser(user, lifetime));
+    res.json(issueApiTokenForUser(user, lifetime, {
+      req,
+      label: apiTokenLabel(req.body?.label) || `API token (admin: ${req.user.username})`,
+    }));
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message || 'Server error' });
   }
@@ -4408,7 +4539,11 @@ app.post('/api/admin/users/:id/block', auth, adminOnly, (req, res) => {
 
   const next = u.is_blocked ? 0 : 1;
   db.prepare('UPDATE users SET is_blocked=? WHERE id=?').run(next, uid);
-  if (next) { const c = clients.get(uid); if (c) c.forEach(ws => ws.close(4003, 'Blocked')); }
+  if (next) {
+    const c = clients.get(uid);
+    if (c) c.forEach(ws => ws.close(4003, 'Blocked'));
+    sessionService.revokeAllForUser(uid, { reason: 'admin_block' });
+  }
   res.json({ is_blocked: next });
 });
 
@@ -4420,6 +4555,7 @@ app.post('/api/admin/users/:id/reset-password', auth, adminOnly, async (req, res
   if (u.is_ai_bot) return res.status(400).json({ error: 'AI bots are managed from the AI bot settings' });
   const hash = await bcrypt.hash('123456', 10);
   db.prepare('UPDATE users SET password=? WHERE id=?').run(hash, uid);
+  sessionService.revokeAllForUser(uid, { reason: 'admin_password_reset' });
   res.json({ ok: true });
 });
 
@@ -4434,7 +4570,11 @@ app.post('/api/profile/change-password', auth, async (req, res) => {
     return res.status(400).json({ error: 'Current password is incorrect' });
   const hash = await bcrypt.hash(newPassword, 10);
   db.prepare('UPDATE users SET password=? WHERE id=?').run(hash, req.user.id);
-  res.json({ ok: true });
+  const revokedSessions = sessionService.revokeAllForUser(req.user.id, {
+    exceptSessionId: req.authSessionId,
+    reason: 'password_change',
+  });
+  res.json({ ok: true, revoked_sessions: revokedSessions, current_revoked: !req.authSessionId });
 });
 
 app.delete('/api/messages/:id', auth, (req, res) => {

@@ -554,6 +554,8 @@ function buildBackupManifest({
       'Message attachment order and metadata are included in SQLite; all attachment files and video posters are included in uploads/.',
       'Local image provider settings and generated uploads are included; the image server, model weights and its launch configuration are manual external dependencies.',
       'Encrypted integration settings, including Telegram bot tokens, require the included .secret file after restore.',
+      'Login sessions (user_sessions) are stored in bananza.db and are signed with .secret. Restore revokes every session, so all users and API tokens must sign in again.',
+      'UPLOADS_ACCESS_MODE (off/audit/enforce) controls access checks for uploads/ and lives in .env, which is a manual external runtime config unless the .env component is selected.',
       'Telegram conversation memory, including text and image bytes, is included in bananza.db. Generated image history is included in uploads/telegram/. Memory settings and pending replies survive restore.',
       'Telegram per-bot settings, including ignore_unsupported_messages, are included in bananza.db.',
       'Telegram group transcription settings and pending transcription topic IDs are included in bananza.db.',
@@ -1107,6 +1109,35 @@ async function patchRecoveryAdmin({ dbPath, recoveryAdmin } = {}) {
   }
 }
 
+// A restored database may contain sessions that were revoked after the backup
+// was taken. Force everyone to sign in again: revoke every stored session and
+// invalidate legacy tokens issued before now.
+function invalidateRestoredSessions({ dbPath, now = new Date() } = {}) {
+  if (!dbPath) throw new TypeError('invalidateRestoredSessions requires dbPath');
+  const restoreDb = new Database(dbPath, { fileMustExist: true });
+  try {
+    const nowSeconds = Math.floor(now.getTime() / 1000);
+    const userColumns = new Set(restoreDb.pragma('table_info(users)').map((column) => column.name));
+    if (!userColumns.has('sessions_valid_after')) {
+      restoreDb.exec('ALTER TABLE users ADD COLUMN sessions_valid_after INTEGER DEFAULT 0');
+    }
+    restoreDb.prepare('UPDATE users SET sessions_valid_after = ?').run(nowSeconds);
+    const hasSessions = restoreDb
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_sessions'")
+      .get();
+    let revoked = 0;
+    if (hasSessions) {
+      revoked = restoreDb.prepare(`
+        UPDATE user_sessions SET revoked_at=datetime('now'), revoked_reason='backup_restore'
+        WHERE revoked_at IS NULL
+      `).run().changes;
+    }
+    return { revoked_sessions: revoked, sessions_valid_after: nowSeconds };
+  } finally {
+    restoreDb.close();
+  }
+}
+
 async function createRestoreRollback({
   db,
   rootDir = __dirname,
@@ -1319,6 +1350,7 @@ async function applyRestoreSession({
     dbPath: path.join(session.extractDir, 'bananza.db'),
     recoveryAdmin,
   });
+  invalidateRestoredSessions({ dbPath: path.join(session.extractDir, 'bananza.db'), now });
   const rollbackDir = await createRestoreRollback({ db, rootDir, uploadsDir, now, externalRestores });
 
   if (deferRuntimeReplace) {
@@ -1802,6 +1834,7 @@ module.exports = {
   applyRestoreSession,
   applyPendingRestoreOnStartup,
   patchRecoveryAdmin,
+  invalidateRestoredSessions,
   normalizeOptionalComponents,
   resolveOptionalRestorePlan,
   assertSafeExternalRestoreTarget,

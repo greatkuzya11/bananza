@@ -77,7 +77,56 @@
       }
     }
 
-    function logout() {
+    async function currentPushEndpoint() {
+      try {
+        if (!('serviceWorker' in navigator)) return '';
+        const registration = await navigator.serviceWorker.getRegistration('/sw.js');
+        const subscription = await registration?.pushManager?.getSubscription?.();
+        return subscription?.endpoint || '';
+      } catch {
+        return '';
+      }
+    }
+
+    // Upgrades a pre-session token to a revocable server session, refreshes the
+    // HttpOnly media cookie and binds this device's push subscription.
+    async function ensureServerSession() {
+      const token = getToken();
+      if (!token || typeof fetch !== 'function') return null;
+      const pushEndpoint = await currentPushEndpoint();
+      const response = await fetch('/api/auth/session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(pushEndpoint ? { pushEndpoint } : {}),
+      });
+      if (!response.ok) return null;
+      const data = await response.json().catch(() => null);
+      if (data?.token) {
+        localStorage.setItem('token', data.token);
+        setToken(data.token);
+      }
+      return data;
+    }
+
+    function notifyServerLogout() {
+      const token = getToken();
+      if (typeof fetch !== 'function') return;
+      try {
+        fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          keepalive: true,
+          headers: token ? { Authorization: 'Bearer ' + token } : {},
+        }).catch(() => {});
+      } catch {}
+    }
+
+    function logout({ notifyServer = true } = {}) {
+      if (notifyServer) notifyServerLogout();
       hooks.cleanup?.();
       state.clearWsReconnectTimer?.();
       clearSessionStorage();
@@ -90,6 +139,7 @@
       configure,
       checkAuth,
       logout,
+      ensureServerSession,
       getToken,
       setToken,
       getCurrentUser,

@@ -1,10 +1,11 @@
 const { WebSocketServer } = require('ws');
-const jwt = require('jsonwebtoken');
 const db = require('./db');
 
 const clients = new Map(); // userId -> Set<ws>
 
-function setupWebSocket(server, jwtSecret) {
+// options.verifyToken(token, req) -> { userId, username, sessionId } | null
+function setupWebSocket(server, { verifyToken } = {}) {
+  if (typeof verifyToken !== 'function') throw new Error('setupWebSocket requires verifyToken');
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
@@ -26,16 +27,14 @@ function setupWebSocket(server, jwtSecret) {
 
     if (!token) { ws.close(4001, 'No token'); return; }
 
-    let user;
-    try {
-      user = jwt.verify(token, jwtSecret);
-    } catch { ws.close(4001, 'Invalid token'); return; }
-
-    const dbUser = db.prepare('SELECT id, is_blocked FROM users WHERE id = ?').get(user.id);
-    if (!dbUser || dbUser.is_blocked) { ws.close(4003, 'Blocked'); return; }
+    const verified = verifyToken(token, req);
+    if (verified?.blocked) { ws.close(4003, 'Blocked'); return; }
+    if (!verified) { ws.close(4001, 'Invalid token'); return; }
+    const user = { id: verified.userId, username: verified.username };
 
     ws.userId = user.id;
     ws.username = user.username;
+    ws.sessionId = verified.sessionId || null;
     ws.isAlive = true;
 
     if (!clients.has(user.id)) clients.set(user.id, new Set());
@@ -117,4 +116,27 @@ function sendToUser(userId, data) {
   }
 }
 
-module.exports = { setupWebSocket, broadcastToChat, broadcastToChatAll, broadcastOnlineUsers, sendToUser, clients };
+function sendToSession(userId, sessionId, data) {
+  const conns = clients.get(Number(userId));
+  if (!conns || !sessionId) return;
+  const json = JSON.stringify(data);
+  conns.forEach(ws => { if (ws.sessionId === sessionId && ws.readyState === 1) ws.send(json); });
+}
+
+// Close sockets authenticated by revoked sessions. includeLegacy also closes
+// sockets opened with pre-session tokens (no sid).
+function closeSessionSockets(userId, sessionIds = [], { includeLegacy = false } = {}) {
+  const conns = clients.get(Number(userId));
+  if (!conns) return 0;
+  const ids = new Set(sessionIds.map(String));
+  let closed = 0;
+  [...conns].forEach((ws) => {
+    const match = ws.sessionId ? ids.has(ws.sessionId) : includeLegacy;
+    if (!match) return;
+    closed += 1;
+    try { ws.close(4001, 'Session revoked'); } catch {}
+  });
+  return closed;
+}
+
+module.exports = { setupWebSocket, broadcastToChat, broadcastToChatAll, broadcastOnlineUsers, sendToUser, sendToSession, closeSessionSockets, clients };

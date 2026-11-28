@@ -478,6 +478,7 @@
         <button id="settingsSoundsPanel" class="settings-item">🔊 Звуки</button>
         <button id="settingsLanguagePanel" class="settings-item">🌐 Язык интерфейса: русский</button>
         <button id="settingsChangePassword" class="settings-item">🔑 Change Password</button>
+        <button id="settingsDevicesPanel" class="settings-item" data-i18n="📱 Devices">📱 Devices</button>
         <button id="settingsApiTokensPanel" class="settings-item" data-i18n="🔑 API tokens">🔑 API tokens</button>
         <button id="settingsAdminPanel" class="settings-item hidden">🛡 Admin Panel</button>
         <button id="settingsBackupPanel" class="settings-item hidden">🧰 Backup / Export / Restore</button>
@@ -528,6 +529,29 @@
         <textarea id="apiTokenOutput" class="modal-input api-token-output" readonly spellcheck="false" rows="5" placeholder="Generated token appears here once" data-i18n-placeholder="Generated token appears here once"></textarea>
         <button id="apiTokenCopyBtn" class="settings-item api-token-copy-btn" type="button" disabled data-i18n="Copy token">Copy token</button>
         <div id="apiTokenStatus" class="theme-settings-status" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Devices / Sessions Modal -->
+  <div id="devicesModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 data-i18n="Devices">Devices</h3>
+        <button class="modal-close">✕</button>
+      </div>
+      <div class="modal-body devices-modal-body">
+        <div class="settings-hint" data-i18n="Signed-in devices and API tokens. Ending a session signs that device out immediately.">Signed-in devices and API tokens. Ending a session signs that device out immediately.</div>
+        <section class="devices-section">
+          <div class="profile-section-title" data-i18n="Active sessions">Active sessions</div>
+          <div id="devicesSessionList" class="devices-list"></div>
+        </section>
+        <button id="devicesRevokeOthersBtn" class="settings-item devices-revoke-others-btn" type="button" data-i18n="End all other sessions">End all other sessions</button>
+        <section class="devices-section">
+          <div class="profile-section-title" data-i18n="API tokens">API tokens</div>
+          <div id="devicesApiTokenList" class="devices-list"></div>
+        </section>
+        <div id="devicesStatus" class="theme-settings-status" role="status" aria-live="polite"></div>
       </div>
     </div>
   </div>

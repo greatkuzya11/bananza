@@ -1,6 +1,5 @@
 const crypto = require('crypto');
 const fs = require('fs');
-const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
 const { WebSocketServer } = require('ws');
@@ -194,7 +193,8 @@ function createDocumentsFeature({
   server,
   db,
   auth,
-  jwtSecret,
+  verifyToken,
+  onGuestSession = null,
   sendToUser,
   broadcastToChatAll,
   publicChatPayload,
@@ -868,6 +868,7 @@ function createDocumentsFeature({
     if (!DOCUMENT_INVITE_TOKEN_RE.test(token)) return res.status(404).json({ error: 'Document invite is invalid' });
     const row = documentByTokenStmt.get(token);
     if (!row) return res.status(404).json({ error: 'Document invite is invalid' });
+    if (typeof onGuestSession === 'function') onGuestSession(req, res, token);
     res.json(documentSessionPayload(row, {
       guestToken: token,
       user: {
@@ -886,15 +887,11 @@ function createDocumentsFeature({
     const token = url.searchParams.get('token');
     const guestToken = url.searchParams.get('guestToken');
     if (token) {
-      try {
-        const payload = jwt.verify(token, jwtSecret);
-        const user = db.prepare('SELECT id, is_blocked FROM users WHERE id=?').get(payload.id);
-        if (!user || user.is_blocked) return { ok: false, status: 403, message: 'Blocked' };
-        if (!isDocumentMember(chatId, user.id)) return { ok: false, status: 403, message: 'Not a member' };
-        return { ok: true, chatId, userId: Number(user.id), kind: 'member' };
-      } catch {
-        return { ok: false, status: 401, message: 'Invalid token' };
-      }
+      const verified = verifyToken(token, request);
+      if (verified?.blocked) return { ok: false, status: 403, message: 'Blocked' };
+      if (!verified) return { ok: false, status: 401, message: 'Invalid token' };
+      if (!isDocumentMember(chatId, verified.userId)) return { ok: false, status: 403, message: 'Not a member' };
+      return { ok: true, chatId, userId: Number(verified.userId), kind: 'member' };
     }
     if (guestToken) {
       if (!DOCUMENT_INVITE_TOKEN_RE.test(String(guestToken))) return { ok: false, status: 401, message: 'Invalid guest token' };

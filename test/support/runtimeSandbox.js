@@ -29,6 +29,8 @@ const ROOT_FILES = [
   'videoPosters.js',
   'weather.js',
   'websocket.js',
+  'sessions.js',
+  'fileAccess.js',
 ];
 
 const ROOT_DIRS = [

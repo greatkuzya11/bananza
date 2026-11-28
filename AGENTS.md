@@ -18,6 +18,8 @@
   - `forwarding.js` и `messageCopy.js` — копирование/пересылка сообщений и вложений.
   - `linkPreview.js` — извлечение URL и fetch preview metadata.
   - `soundSettings.js` — пользовательские sound settings.
+  - `sessions.js` — отзываемые сессии входа (`user_sessions`, JWT с `sid`), проверка токенов для HTTP/WS/документов, HttpOnly cookie `bz_sid`.
+  - `fileAccess.js` — права на `/uploads` (участники чата, автор, админ, гости документа); режим `UPLOADS_ACCESS_MODE=off|audit|enforce`.
 - Фронтенд без build step:
   - UI shell в `public/index.html`.
   - Статика подключается `<script src=...>` в явном порядке.

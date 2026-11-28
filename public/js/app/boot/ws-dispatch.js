@@ -16,6 +16,9 @@
           (await window.BananzaDialogs.alert('Your account has been blocked by an administrator.'));
           logout();
         },
+        onSessionRevoked: () => {
+          logout({ notifyServer: false });
+        },
         onStateChange: () => {
           syncCoreStateFromRuntime();
           if (!websocketService.getSocket?.()) chatListControllers.activity.clear();
@@ -30,6 +33,10 @@
     
       async function handleWSMessage(msg) {
         switch (msg.type) {
+          case 'session_revoked': {
+            logout({ notifyServer: false });
+            break;
+          }
           case 'message': {
             const isOwnIncomingMessage = msg.message.user_id === currentUser.id;
             const isMentionForMe = isMessageMentioningCurrentUser(msg.message);

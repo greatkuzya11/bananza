@@ -1050,8 +1050,14 @@
             if (newPass !== confirmPass) { cpErr.textContent = 'New passwords do not match'; return; }
             if (newPass.length < 6) { cpErr.textContent = 'Password must be at least 6 characters'; return; }
             try {
-              await api('/api/profile/change-password', { method: 'POST', body: { oldPassword: oldPass, newPassword: newPass } });
-              cpOk.textContent = 'Password changed successfully!';
+              const result = await api('/api/profile/change-password', { method: 'POST', body: { oldPassword: oldPass, newPassword: newPass } });
+              if (result?.current_revoked) {
+                logout({ notifyServer: false });
+                return;
+              }
+              cpOk.textContent = Number(result?.revoked_sessions || 0) > 0
+                ? t('Password changed. Other devices were signed out.')
+                : 'Password changed successfully!';
               resetChangePasswordFields();
             } catch (e) { cpErr.textContent = e.message; }
           });

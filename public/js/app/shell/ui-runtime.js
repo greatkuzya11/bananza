@@ -2726,6 +2726,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
           menuDrawer,
           settingsModal,
           'apiTokensModal',
+          'devicesModal',
           languageSettingsModal,
           themeSettingsModal,
           visualModeSettingsModal,
@@ -3004,9 +3005,9 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         syncCoreStateFromRuntime();
         return ok;
       };
-      logout = () => {
+      logout = (options) => {
         syncCoreStateToRuntime();
-        const result = authService.logout?.();
+        const result = authService.logout?.(options);
         syncCoreStateFromRuntime();
         return result;
       };

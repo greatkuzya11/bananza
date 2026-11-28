@@ -271,6 +271,7 @@
         getCurrentUser: () => currentUser,
         actions: {
           copyTextToClipboard: (textValue) => copyTextToClipboard(textValue),
+          logout: (options) => logout(options),
         },
       });
       const settingsControllers = {
