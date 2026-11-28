@@ -3513,6 +3513,13 @@ html[data-modal-animation="none"] .chat-context-menu-backdrop {
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
+/* Keyboard up: native selection/callout on a long press would blur #msgInput,
+   so message long press is reserved for the reaction picker. */
+html.is-mobile-keyboard-open #messages .msg-row {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 .date-separator span {
   background: var(--bg-input); padding: 4px 14px; border-radius: 12px;
 }

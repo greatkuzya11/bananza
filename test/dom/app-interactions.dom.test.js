@@ -261,6 +261,7 @@ function createControllers(dom, overrides = {}) {
       getSelectedMessageFragment: () => '',
       isSelectableMessageTextTarget: () => false,
       getMessageMediaContextTarget: (target) => contextMenus.getMessageMediaContextTarget(target),
+      ...(overrides.reactionActions || {}),
     },
   });
   const mediaViewer = window.BananzaApp.interactions.mediaViewer.createMediaViewer({
@@ -495,37 +496,82 @@ test('reactions render, picker toggles, api toggle updates row bar', async () =>
   dom.window.close();
 });
 
-test('touch long press keeps native selection blocked until release and swallows follow-up contextmenu', async (t) => {
-  const dom = createAppDom();
-  t.after(() => dom.window.close());
+function createLongPressHarness(dom, reactionActions = {}) {
   const { window } = dom;
-  const { document } = window;
-  const { reactions } = createControllers(dom);
+  const { reactions } = createControllers(dom, { reactionActions });
   const row = createRow(dom, { id: 103 });
   reactions.bindEvents();
-  const target = row.querySelector('.msg-bubble') || row;
-  const dispatch = (event) => { target.dispatchEvent(event); return event; };
-  const touch = (type, points) => {
+  const picker = window.document.getElementById('reactionPicker');
+  const fire = (target, event) => { target.dispatchEvent(event); return event; };
+  const touch = (target, type, points) => {
     const event = new window.Event(type, { bubbles: true, cancelable: true });
     const touches = points.map(([x, y], identifier) => ({ identifier, clientX: x, clientY: y }));
     Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: touches.length ? touches : [{ identifier: 0, clientX: 100, clientY: 100 }] } });
-    return dispatch(event);
+    return fire(target, event);
   };
-  const picker = document.getElementById('reactionPicker');
+  const contextmenu = (target) => fire(target, new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  const selectstart = (target) => fire(target, new window.Event('selectstart', { bubbles: true, cancelable: true }));
+  return { window, reactions, row, picker, touch, contextmenu, selectstart };
+}
 
-  touch('touchstart', [[100, 100]]);
+test('touch long press keeps selection blocked and swallows the release however long the hold', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { window, row, picker, touch, contextmenu, selectstart } = createLongPressHarness(dom);
+  const target = row.querySelector('.msg-footer');
+
+  touch(target, 'touchstart', [[100, 100]]);
   assert.equal(row.classList.contains('reaction-long-press-pending'), true);
   await wait(window, 540);
   assert.equal(picker.classList.contains('hidden'), false);
   // Finger is still down: selection/callout must stay disabled.
   assert.equal(row.classList.contains('reaction-long-press-pending'), true);
-  assert.equal(dispatch(new window.Event('selectstart', { bubbles: true, cancelable: true })).defaultPrevented, true);
-  assert.equal(dispatch(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })).defaultPrevented, true);
+  assert.equal(selectstart(target).defaultPrevented, true);
+  assert.equal(contextmenu(target).defaultPrevented, true);
   assert.equal(picker.classList.contains('hidden'), false);
 
-  touch('touchend', []);
+  // Hold past the 650 ms tap-suppression window: the release is still swallowed.
+  await wait(window, 700);
+  assert.equal(touch(target, 'touchend', []).defaultPrevented, true);
   assert.equal(row.classList.contains('reaction-long-press-pending'), false);
-  assert.equal(dispatch(new window.Event('selectstart', { bubbles: true, cancelable: true })).defaultPrevented, false);
+  assert.equal(selectstart(target).defaultPrevented, false);
+
+  // A plain tap afterwards is not swallowed.
+  touch(target, 'touchstart', [[100, 100]]);
+  assert.equal(touch(target, 'touchend', []).defaultPrevented, false);
+});
+
+test('contextmenu arriving before the long press timer opens the picker once', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { window, row, picker, touch, contextmenu } = createLongPressHarness(dom);
+  const target = row.querySelector('.msg-footer');
+
+  touch(target, 'touchstart', [[100, 100]]);
+  await wait(window, 50);
+  assert.equal(contextmenu(target).defaultPrevented, true);
+  assert.equal(picker.classList.contains('hidden'), false);
+  assert.equal(row.classList.contains('reaction-long-press-pending'), true);
+  await wait(window, 520);
+  assert.equal(picker.classList.contains('hidden'), false);
+  assert.equal(touch(target, 'touchend', []).defaultPrevented, true);
+});
+
+test('long press on message text opens reactions only while the mobile keyboard is open', async (t) => {
+  const selectable = (target) => Boolean(target?.closest?.('.msg-text'));
+  for (const keyboardOpen of [false, true]) {
+    const dom = createAppDom();
+    t.after(() => dom.window.close());
+    const { window, row, picker, touch } = createLongPressHarness(dom, {
+      isSelectableMessageTextTarget: selectable,
+      isMobileComposerKeyboardOpen: () => keyboardOpen,
+    });
+    const text = row.querySelector('.msg-text');
+    touch(text, 'touchstart', [[100, 100]]);
+    await wait(window, 540);
+    assert.equal(picker.classList.contains('hidden'), !keyboardOpen, `keyboardOpen=${keyboardOpen}`);
+    touch(text, 'touchend', []);
+  }
 });
 
 test('floating actions portal and restore without losing message row', () => {

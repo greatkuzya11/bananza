@@ -628,10 +628,12 @@ function bindEvents() {
     (() => {
       const longPressPendingClass = 'reaction-long-press-pending';
       const LONG_PRESS_CONTEXTMENU_GUARD_MS = 800;
+      const LONG_PRESS_EXCLUDED_SELECTOR = '.msg-actions, button, a, input, textarea, select, label, audio, video, .video-note-stage, .msg-reply, .reaction-badge, .msg-image, .msg-video, .msg-file, .link-preview, .msg-group-avatar';
       let lpTimer = null;
       let lpStart = null;
-      // Row whose long press already fired; keeps native selection/callout
-      // disabled until the finger is lifted so the composer does not blur.
+      // Row whose long press already fired. It keeps native selection/callout
+      // disabled and swallows the release until the finger is lifted, however
+      // long the user holds, so #msgInput never loses focus.
       let lpFiredRow = null;
       let lpFiredAt = 0;
       const clearNativeSelection = () => {
@@ -648,68 +650,79 @@ function bindEvents() {
         lpTimer = null;
         lpStart = null;
       };
-      const finishLongPressTouch = () => {
-        clearLongPress();
-        releaseFiredRow();
+      const fireLongPress = (row) => {
+        clearTimeout(lpTimer);
+        lpTimer = null;
+        lpStart = null;
+        clearNativeSelection();
+        lpFiredRow = row;
+        lpFiredAt = Date.now();
+        suppressNextMessageActionTap();
+        safeVibrate(30);
+        showReactionPicker(row, null, {
+          source: 'long-press',
+          keepComposerFocus: reactionPickerKeepKeyboard || isMobileComposerKeyboardOpen(),
+        });
       };
       messagesEl.addEventListener('touchstart', (e) => {
         clearLongPress();
         releaseFiredRow();
         if (e.touches.length !== 1) return;
         const row = e.target.closest('.msg-row');
-        if (!row || e.target.closest(
-          '.msg-actions, button, a, input, textarea, select, label, audio, video, .video-note-stage, .msg-reply, .reaction-badge, .msg-image, .msg-video, .msg-file, .link-preview, .msg-group-avatar'
-        )) return;
-        if (getSelectedMessageFragment(row) || isSelectableMessageTextTarget(e.target)) return;
+        if (!row || e.target.closest(LONG_PRESS_EXCLUDED_SELECTOR)) return;
+        if (getSelectedMessageFragment(row)) return;
+        // With the keyboard up, native text selection would blur the composer,
+        // so a long press on text opens reactions too. Otherwise keep native
+        // text selection on message text.
+        if (!isMobileComposerKeyboardOpen() && isSelectableMessageTextTarget(e.target)) return;
         const touch = e.touches && e.touches[0] ? e.touches[0] : null;
         lpStart = { row, x: touch?.clientX || 0, y: touch?.clientY || 0 };
         row.classList.add(longPressPendingClass);
-        lpTimer = setTimeout(() => {
-          lpTimer = null;
-          clearNativeSelection();
-          lpStart = null;
-          lpFiredRow = row;
-          lpFiredAt = Date.now();
-          suppressNextMessageActionTap();
-          safeVibrate(30);
-          showReactionPicker(row, null, {
-            source: 'long-press',  
-            keepComposerFocus: reactionPickerKeepKeyboard || isMobileComposerKeyboardOpen(),  
-          });  
-        }, 500);  
-      }, { passive: true });  
-      messagesEl.addEventListener('touchend', finishLongPressTouch, { passive: true });  
-      messagesEl.addEventListener('touchcancel', finishLongPressTouch, { passive: true });
+        lpTimer = setTimeout(() => fireLongPress(row), 500);
+      }, { passive: true });
+      messagesEl.addEventListener('touchend', (e) => {
+        // Block compat mousedown/click after a fired long press so focus stays
+        // in the composer and the picker is not dismissed by the release.
+        if (lpFiredRow && e.cancelable) e.preventDefault();
+        clearLongPress();
+        releaseFiredRow();
+      }, { passive: false });
+      messagesEl.addEventListener('touchcancel', () => {
+        clearLongPress();
+        releaseFiredRow();
+      }, { passive: true });
       messagesEl.addEventListener('selectstart', (e) => {
         if (e.target?.closest?.(`.msg-row.${longPressPendingClass}`)) e.preventDefault();
-      });  
-      messagesEl.addEventListener('touchmove', (e) => {  
-        if (!lpStart || e.touches.length !== 1) return;  
-        const touch = e.touches[0];  
-        if (Math.hypot(touch.clientX - lpStart.x, touch.clientY - lpStart.y) > 10) clearLongPress();  
-      }, { passive: true });  
-      // Desktop right-click  
-      messagesEl.addEventListener('contextmenu', (e) => {  
-        const row = e.target.closest('.msg-row');  
-        // Mobile browsers fire contextmenu on touch long press; the touch path
-        // already opened the picker, so only suppress the native menu here.
-        if (row && (row.classList.contains(longPressPendingClass)
-          || (row === lpFiredRow && Date.now() - lpFiredAt < LONG_PRESS_CONTEXTMENU_GUARD_MS))) {
+      });
+      messagesEl.addEventListener('touchmove', (e) => {
+        if (!lpStart || e.touches.length !== 1) return;
+        const touch = e.touches[0];
+        if (Math.hypot(touch.clientX - lpStart.x, touch.clientY - lpStart.y) > 10) clearLongPress();
+      }, { passive: true });
+      messagesEl.addEventListener('contextmenu', (e) => {
+        const row = e.target.closest('.msg-row');
+        // Mobile browsers fire contextmenu on touch long press, before or after
+        // our timer. Never show the native menu; open the picker exactly once.
+        if (row && lpStart?.row === row && lpTimer) {
+          e.preventDefault();
+          fireLongPress(row);
+          return;
+        }
+        if (row && row === lpFiredRow && Date.now() - lpFiredAt < LONG_PRESS_CONTEXTMENU_GUARD_MS) {
           e.preventDefault();
           return;
         }
-        if (row && getSelectedMessageFragment(row)) return;  
-        if (e.target.closest(  
-          '.msg-actions, button, a, input, textarea, select, label, audio, video, .video-note-stage, .msg-reply, .reaction-badge, .msg-image, .msg-video, .msg-file, .link-preview, .msg-group-avatar'  
-        )) return;  
-        if (!row) return;  
-        e.preventDefault();  
-        showReactionPicker(row, null, {  
-          source: 'long-press',  
-          keepComposerFocus: reactionPickerKeepKeyboard || isMobileComposerKeyboardOpen(),  
-        });  
-      });  
-    })();  
+        if (row && getSelectedMessageFragment(row)) return;
+        if (e.target.closest(LONG_PRESS_EXCLUDED_SELECTOR)) return;
+        if (!row) return;
+        // Desktop right-click.
+        e.preventDefault();
+        showReactionPicker(row, null, {
+          source: 'long-press',
+          keepComposerFocus: reactionPickerKeepKeyboard || isMobileComposerKeyboardOpen(),
+        });
+      });
+    })();
     
   
 }
