@@ -2751,7 +2751,7 @@ test('search button opens on touchend, survives the synthetic click and focuses 
   assertMobileScene(dom, 'chat');
 });
 
-test('chat header actions start collapsed and the gear toggles them with spin feedback', async (t) => {
+test('chat header actions start collapsed and the gear toggles them', async (t) => {
   const dom = await openSingleChatDom();
   t.after(() => {
     dom.window.close();
@@ -2773,7 +2773,8 @@ test('chat header actions start collapsed and the gear toggles them with spin fe
   assert.equal(chatHeaderActions.classList.contains('is-open'), true);
   assert.equal(chatHeaderActions.getAttribute('aria-hidden'), 'false');
   assert.equal(chatInfoBtn.getAttribute('aria-expanded'), 'true');
-  assert.equal(chatInfoBtn.classList.contains('is-spinning'), true);
+  // Since the capsule animation (7fbaf75) the gear relies on aria-expanded styling, not the spin class.
+  assert.equal(chatInfoBtn.classList.contains('is-spinning'), false);
   assert.notEqual(searchBtn.tabIndex, -1);
   assert.notEqual(chatSettingsActionBtn.tabIndex, -1);
 

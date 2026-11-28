@@ -305,7 +305,7 @@
         });
         observer.observe(container);
       }
-      win.BananzaI18n?.onChange(refreshPollComposerLanguage);
+      win.BananzaI18n?.onChange?.(refreshPollComposerLanguage);
       syncPollPreviewDisclosure();
       dom.pollBtn?.addEventListener('click', openPollComposer);
       doc.getElementById('pollAddOptionBtn')?.addEventListener('click', () => {
