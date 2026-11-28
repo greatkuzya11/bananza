@@ -506,6 +506,62 @@ test('new document member picker excludes selectable AI bots', async (t) => {
   assert.ok(groupList.querySelector('[data-uid="12"].is-ai-bot'));
 });
 
+test('new chat user lists are sorted smartly and filtered by search', async (t) => {
+  const user = (id, username, display_name, extra = {}) => ({
+    id, username, display_name, avatar_color: '#65aadd', avatar_url: null, is_ai_bot: 0, online: false, ...extra,
+  });
+  const dom = await bootAppDom({
+    fetchHandler: ({ url, dom }) => {
+      if (url.pathname === '/api/users') {
+        return createJsonResponse(dom, [
+          user(2, 'zed', 'Zed'),
+          user(3, 'natasha', 'Natasha'),
+          user(4, 'anna', 'Anna'),
+          user(5, 'oleg', 'Oleg', { online: true }),
+          user(12, 'assist_bot', 'Assist Bot', { is_ai_bot: 1, ai_bot_mention: 'assist' }),
+        ]);
+      }
+      return null;
+    },
+  });
+  t.after(() => {
+    dom.window.close();
+  });
+
+  const { document, BananzaAppBridge } = dom.window;
+  BananzaAppBridge.__testing.setChats([{
+    id: 77,
+    type: 'private',
+    name: 'Zed',
+    last_time: '2026-11-20 10:00:00',
+    private_user: { id: 2, username: 'zed', display_name: 'Zed', is_ai_bot: 0 },
+  }]);
+  document.getElementById('newChatBtn').click();
+  await waitForCondition(dom.window, () => document.querySelectorAll('#userListPrivate .user-list-item').length === 5);
+
+  const order = [...document.querySelectorAll('#userListPrivate .user-list-item')].map((el) => Number(el.dataset.uid));
+  assert.deepEqual(order, [5, 2, 4, 3, 12]);
+
+  const groupList = document.getElementById('userListGroup');
+  groupList.querySelector('[data-uid="4"]').click();
+  const search = document.querySelector('.new-chat-user-search[data-target="userListGroup"]');
+  search.value = '@nat';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const visible = [...groupList.querySelectorAll('.user-list-item:not(.hidden)')].map((el) => Number(el.dataset.uid));
+  assert.deepEqual(visible, [3]);
+  assert.ok(groupList.querySelector('[data-uid="4"]').classList.contains('selected'));
+
+  search.value = 'nobody-here';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const empty = groupList.querySelector('.new-chat-user-empty');
+  assert.ok(empty && !empty.classList.contains('hidden'));
+
+  search.value = '';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(groupList.querySelectorAll('.user-list-item.hidden').length, 0);
+  assert.ok(empty.classList.contains('hidden'));
+});
+
 test('applyChatUpdate keeps human private display name when chat_updated omits private_user', async (t) => {
   const dom = await bootAppDom();
   t.after(() => {

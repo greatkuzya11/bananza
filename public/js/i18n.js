@@ -292,6 +292,8 @@
     'Could not clear history': 'Не удалось очистить историю',
     'Folder name': 'Название папки',
     'Find chats...': 'Найти чаты...',
+    'Search by name or @username': 'Поиск по имени или @username',
+    'No users found': 'Никого не найдено',
     'Create Group': 'Создать группу',
     'Create Document': 'Создать документ',
     'Enter document title': 'Введите название документа',

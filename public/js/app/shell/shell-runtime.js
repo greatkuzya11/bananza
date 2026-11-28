@@ -262,11 +262,11 @@
         newChatTabSwipePager?.reset();
         setNewChatModalTab('private');
         $('#groupName').value = '';
-        const documentNameEl = $('#documentName');
-        if (documentNameEl) documentNameEl.value = '';
+        if ($('#documentName')) $('#documentName').value = '';
+        const userSearch = window.BananzaApp.shell.newChatUserSearch.prepare(newChatModal, { getEmptyText: () => t('No users found') });
         resetNewFolderForm();
         try {
-          const users = await api('/api/users');
+          const users = userSearch.sortUsers(await api('/api/users'), { chats, onlineUsers });
           const privateList = $('#userListPrivate');
           const groupList = $('#userListGroup');
           const documentList = $('#userListDocument');
@@ -297,6 +297,7 @@
           documentList?.querySelectorAll('.user-list-item')?.forEach(el => {
             el.addEventListener('click', () => el.classList.toggle('selected'));
           });
+          userSearch.reapply(newChatModal);
           renderNewFolderChatList();
         } catch {}
       }

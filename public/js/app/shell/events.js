@@ -1219,3 +1219,127 @@
   shellRoot.bindSidebarActions = bindSidebarActions;
   shellRoot.bindActionHints = bindActionHints;
 })();
+
+// New chat modal: user search filtering and smart ordering.
+(function () {
+  'use strict';
+
+  const root = window.BananzaApp = window.BananzaApp || {};
+  const shellRoot = root.shell = root.shell || {};
+
+  function isBot(user) {
+    return Number(user && user.is_ai_bot || 0) === 1;
+  }
+
+  function buildLastTimeByUserId(chats) {
+    const map = new Map();
+    (Array.isArray(chats) ? chats : []).forEach((chat) => {
+      const userId = Number(chat && chat.type === 'private' && chat.private_user && chat.private_user.id || 0);
+      if (!userId || !chat.last_time) return;
+      const prev = map.get(userId);
+      if (!prev || String(chat.last_time) > String(prev)) map.set(userId, String(chat.last_time));
+    });
+    return map;
+  }
+
+  // Humans before bots, online first, then recent private conversations, then alphabetical.
+  function sortUsers(users, { chats = [], onlineUsers = null } = {}) {
+    const lastTimeByUserId = buildLastTimeByUserId(chats);
+    const isOnline = (user) => !isBot(user) && (
+      Boolean(user && user.online) || Boolean(onlineUsers && onlineUsers.has && onlineUsers.has(Number(user && user.id)))
+    );
+    return [...(Array.isArray(users) ? users : [])].sort((a, b) => {
+      if (isBot(a) !== isBot(b)) return isBot(a) ? 1 : -1;
+      if (isOnline(a) !== isOnline(b)) return isOnline(a) ? -1 : 1;
+      const aTime = lastTimeByUserId.get(Number(a && a.id)) || '';
+      const bTime = lastTimeByUserId.get(Number(b && b.id)) || '';
+      if (aTime !== bTime) {
+        if (!aTime) return 1;
+        if (!bTime) return -1;
+        return bTime.localeCompare(aTime);
+      }
+      return String(a && a.display_name || '').localeCompare(String(b && b.display_name || ''), undefined, { sensitivity: 'base' });
+    });
+  }
+
+  function normalizeQuery(query) {
+    return String(query || '').trim().toLowerCase().replace(/^@+/, '');
+  }
+
+  // Hides non-matching rows without re-rendering, so `.selected` state survives filtering.
+  function filterList(listEl, query, { emptyText = 'No users found' } = {}) {
+    if (!listEl || !listEl.querySelectorAll) return 0;
+    const normalized = normalizeQuery(query);
+    let visible = 0;
+    listEl.querySelectorAll('.user-list-item').forEach((item) => {
+      const matches = !normalized || String(item.dataset.search || '').includes(normalized);
+      item.classList.toggle('hidden', !matches);
+      if (matches) visible += 1;
+    });
+    const hasItems = Boolean(listEl.querySelector('.user-list-item'));
+    let empty = listEl.querySelector('.new-chat-user-empty');
+    if (hasItems && !visible) {
+      if (!empty) {
+        empty = listEl.ownerDocument.createElement('div');
+        empty.className = 'chat-folder-picker-empty new-chat-user-empty';
+        listEl.appendChild(empty);
+      }
+      empty.textContent = emptyText;
+      empty.classList.remove('hidden');
+    } else if (empty) {
+      empty.classList.add('hidden');
+    }
+    return visible;
+  }
+
+  function bind(modal, { getEmptyText } = {}) {
+    if (!modal || modal.dataset.userSearchBound === '1') return;
+    modal.dataset.userSearchBound = '1';
+    modal.__newChatUserSearchEmptyText = getEmptyText;
+    const isSearchInput = (el) => el && el.classList && el.classList.contains('new-chat-user-search');
+    modal.addEventListener('input', (event) => {
+      const input = event.target;
+      if (!isSearchInput(input)) return;
+      const listEl = modal.ownerDocument.getElementById(input.dataset.target || '');
+      filterList(listEl, input.value, { emptyText: getEmptyText ? getEmptyText() : undefined });
+    });
+    modal.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && isSearchInput(event.target)) event.preventDefault();
+    });
+  }
+
+  function getInputs(modal) {
+    return [...(modal && modal.querySelectorAll ? modal.querySelectorAll('.new-chat-user-search') : [])];
+  }
+
+  function reset(modal) {
+    getInputs(modal).forEach((input) => { input.value = ''; });
+  }
+
+  function reapply(modal) {
+    getInputs(modal).forEach((input) => {
+      if (!input.value) return;
+      const getEmptyText = modal.__newChatUserSearchEmptyText;
+      filterList(modal.ownerDocument.getElementById(input.dataset.target || ''), input.value, {
+        emptyText: getEmptyText ? getEmptyText() : undefined,
+      });
+    });
+  }
+
+  // Binds listeners once, clears the search fields and returns this API.
+  function prepare(modal, options = {}) {
+    bind(modal, options);
+    reset(modal);
+    return shellRoot.newChatUserSearch;
+  }
+
+  shellRoot.newChatUserSearch = {
+    sortUsers,
+    normalizeQuery,
+    filterList,
+    bind,
+    reset,
+    reapply,
+    prepare,
+  };
+})();

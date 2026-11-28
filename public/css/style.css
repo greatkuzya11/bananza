@@ -4667,6 +4667,9 @@ html[data-modal-animation="none"] .search-panel {
   min-height: 0;
   overflow-y: auto;
 }
+#newChatModal .new-chat-user-search {
+  flex: 0 0 auto;
+}
 #newChatModal .new-document-members-note {
   flex: 0 0 auto;
   color: var(--text-secondary);

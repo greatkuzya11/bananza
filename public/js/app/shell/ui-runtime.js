@@ -434,9 +434,17 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         return userProfileLineText(user) || (showPresence ? (user?.online ? 'online' : 'offline') : '');
       }
     
+      function userSearchHaystack(user) {
+        return [
+          user?.display_name,
+          user?.username,
+          isAiBotDirectoryUser(user) ? botMentionText(user) : '',
+        ].filter(Boolean).join(' ').toLowerCase();
+      }
+
       function renderSelectableUserItem(user, { showPresence = false } = {}) {
         return `
-          <div class="user-list-item${isAiBotDirectoryUser(user) ? ' is-ai-bot' : ''}" data-uid="${user.id}">
+          <div class="user-list-item${isAiBotDirectoryUser(user) ? ' is-ai-bot' : ''}" data-uid="${user.id}" data-search="${esc(userSearchHaystack(user))}">
             ${avatarHtml(user.display_name, user.avatar_color, user.avatar_url)}
             <div class="user-list-copy">
               <div class="name">${esc(user.display_name)}</div>
