@@ -31,6 +31,7 @@
     "Disable notifications": "Выключить уведомления",
     "Enable sound": "Включить звук",
     "Disable sound": "Выключить звук",
+    "Mark all as read": "Отметить все прочитанным",
 
     'Automatically transcribe audio in groups': 'Автоматически расшифровывать аудио в группах',
     'One numeric user ID per line. Applies to private chats and group transcription.': 'По одному числовому ID пользователя на строку. Список действует в личных чатах и при расшифровке в группах.',

@@ -99,6 +99,7 @@
         } else {
           button('Select all', 'all', sheet);
           button('Deselect all', 'none', sheet, !selection.ids.size);
+          button('Mark all as read', 'read', sheet, !Array.from(selection.ids).some(id => Number(store.getChatById(id)?.unread_count || 0) > 0));
           button('Add to folder', 'folders', sheet, !selection.ids.size);
           if (folder()?.kind === 'custom') button('Remove from this folder', 'remove', sheet, !selection.ids.size);
           button('Enable notifications', 'notify-on', sheet, !selection.ids.size);
@@ -175,7 +176,7 @@
       const targetFolder = action.startsWith('folder:') ? Number(action.slice(7)) : Number(folder()?.id || 0);
       if (action.startsWith('folder:') && !(actions.getFolders?.() || []).some(item => item.id === targetFolder && item.kind === 'custom')) return;
       if (action === 'remove' && folder()?.kind !== 'custom') return;
-      if (!['delete', 'remove', 'notify-on', 'notify-off', 'sound-on', 'sound-off'].includes(action) && !action.startsWith('folder:')) return;
+      if (!['delete', 'remove', 'read','notify-on', 'notify-off', 'sound-on', 'sound-off'].includes(action) && !action.startsWith('folder:')) return;
       const ids = Array.from(selection.ids);
       if (action === 'delete' && !ids.some(id => actions.canDeleteChat?.(store.getChatById(id)))) return;
       const failed = [];
@@ -204,6 +205,9 @@
                 }
                 await api(`/api/chats/${id}`, { method: 'DELETE' });
                 await actions.removeChatLocally(id, { clearCache: true });
+              } else if (action === 'read') {
+                await api(`/api/chats/${id}/read`, { method: 'POST', body: {} });
+                store.patchChat(id, { unread_count: 0, first_unread_id: null });
               } else if (action === 'remove') {
                 await api(`/api/chat-folders/${targetFolder}/chats/${id}`, { method: 'DELETE' });
               } else {

@@ -225,7 +225,33 @@ test('bulk delete skips protected chats, disables unavailable deletion and exits
   assert.ok(store.getChatById(2));
 });
 
-function menus(h) {
+test('bulk mark as read is disabled without unread and resets unread for selected chats', async t => {
+  const { state, store, selection, row, click, doc } = setup(t, async url => {
+    if (url === '/api/chats/2/read') throw new Error('Forbidden');
+    return { ok: true };
+  });
+  selection.start(1); click(row(2));
+  click(doc.querySelector('[data-selection-action="actions"]'));
+  assert.equal(doc.querySelector('[data-selection-action="read"]').disabled, true);
+  click(doc.querySelector('[data-selection-action="actions"]'));
+  store.patchChat(1, { unread_count: 4, first_unread_id: 10 });
+  store.patchChat(2, { unread_count: 2, first_unread_id: 20 });
+  store.patchChat(3, { unread_count: 1 });
+  click(doc.querySelector('[data-selection-action="actions"]'));
+  assert.equal(doc.querySelector('[data-selection-action="read"]').disabled, false);
+  await selection.run('read');
+  assert.deepEqual(state.calls.map(({ url, method }) => ({ url, method })), [
+    { url: '/api/chats/1/read', method: 'POST' }, { url: '/api/chats/2/read', method: 'POST' },
+  ]);
+  assert.equal(store.getChatById(1).unread_count, 0);
+  assert.equal(store.getChatById(1).first_unread_id, null);
+  assert.equal(store.getChatById(2).unread_count, 2);
+  assert.equal(store.getChatById(3).unread_count, 1);
+  assert.deepEqual([...store.getSelectionState().ids], [2]);
+  assert.match(state.toasts[0], /Updated chats: 1. Failed: 1/);
+});
+
+function menus(h, extraActions = {}) {
   const { w, doc, store, selection } = h;
   const floating = {
     isFloatingSurfaceVisible: el => !el.classList.contains('hidden'),
@@ -240,7 +266,7 @@ function menus(h) {
     window: w, document: doc, config: { CHAT_CONTEXT_LONG_PRESS_MS: 20 }, floatingActions: floating,
     dom: { chatList: doc.getElementById('chatList'), messagesEl: doc.getElementById('messages'),
       chatContextMenu: doc.getElementById('chatContextMenu'), chatContextMenuBackdrop: doc.getElementById('chatContextMenuBackdrop') },
-    actions: { getChatById: id => store.getChatById(id), selectChat: id => selection.start(id) },
+    actions: { getChatById: id => store.getChatById(id), selectChat: id => selection.start(id), ...extraActions },
   });
   controller.bindEvents();
   return controller;
@@ -292,4 +318,28 @@ test('movement, scroll, cancellation and blur abort holding; rerender retains me
   assert.equal(context.getChatContextMenuState()?.chatId, 1);
   h.store.removeChat(1); h.render(); context.syncChatContextMenu();
   assert.equal(context.getChatContextMenuState(), null);
+});
+
+test('chat context menu marks a chat with unread messages as read', async t => {
+  const h = setup(t);
+  const { w, doc, row, store, pointer, click } = h;
+  const calls = [];
+  const renders = [];
+  const context = menus(h, {
+    api: async (url, options) => { calls.push({ url, method: options.method }); return { ok: true }; },
+    renderChatList: () => renders.push(true),
+  });
+  row(1).dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  assert.equal(doc.querySelector('[data-chat-action="mark-read"]').disabled, true);
+  store.patchChat(1, { unread_count: 3, first_unread_id: 5, last_read_id: 4, last_message_id: 9 });
+  h.render(); context.syncChatContextMenu();
+  const button = doc.querySelector('[data-chat-action="mark-read"]');
+  assert.equal(button.disabled, false);
+  pointer(button, 'pointerdown'); pointer(button, 'pointerup'); click(button);
+  await wait(0);
+  assert.deepEqual(calls, [{ url: '/api/chats/1/read', method: 'POST' }]);
+  assert.equal(store.getChatById(1).unread_count, 0);
+  assert.equal(store.getChatById(1).first_unread_id, null);
+  assert.equal(store.getChatById(1).last_read_id, 9);
+  assert.equal(renders.length, 1);
 });

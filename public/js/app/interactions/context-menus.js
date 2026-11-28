@@ -611,6 +611,13 @@ function renderChatContextMenu(chat) {
       hidden: !!chatContextMenuState?.row?.classList.contains('is-hidden-search-result'), disabled: isChatSelectionBusy(),
     },
     {
+      action: 'mark-read',
+      icon: '&#10003;',
+      label: 'Mark all as read',
+      hidden: !!chat.is_document,
+      disabled: !(Number(chat.unread_count || 0) > 0),
+    },
+    {
       action: 'manage-folders',
       icon: '&#128193;',
       label: 'Manage folders',
@@ -852,6 +859,20 @@ async function handleChatContextMenuAction(action, chatId) {
   if (action === 'select-chat') { selectChat(chatId); return; }
   const chat = getChatById(chatId);
   if (!chat) return;
+  if (action === 'mark-read') {
+    try {
+      await api(`/api/chats/${chatId}/read`, { method: 'POST', body: {} });
+      Object.assign(chat, {
+        unread_count: 0,
+        first_unread_id: null,
+        last_read_id: Math.max(Number(chat.last_read_id || 0), Number(chat.last_message_id || 0)),
+      });
+      renderChatList(chatSearch?.value || '');
+    } catch (e) {
+      showCenterToast(e.message || 'Action failed');
+    }
+    return;
+  }
   if (action === 'manage-folders') {
     const row = chatList?.querySelector(`.chat-item[data-chat-id="${Number(chatId || 0)}"]`) || null;
     await openChatFolderManageModal(chatId, row);
