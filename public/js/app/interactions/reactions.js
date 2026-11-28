@@ -691,6 +691,13 @@ function bindEvents() {
         clearLongPress();
         releaseFiredRow();
       }, { passive: true });
+      // Chrome on Android simulates a right click for a touch long press: it
+      // dispatches a synthetic mousedown (button 2) before contextmenu. That
+      // mousedown lands on a non-focusable row and moves focus off #msgInput,
+      // closing the keyboard. Swallow mouse downs for the whole gesture.
+      messagesEl.addEventListener('mousedown', (e) => {
+        if (lpStart || lpFiredRow) e.preventDefault();
+      }, true);
       messagesEl.addEventListener('selectstart', (e) => {
         if (e.target?.closest?.(`.msg-row.${longPressPendingClass}`)) e.preventDefault();
       });

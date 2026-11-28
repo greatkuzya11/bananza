@@ -527,6 +527,8 @@ test('touch long press keeps selection blocked and swallows the release however 
   // Finger is still down: selection/callout must stay disabled.
   assert.equal(row.classList.contains('reaction-long-press-pending'), true);
   assert.equal(selectstart(target).defaultPrevented, true);
+  // Android Chrome: synthetic right mousedown before contextmenu must not move focus.
+  assert.equal(target.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 })), false);
   assert.equal(contextmenu(target).defaultPrevented, true);
   assert.equal(picker.classList.contains('hidden'), false);
 
@@ -539,6 +541,8 @@ test('touch long press keeps selection blocked and swallows the release however 
   // A plain tap afterwards is not swallowed.
   touch(target, 'touchstart', [[100, 100]]);
   assert.equal(touch(target, 'touchend', []).defaultPrevented, false);
+  // Outside a long-press gesture mouse downs are left alone (desktop selection etc.).
+  assert.equal(target.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true })), true);
 });
 
 test('contextmenu arriving before the long press timer opens the picker once', async (t) => {
