@@ -343,10 +343,15 @@ function resolveMessageActionLayout(row, { includeActions = false, includePicker
   const bottomVisible = rowRect.bottom <= visibleArea.bottom - FLOATING_ACTION_MARGIN;
   const spaceAbove = rowRect.top - visibleArea.top - FLOATING_ACTION_MARGIN - FLOATING_ACTION_GAP;
   const spaceBelow = visibleArea.bottom - rowRect.bottom - FLOATING_ACTION_MARGIN - FLOATING_ACTION_GAP;
+  // The picker stacks beyond the action slot, so the side must fit both;
+  // otherwise it gets clamped onto the row it belongs to.
+  const stackHeight = actionSlotHeight + (includePicker && hasActionSlot ? FLOATING_ACTION_GAP + pickerSize.height : 0);
   let placement = 'above';
   if (!topVisible) placement = 'below';
-  else if (!bottomVisible || spaceBelow < actionSlotHeight) placement = 'above';
-  else if (spaceAbove < actionSlotHeight) placement = 'below';
+  else if (!bottomVisible) placement = 'above';
+  else if (spaceAbove >= stackHeight) placement = 'above';
+  else if (spaceBelow >= stackHeight) placement = 'below';
+  else placement = spaceBelow > spaceAbove ? 'below' : 'above';
 
   const preferredActionsLeft = row.classList.contains('own') ? bubbleRect.right - actionSlotWidth : bubbleRect.left;
   const virtualActionsLeft = clamp(

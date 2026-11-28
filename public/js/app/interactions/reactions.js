@@ -694,8 +694,10 @@ function bindEvents() {
       // Chrome on Android simulates a right click for a touch long press: it
       // dispatches a synthetic mousedown (button 2) before contextmenu. That
       // mousedown lands on a non-focusable row and moves focus off #msgInput,
-      // closing the keyboard. Swallow mouse downs for the whole gesture.
-      messagesEl.addEventListener('mousedown', (e) => {
+      // closing the keyboard. Swallow mouse downs for the whole gesture. Listen
+      // on document: for messages near the top the picker is clamped over the
+      // pressed row, so the synthetic mousedown hits a picker button instead.
+      document.addEventListener('mousedown', (e) => {
         if (lpStart || lpFiredRow) e.preventDefault();
       }, true);
       messagesEl.addEventListener('selectstart', (e) => {

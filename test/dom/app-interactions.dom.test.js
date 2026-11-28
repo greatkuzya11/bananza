@@ -529,6 +529,11 @@ test('touch long press keeps selection blocked and swallows the release however 
   assert.equal(selectstart(target).defaultPrevented, true);
   // Android Chrome: synthetic right mousedown before contextmenu must not move focus.
   assert.equal(target.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 })), false);
+  // Near the top the picker is clamped over the pressed row, so the synthetic
+  // mousedown can hit a picker button; it must not move focus either.
+  const pickerButton = picker.querySelector('button[data-reaction-action]');
+  assert.ok(pickerButton);
+  assert.equal(pickerButton.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 })), false);
   assert.equal(contextmenu(target).defaultPrevented, true);
   assert.equal(picker.classList.contains('hidden'), false);
 
@@ -576,6 +581,30 @@ test('long press on message text opens reactions only while the mobile keyboard 
     assert.equal(picker.classList.contains('hidden'), !keyboardOpen, `keyboardOpen=${keyboardOpen}`);
     touch(text, 'touchend', []);
   }
+});
+
+test('reaction picker moves below a message near the top instead of covering it', (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  const { floating } = createControllers(dom);
+  const row = createRow(dom, { id: 104 });
+  const rect = (top, bottom) => () => ({ left: 0, right: 360, top, bottom, width: 360, height: bottom - top, x: 0, y: top });
+  document.getElementById('messages').getBoundingClientRect = rect(0, 600);
+  row.getBoundingClientRect = rect(60, 100);
+  row.querySelector('.msg-bubble').getBoundingClientRect = rect(60, 100);
+
+  // Room above fits the action bar alone but not bar + picker.
+  const layout = floating.resolveMessageActionLayout(row, { includePicker: true });
+  assert.equal(layout.placement, 'below');
+  assert.ok(layout.pickerTop >= 100, `picker top ${layout.pickerTop} overlaps the row`);
+
+  // Plenty of room above: keep the default placement above the row.
+  row.getBoundingClientRect = rect(400, 440);
+  row.querySelector('.msg-bubble').getBoundingClientRect = rect(400, 440);
+  const above = floating.resolveMessageActionLayout(row, { includePicker: true });
+  assert.equal(above.placement, 'above');
+  assert.ok(above.pickerTop + 56 <= 400);
 });
 
 test('floating actions portal and restore without losing message row', () => {
