@@ -636,9 +636,16 @@ function bindEvents() {
       // long the user holds, so #msgInput never loses focus.
       let lpFiredRow = null;
       let lpFiredAt = 0;
+      // Only clear a selection that lives in the message list. With the
+      // composer focused the document selection is the #msgInput caret;
+      // clearing it makes Android restart the IME (the keyboard visibly
+      // re-opens and the layout jumps).
       const clearNativeSelection = () => {
         const selection = window.getSelection?.();
-        if (selection && typeof selection.removeAllRanges === 'function') selection.removeAllRanges();
+        if (!selection || typeof selection.removeAllRanges !== 'function' || !selection.rangeCount) return;
+        const anchor = selection.anchorNode;
+        if (!anchor || !messagesEl.contains(anchor)) return;
+        selection.removeAllRanges();
       };
       const releaseFiredRow = () => {
         lpFiredRow?.classList.remove(longPressPendingClass);

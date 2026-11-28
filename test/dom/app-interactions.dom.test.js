@@ -550,6 +550,41 @@ test('touch long press keeps selection blocked and swallows the release however 
   assert.equal(target.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true })), true);
 });
 
+test('long press leaves the composer caret selection alone', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { window, row, picker, touch } = createLongPressHarness(dom);
+  const { document } = window;
+  const composer = document.getElementById('msgInput') || document.body.appendChild(document.createElement('textarea'));
+  composer.value = 'draft';
+  composer.focus();
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  const range = document.createRange();
+  range.setStart(composer.parentNode, 0);
+  selection.addRange(range);
+  let cleared = 0;
+  const originalRemoveAllRanges = selection.removeAllRanges.bind(selection);
+  selection.removeAllRanges = () => { cleared += 1; originalRemoveAllRanges(); };
+
+  const target = row.querySelector('.msg-footer');
+  touch(target, 'touchstart', [[100, 100]]);
+  await wait(window, 540);
+  assert.equal(picker.classList.contains('hidden'), false);
+  assert.equal(cleared, 0, 'composer selection must not be cleared');
+  touch(target, 'touchend', []);
+
+  // A selection inside the message list is still cleared.
+  originalRemoveAllRanges();
+  const textRange = document.createRange();
+  textRange.selectNodeContents(row.querySelector('.msg-footer'));
+  selection.addRange(textRange);
+  touch(target, 'touchstart', [[100, 100]]);
+  await wait(window, 540);
+  assert.equal(cleared, 1);
+  touch(target, 'touchend', []);
+});
+
 test('contextmenu arriving before the long press timer opens the picker once', async (t) => {
   const dom = createAppDom();
   t.after(() => dom.window.close());
