@@ -627,11 +627,20 @@ function bindEvents() {
     // Long press/right-click on a message opens reactions directly.
     (() => {
       const longPressPendingClass = 'reaction-long-press-pending';
+      const LONG_PRESS_CONTEXTMENU_GUARD_MS = 800;
       let lpTimer = null;
       let lpStart = null;
+      // Row whose long press already fired; keeps native selection/callout
+      // disabled until the finger is lifted so the composer does not blur.
+      let lpFiredRow = null;
+      let lpFiredAt = 0;
       const clearNativeSelection = () => {
         const selection = window.getSelection?.();
         if (selection && typeof selection.removeAllRanges === 'function') selection.removeAllRanges();
+      };
+      const releaseFiredRow = () => {
+        lpFiredRow?.classList.remove(longPressPendingClass);
+        lpFiredRow = null;
       };
       const clearLongPress = () => {
         clearTimeout(lpTimer);
@@ -639,8 +648,13 @@ function bindEvents() {
         lpTimer = null;
         lpStart = null;
       };
+      const finishLongPressTouch = () => {
+        clearLongPress();
+        releaseFiredRow();
+      };
       messagesEl.addEventListener('touchstart', (e) => {
         clearLongPress();
+        releaseFiredRow();
         if (e.touches.length !== 1) return;
         const row = e.target.closest('.msg-row');
         if (!row || e.target.closest(
@@ -653,8 +667,9 @@ function bindEvents() {
         lpTimer = setTimeout(() => {
           lpTimer = null;
           clearNativeSelection();
-          row.classList.remove(longPressPendingClass);
           lpStart = null;
+          lpFiredRow = row;
+          lpFiredAt = Date.now();
           suppressNextMessageActionTap();
           safeVibrate(30);
           showReactionPicker(row, null, {
@@ -663,8 +678,11 @@ function bindEvents() {
           });  
         }, 500);  
       }, { passive: true });  
-      messagesEl.addEventListener('touchend', clearLongPress, { passive: true });  
-      messagesEl.addEventListener('touchcancel', clearLongPress, { passive: true });  
+      messagesEl.addEventListener('touchend', finishLongPressTouch, { passive: true });  
+      messagesEl.addEventListener('touchcancel', finishLongPressTouch, { passive: true });
+      messagesEl.addEventListener('selectstart', (e) => {
+        if (e.target?.closest?.(`.msg-row.${longPressPendingClass}`)) e.preventDefault();
+      });  
       messagesEl.addEventListener('touchmove', (e) => {  
         if (!lpStart || e.touches.length !== 1) return;  
         const touch = e.touches[0];  
@@ -673,6 +691,13 @@ function bindEvents() {
       // Desktop right-click  
       messagesEl.addEventListener('contextmenu', (e) => {  
         const row = e.target.closest('.msg-row');  
+        // Mobile browsers fire contextmenu on touch long press; the touch path
+        // already opened the picker, so only suppress the native menu here.
+        if (row && (row.classList.contains(longPressPendingClass)
+          || (row === lpFiredRow && Date.now() - lpFiredAt < LONG_PRESS_CONTEXTMENU_GUARD_MS))) {
+          e.preventDefault();
+          return;
+        }
         if (row && getSelectedMessageFragment(row)) return;  
         if (e.target.closest(  
           '.msg-actions, button, a, input, textarea, select, label, audio, video, .video-note-stage, .msg-reply, .reaction-badge, .msg-image, .msg-video, .msg-file, .link-preview, .msg-group-avatar'  

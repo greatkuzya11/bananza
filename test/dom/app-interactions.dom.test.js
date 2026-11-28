@@ -495,6 +495,39 @@ test('reactions render, picker toggles, api toggle updates row bar', async () =>
   dom.window.close();
 });
 
+test('touch long press keeps native selection blocked until release and swallows follow-up contextmenu', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  const { document } = window;
+  const { reactions } = createControllers(dom);
+  const row = createRow(dom, { id: 103 });
+  reactions.bindEvents();
+  const target = row.querySelector('.msg-bubble') || row;
+  const dispatch = (event) => { target.dispatchEvent(event); return event; };
+  const touch = (type, points) => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    const touches = points.map(([x, y], identifier) => ({ identifier, clientX: x, clientY: y }));
+    Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: touches.length ? touches : [{ identifier: 0, clientX: 100, clientY: 100 }] } });
+    return dispatch(event);
+  };
+  const picker = document.getElementById('reactionPicker');
+
+  touch('touchstart', [[100, 100]]);
+  assert.equal(row.classList.contains('reaction-long-press-pending'), true);
+  await wait(window, 540);
+  assert.equal(picker.classList.contains('hidden'), false);
+  // Finger is still down: selection/callout must stay disabled.
+  assert.equal(row.classList.contains('reaction-long-press-pending'), true);
+  assert.equal(dispatch(new window.Event('selectstart', { bubbles: true, cancelable: true })).defaultPrevented, true);
+  assert.equal(dispatch(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })).defaultPrevented, true);
+  assert.equal(picker.classList.contains('hidden'), false);
+
+  touch('touchend', []);
+  assert.equal(row.classList.contains('reaction-long-press-pending'), false);
+  assert.equal(dispatch(new window.Event('selectstart', { bubbles: true, cancelable: true })).defaultPrevented, false);
+});
+
 test('floating actions portal and restore without losing message row', () => {
   const dom = createAppDom();
   const { document } = dom.window;

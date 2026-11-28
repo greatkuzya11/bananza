@@ -741,7 +741,14 @@
         return;
       }
       if (!keyboardOpenAtStart) return;
-      if (controller('floatingActions')?.isMessageActionTapSuppressed?.() || call('isFloatingSurfaceVisible', false, element('reactionPicker'))) {
+      const longPressJustFired = Boolean(controller('floatingActions')?.isMessageActionTapSuppressed?.());
+      if (longPressJustFired || call('isFloatingSurfaceVisible', false, element('reactionPicker'))) {
+        // Long press already opened the picker: block compat mousedown/click so
+        // focus does not leave #msgInput and the keyboard stays up.
+        if (longPressJustFired && event?.cancelable) {
+          event.preventDefault();
+          suppressMobileComposerDismissClick();
+        }
         focusComposerKeepKeyboard(true);
         return;
       }
