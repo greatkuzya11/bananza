@@ -53,9 +53,11 @@ function setupWebSocket(server, jwtSecret) {
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(raw);
-        if (msg.type === 'typing' && msg.chatId) {
-          broadcastToChat(msg.chatId, {
-            type: 'typing', chatId: msg.chatId,
+        const typingChatId = Number(msg.chatId);
+        if (msg.type === 'typing' && Number.isInteger(typingChatId) && typingChatId > 0
+          && db.prepare('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?').get(typingChatId, ws.userId)) {
+          broadcastToChat(typingChatId, {
+            type: 'typing', chatId: typingChatId,
             userId: ws.userId, username: ws.username,
           }, ws.userId);
         }

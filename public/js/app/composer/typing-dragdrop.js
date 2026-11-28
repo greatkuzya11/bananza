@@ -25,13 +25,22 @@
       (actions.sendWs || (() => false))({ type: 'typing', chatId });
     }
 
+    function translate(key, params) {
+      if (typeof opts.t === 'function') return opts.t(key, params);
+      return String(key).replace(/\{(\w+)\}/g, (match, name) => (params && name in params ? params[name] : match));
+    }
+
+    function getActivityEntries() {
+      const chatId = getCurrentChatId();
+      const activity = typeof opts.getActivity === 'function' ? opts.getActivity() : opts.activity;
+      if (!chatId || typeof activity?.getEntries !== 'function') return [];
+      return activity.getEntries(chatId) || [];
+    }
+
     function renderTypingBar() {
       const typingBar = dom.typingBar;
       if (!typingBar) return;
-      const entries = Object.entries(state.typingDisplayTimeouts || {}).map(([name, item]) => ({
-        name,
-        activity: item?.activity || 'typing',
-      }));
+      const entries = getActivityEntries();
       if (entries.length === 0) {
         typingBar.classList.add('hidden');
         typingBar.replaceChildren();
@@ -40,11 +49,10 @@
 
       const label = typingBar.ownerDocument.createElement('span');
       label.className = 'typing-bar-label';
-      const chatShotEntry = entries.find((entry) => entry.activity === 'chatshot_generating');
-      const names = entries.map((entry) => entry.name);
-      label.textContent = chatShotEntry
-        ? 'chatShot \u0433\u0435\u043d\u0435\u0440\u0438\u0440\u0443\u0435\u0442\u0441\u044f'
-        : (names.length === 1 ? `${names[0]} \u043f\u0435\u0447\u0430\u0442\u0430\u0435\u0442` : `${names.join(', ')} \u043f\u0435\u0447\u0430\u0442\u0430\u044e\u0442`);
+      const names = entries.map((entry) => entry.username || translate('Someone'));
+      label.textContent = entries.some((entry) => entry.activity === 'chatshot_generating')
+        ? translate('chatShot is generating')
+        : translate(names.length === 1 ? '{names} is typing' : '{names} are typing', { names: names.join(', ') });
 
       const dots = typingBar.ownerDocument.createElement('span');
       dots.className = 'typing-bar-dots';
@@ -61,23 +69,13 @@
       typingBar.replaceChildren(label, dots);
     }
 
-    function showTyping(username, options = {}) {
-      const name = username || 'Someone';
-      clearTimeout(state.typingDisplayTimeouts[name]?.timer || state.typingDisplayTimeouts[name]);
-      state.typingDisplayTimeouts[name] = {
-        activity: options.activity || 'typing',
-        timer: setTimeout(() => {
-          delete state.typingDisplayTimeouts[name];
-          renderTypingBar();
-        }, 3000),
-      };
+    // Typing state lives per chat in the chat-list activity controller;
+    // these stay as compatibility shims that just re-render for the current chat.
+    function showTyping() {
       renderTypingBar();
     }
 
-    function hideTyping(username) {
-      const name = username || 'Someone';
-      clearTimeout(state.typingDisplayTimeouts[name]?.timer || state.typingDisplayTimeouts[name]);
-      delete state.typingDisplayTimeouts[name];
+    function hideTyping() {
       renderTypingBar();
     }
 

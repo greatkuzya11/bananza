@@ -162,11 +162,8 @@
             break;
           }
           case 'typing': {
+            // Per-chat activity state; its onChange re-renders the typing bar for the open chat.
             chatListControllers.activity.handleTyping(msg);
-            if (msg.chatId === currentChatId && msg.userId !== currentUser.id) {
-              if (msg.isTyping === false) hideTyping(msg.username);
-              else showTyping(msg.username, msg);
-            }
             break;
           }
           case 'chat_created': {

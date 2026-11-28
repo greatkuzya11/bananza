@@ -160,6 +160,7 @@
             runtimeState.setCurrentChatId?.(currentChatId);
             runtimeState.setCurrentChat?.(getChatById(currentChatId));
             openChatService.syncRuntimeState?.();
+            composerTypingDragDropController?.renderTypingBar?.();
             return currentChatId;
           },
           setCurrentChat: (chat) => {

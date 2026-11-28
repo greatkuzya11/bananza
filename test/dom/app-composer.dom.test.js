@@ -938,6 +938,39 @@ test('typing sends websocket payload and drop delegates to upload', async (t) =>
   assert.equal(h.state.getPendingFiles()[0].name, 'drop.txt');
 });
 
+test('typing bar shows only activity of the currently open chat', (t) => {
+  const h = createComposerHarness();
+  t.after(() => h.window.close());
+
+  const typingBar = h.window.document.createElement('div');
+  typingBar.className = 'hidden';
+  const entriesByChat = { 1: [], 2: [{ userId: 7, username: 'codex', activity: 'typing' }] };
+  let currentChatId = 1;
+  const controller = h.window.BananzaApp.composer.typingDragDrop.createTypingDragDropController({
+    dom: { typingBar },
+    getCurrentChatId: () => currentChatId,
+    getActivity: () => ({ getEntries: (chatId) => entriesByChat[chatId] || [] }),
+    t: (key, params) => key.replace('{names}', params?.names || ''),
+  });
+
+  controller.renderTypingBar();
+  assert.equal(typingBar.classList.contains('hidden'), true);
+
+  currentChatId = 2;
+  controller.renderTypingBar();
+  assert.equal(typingBar.classList.contains('hidden'), false);
+  assert.match(typingBar.textContent, /codex is typing/);
+
+  currentChatId = 1;
+  controller.renderTypingBar();
+  assert.equal(typingBar.classList.contains('hidden'), true);
+  assert.equal(typingBar.textContent, '');
+
+  currentChatId = null;
+  controller.showTyping('codex');
+  assert.equal(typingBar.classList.contains('hidden'), true);
+});
+
 test('poll composer adds/removes options and submits poll payload', async (t) => {
   const h = createComposerHarness();
   t.after(() => h.window.close());

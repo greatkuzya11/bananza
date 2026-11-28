@@ -43,7 +43,10 @@
       });
       const chatListActivity = window.BananzaApp.chatList.activity.createChatActivityController({
         getCurrentUserId: () => currentUser?.id,
-        onChange: (chatId) => chatListRenderer.updateChatActivity(chatId),
+        onChange: (chatId) => {
+          chatListRenderer.updateChatActivity(chatId);
+          if (Number(chatId) === Number(currentChatId)) composerTypingDragDropController?.renderTypingBar?.();
+        },
       });
       const chatListRenderer = chatListRendererFactory({
         activity: chatListActivity,

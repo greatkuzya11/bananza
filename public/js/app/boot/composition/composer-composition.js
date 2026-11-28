@@ -212,6 +212,8 @@
         state: composerStateController,
         files: composerFilesController,
         getCurrentChatId: () => currentChatId,
+        getActivity: () => chatListControllers?.activity,
+        t,
         actions: {
           sendWs: (payload) => sendComposerWsPayload(payload),
         },

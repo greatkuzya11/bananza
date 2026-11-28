@@ -2479,6 +2479,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         clearReply();
         if (composerStateController.editTo) clearEdit({ clearInput: true });
         currentChatId = null;
+        composerTypingDragDropController?.renderTypingBar?.();
         updateComposerAiOverrideState().catch(() => {});
         messageStateController?.clearDisplayedMessages?.();
         messageStateController?.clearDisplayedPinEvents?.();
