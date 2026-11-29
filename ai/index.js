@@ -744,6 +744,7 @@ function createAiBotFeature({
   onMessagePublished,
   saveMessageMentions,
   messageActions,
+  canChat = null,
   onBotMembershipChanged,
   getDocumentPlainText = null,
 }) {
@@ -8189,6 +8190,9 @@ function createAiBotFeature({
     if (!chatId) return res.status(400).json({ error: 'Invalid chat id' });
     if (!chatMemberStmt.get(chatId, req.user.id)) {
       return res.status(403).json({ error: 'Not a member' });
+    }
+    if (typeof canChat === 'function' && !canChat(chatId, req.user, 'manage_chatshot')) {
+      return res.status(403).json({ error: 'Not allowed to change ChatShot settings' });
     }
     try {
       const state = saveChatShotSettings({

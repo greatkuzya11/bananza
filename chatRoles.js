@@ -88,11 +88,47 @@ function memberPermissionsFromChat(chat) {
 //   targetUserId,    // for targeted actions
 //   targetRole,      // target's chat_members.role, or null when not a member
 // }
+// Non-group chats (private, general, notes, document) have no roles. They keep the
+// pre-roles rules: some actions are open to every member, some to the chat creator.
+const NON_GROUP_MEMBER_ACTIONS = new Set(['pin', 'edit_info', 'add_members', 'manage_chatshot']);
+const NON_GROUP_CREATOR_ACTIONS = new Set([
+  'manage_pin_settings',
+  'manage_context_transform',
+  'close_any_poll',
+  'clear_history',
+  'delete_chat',
+]);
+const NON_GROUP_ADMIN_ONLY_ACTIONS = new Set(['delete_any_message']);
+
+function evaluateNonGroupAction({ chat, kind, action, userId, isGlobalAdmin, isMember, targetUserId, targetRole }) {
+  // The general chat is configured by global admins only; notes and general are never destroyed.
+  if (kind === 'general' && action === 'edit_info') return isGlobalAdmin;
+  if ((kind === 'general' || kind === 'notes') && (action === 'clear_history' || action === 'delete_chat')) return false;
+  if (kind === 'private' && action === 'add_members') return false;
+  const isCreator = Number(chat.created_by || 0) === userId;
+  // Leaving / removing outside regular groups only applies to document chats; the creator stays.
+  if (action === 'leave') return kind === 'document' && isMember && !isCreator;
+  if (action === 'remove_member') {
+    if (kind !== 'document' || !targetUserId || !targetRole || targetUserId === userId) return false;
+    return isGlobalAdmin || (isMember && isCreator);
+  }
+
+  const known = NON_GROUP_MEMBER_ACTIONS.has(action)
+    || NON_GROUP_CREATOR_ACTIONS.has(action)
+    || NON_GROUP_ADMIN_ONLY_ACTIONS.has(action);
+  if (!known) return false;
+  if (isGlobalAdmin) return true;
+  if (!isMember) return false;
+  if (NON_GROUP_MEMBER_ACTIONS.has(action)) return true;
+  if (NON_GROUP_CREATOR_ACTIONS.has(action)) return Number(chat.created_by || 0) === userId;
+  return false;
+}
+
 function evaluateChatAction(input = {}) {
   const { chat, action } = input;
   if (!GROUP_POLICY[action]) return false;
   const kind = chatKind(chat);
-  if (!kind || kind === 'notes' || kind === 'document') return false;
+  if (!kind) return false;
 
   const userId = Number(input.userId || 0);
   const isGlobalAdmin = Boolean(input.isGlobalAdmin);
@@ -101,21 +137,8 @@ function evaluateChatAction(input = {}) {
   const targetUserId = Number(input.targetUserId || 0);
   const targetRole = normalizeRole(input.targetRole);
 
-  if (kind === 'private') {
-    if (isGlobalAdmin) return action === 'pin' || action === 'clear_history' || action === 'delete_chat' || action === 'delete_any_message';
-    if (!isMember) return false;
-    if (action === 'pin') return true;
-    if (action === 'clear_history' || action === 'delete_chat') {
-      return Number(chat.created_by || 0) === userId;
-    }
-    return false;
-  }
-
-  if (kind === 'general') {
-    if (isGlobalAdmin) return action !== 'leave' && action !== 'transfer_ownership' && action !== 'manage_admins'
-      && action !== 'clear_history' && action !== 'delete_chat';
-    if (!isMember) return false;
-    return action === 'pin';
+  if (kind !== 'group') {
+    return evaluateNonGroupAction({ chat, kind, action, userId, isGlobalAdmin, isMember, targetUserId, targetRole });
   }
 
   // Regular group.

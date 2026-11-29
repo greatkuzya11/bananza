@@ -30,6 +30,7 @@ const ROOT_FILES = [
   'weather.js',
   'websocket.js',
   'sessions.js',
+  'chatRoles.js',
   'fileAccess.js',
 ];
 

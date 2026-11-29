@@ -665,6 +665,73 @@ test('group invite links enforce permissions, rotate tokens and join users once'
   }
 });
 
+test('group roles gate chat management routes', async () => {
+  const { admin, bob, carol } = scenario;
+  const dave = createSession(sandbox.baseUrl);
+  await dave.register(makeUser('roledave'));
+
+  // bob owns the group; carol and dave are members; admin (global admin) is not a member.
+  const { data: chat } = await bob.request('/api/chats', {
+    method: 'POST',
+    json: { name: `Roles ${Date.now()}`, type: 'group', memberIds: [carol.user.id, dave.user.id] },
+  });
+  const chatId = Number(chat.id);
+  assert.equal(Number(chat.members_can_edit_info), 0);
+  assert.equal(Number(chat.members_can_add_members), 1);
+  assert.equal(Number(chat.members_can_pin), 1);
+
+  const rolesDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
+  const setRole = (userId, role) => rolesDb.prepare('UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=?').run(role, chatId, userId);
+  const post = (session, text) => session.request(`/api/chats/${chatId}/messages`, { method: 'POST', json: { text } });
+  try {
+    // Members cannot edit info in new groups; the owner can.
+    await carol.request(`/api/chats/${chatId}`, { method: 'PUT', json: { name: 'Carol rename' }, expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}/background-style`, { method: 'PUT', json: { style: 'tile' }, expectedStatus: 403 });
+    await bob.request(`/api/chats/${chatId}`, { method: 'PUT', json: { name: 'Owner rename' } });
+
+    // Members may pin by default, but not when the group disables it.
+    const carolMessage = await post(carol, 'carol says hi');
+    await carol.request(`/api/messages/${carolMessage.data.id}/pin`, { method: 'POST', json: {} });
+    rolesDb.prepare('UPDATE chats SET members_can_pin=0, members_can_add_members=0 WHERE id=?').run(chatId);
+    const carolSecond = await post(carol, 'carol again');
+    await carol.request(`/api/messages/${carolSecond.data.id}/pin`, { method: 'POST', json: {}, expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}/members`, { method: 'POST', json: { userId: admin.user.id }, expectedStatus: 403 });
+
+    // Members cannot delete others' messages or remove members; admins can, within hierarchy.
+    const daveMessage = await post(dave, 'dave message');
+    await carol.request(`/api/messages/${daveMessage.data.id}`, { method: 'DELETE', expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}/members/${dave.user.id}`, { method: 'DELETE', expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}/invite-link`, { expectedStatus: 403 });
+
+    setRole(carol.user.id, 'admin');
+    await carol.request(`/api/chats/${chatId}`, { method: 'PUT', json: { name: 'Admin rename' } });
+    await carol.request(`/api/messages/${carolSecond.data.id}/pin`, { method: 'POST', json: {} });
+    await carol.request(`/api/chats/${chatId}/invite-link`);
+    await carol.request(`/api/messages/${daveMessage.data.id}`, { method: 'DELETE' });
+    await carol.request(`/api/chats/${chatId}/members/${bob.user.id}`, { method: 'DELETE', expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}/history`, { method: 'DELETE', expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}`, { method: 'DELETE', expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}/members/${dave.user.id}`, { method: 'DELETE' });
+    await carol.request(`/api/chats/${chatId}/members/${dave.user.id}`, { method: 'DELETE', expectedStatus: 404 });
+
+    // The owner cannot leave (ownership transfer comes later); an admin can.
+    await bob.request(`/api/chats/${chatId}/members/me`, { method: 'DELETE', expectedStatus: 403 });
+    await bob.request(`/api/chats/${chatId}/members/${bob.user.id}`, { method: 'DELETE', expectedStatus: 403 });
+
+    // Ownership follows the role, not created_by.
+    setRole(bob.user.id, 'admin');
+    setRole(carol.user.id, 'owner');
+    await bob.request(`/api/chats/${chatId}/history`, { method: 'DELETE', expectedStatus: 403 });
+    await carol.request(`/api/chats/${chatId}/history`, { method: 'DELETE' });
+    await bob.request(`/api/chats/${chatId}/members/me`, { method: 'DELETE' });
+
+    // Global admins keep full control.
+    await admin.request(`/api/chats/${chatId}`, { method: 'DELETE' });
+  } finally {
+    rolesDb.close();
+  }
+});
+
 test('context convert all-chat availability respects chat-level gates and bot enabled state', async () => {
   const { admin, bob, carol } = scenario;
   const db = new Database(path.join(sandbox.appDir, 'bananza.db'));
@@ -998,7 +1065,7 @@ test('AI bot chat settings persist through admin state reload for every bot type
   }
 });
 
-test('ChatShot can be enabled by a member and posts an image as chatShot without joining the chat', async () => {
+test('ChatShot can be enabled by a group admin and posts an image as chatShot without joining the chat', async () => {
   const { admin, bob, carol } = scenario;
   const db = new Database(path.join(sandbox.appDir, 'bananza.db'));
 
@@ -1025,6 +1092,13 @@ test('ChatShot can be enabled by a member and posts an image as chatShot without
     assert.equal(initialState.data.enabled, false);
     assert.equal(initialState.data.ready, false);
     assert.equal(initialState.data.banana_filter_enabled, true);
+
+    await carol.request(`/api/chats/${chatId}/chatshot`, {
+      method: 'PUT',
+      json: { enabled: true, botId: bot.id },
+      expectedStatus: 403,
+    });
+    db.prepare("UPDATE chat_members SET role='admin' WHERE chat_id=? AND user_id=?").run(chatId, bob.user.id);
 
     const enabledState = await bob.request(`/api/chats/${chatId}/chatshot`, {
       method: 'PUT',

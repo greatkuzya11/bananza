@@ -117,35 +117,55 @@ test('group: global admin may do every untargeted action except leaving without 
   }
 });
 
-test('private chats have no roles: pin for members, destructive actions for creator', () => {
+test('private chats keep pre-roles rules: member actions, creator actions, no membership changes', () => {
   const chat = { id: 20, type: 'private', created_by: OWNER };
-  assert.equal(check('pin', 'member', { chat, userId: MEMBER }), true);
-  assert.equal(check('clear_history', 'member', { chat, userId: OWNER }), true);
-  assert.equal(check('clear_history', 'member', { chat, userId: MEMBER }), false);
-  assert.equal(check('delete_chat', 'member', { chat, userId: OWNER }), true);
-  for (const action of ['edit_info', 'add_members', 'leave', 'manage_invite', 'delete_any_message']) {
+  for (const action of ['pin', 'edit_info', 'manage_chatshot']) {
+    assert.equal(check(action, 'member', { chat, userId: MEMBER }), true, action);
+  }
+  for (const action of ['clear_history', 'delete_chat', 'manage_pin_settings', 'manage_context_transform', 'close_any_poll']) {
+    assert.equal(check(action, 'member', { chat, userId: OWNER }), true, `${action} as creator`);
+    assert.equal(check(action, 'member', { chat, userId: MEMBER }), false, `${action} as peer`);
+  }
+  for (const action of ['add_members', 'leave', 'manage_invite', 'delete_any_message', 'manage_permissions']) {
     assert.equal(check(action, 'member', { chat, userId: OWNER }), false, action);
   }
+  assert.equal(check('remove_member', 'member', { chat, userId: OWNER, targetUserId: MEMBER, targetRole: 'member' }), false);
   assert.equal(check('delete_chat', null, { chat, isGlobalAdmin: true }), true);
+  assert.equal(check('delete_any_message', null, { chat, isGlobalAdmin: true }), true);
+  assert.equal(check('pin', null, { chat, userId: OUTSIDER }), false);
 });
 
-test('general chat is managed by global admins only', () => {
+test('general chat: info is global-admin only and it is never cleared or deleted', () => {
   const chat = { id: 1, type: 'general', created_by: null };
   assert.equal(check('pin', 'member', { chat }), true);
-  for (const action of ['edit_info', 'add_members', 'manage_invite', 'leave', 'delete_chat', 'clear_history']) {
+  assert.equal(check('edit_info', 'member', { chat }), false);
+  assert.equal(check('edit_info', null, { chat, isGlobalAdmin: true }), true);
+  for (const action of ['delete_chat', 'clear_history']) {
+    assert.equal(check(action, null, { chat, isGlobalAdmin: true }), false, action);
+  }
+  for (const action of ['manage_invite', 'leave', 'manage_admins']) {
     assert.equal(check(action, 'member', { chat }), false, action);
   }
-  assert.equal(check('edit_info', null, { chat, isGlobalAdmin: true }), true);
-  assert.equal(check('delete_chat', null, { chat, isGlobalAdmin: true }), false);
 });
 
-test('notes and document chats are outside the role policy', () => {
-  for (const chat of [group({ is_notes: 1 }), group({ is_document: 1 })]) {
-    for (const action of CHAT_ACTIONS) {
-      assert.equal(check(action, 'owner', { chat }), false);
-      assert.equal(check(action, null, { chat, isGlobalAdmin: true }), false);
-    }
-  }
+test('notes chats: owner settings only, never destroyed through chat routes', () => {
+  const chat = group({ is_notes: 1 });
+  assert.equal(check('manage_context_transform', 'member', { chat, userId: OWNER }), true);
+  assert.equal(check('manage_pin_settings', 'member', { chat, userId: OWNER }), true);
+  assert.equal(check('delete_chat', 'member', { chat, userId: OWNER }), false);
+  assert.equal(check('clear_history', 'member', { chat, userId: OWNER }), false);
+  assert.equal(check('leave', 'member', { chat, userId: OWNER }), false);
+});
+
+test('document chats: creator manages members, others may leave', () => {
+  const chat = group({ is_document: 1, members_can_edit_info: 0 });
+  assert.equal(check('edit_info', 'member', { chat, userId: MEMBER }), true, 'member permissions do not apply to documents');
+  assert.equal(check('remove_member', 'member', { chat, userId: OWNER, targetUserId: MEMBER, targetRole: 'member' }), true);
+  assert.equal(check('remove_member', 'member', { chat, userId: MEMBER, targetUserId: ADMIN, targetRole: 'member' }), false);
+  assert.equal(check('leave', 'member', { chat, userId: MEMBER }), true);
+  assert.equal(check('leave', 'member', { chat, userId: OWNER }), false);
+  assert.equal(check('delete_chat', 'member', { chat, userId: OWNER }), true);
+  assert.equal(check('manage_admins', 'member', { chat, userId: OWNER, targetUserId: MEMBER, targetRole: 'member' }), false);
 });
 
 test('unknown action is denied', () => {

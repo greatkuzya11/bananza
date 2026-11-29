@@ -63,6 +63,7 @@ const { createVideoNoteFeature } = require('./videoNotes');
 const { createVideoNoteStorage } = require('./videoNotes/storage');
 const { createTelegramTranscriptionFeature } = require('./telegramTranscription');
 const { extractMentionTokens } = require('./mentionTokens');
+const { createChatRoles } = require('./chatRoles');
 
 // JWT Secret
 const SECRET_PATH = path.join(__dirname, '.secret');
@@ -642,6 +643,7 @@ aiBotFeature = createAiBotFeature({
   onMessagePublished: (message) => handleChatListMessageCreated(message),
   saveMessageMentions: (messageId, chatId, text) => saveMessageMentions(messageId, chatId, text),
   messageActions,
+  canChat: (chatOrId, user, action, options) => canChat(chatOrId, user, action, options),
   onBotMembershipChanged: (event) => handleBotMembershipSystemEvent(event),
   getDocumentPlainText: (chatId) => documentsFeature?.getDocumentPlainText?.(chatId) || '',
 });
@@ -817,8 +819,8 @@ const chatMemberPreferencesStmt = db.prepare(`
   FROM chat_members
   WHERE chat_id=? AND user_id=?
 `);
-const chatPinSettingsStmt = db.prepare('SELECT id, created_by, allow_unpin_any_pin FROM chats WHERE id=?');
-const chatContextTransformSettingsStmt = db.prepare('SELECT id, created_by, context_transform_enabled FROM chats WHERE id=?');
+const chatPinSettingsStmt = db.prepare('SELECT * FROM chats WHERE id=?');
+const chatContextTransformSettingsStmt = db.prepare('SELECT * FROM chats WHERE id=?');
 const editableMessageForUpdateStmt = db.prepare(`
   SELECT
     m.*,
@@ -1251,11 +1253,12 @@ function isChatMember(chatId, userId) {
   return !!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, userId);
 }
 
-function canManageContextTransform(chat, user) {
-  if (!chat || !user) return false;
-  if (user.is_admin) return true;
-  if (!isChatMember(chat.id, user.id)) return false;
-  return Number(chat.created_by || 0) === Number(user.id);
+const chatRoles = createChatRoles({ db });
+// Member permissions for newly created groups: edit info off, add members on, pin on.
+const NEW_GROUP_MEMBER_PERMISSIONS = [0, 1, 1];
+
+function canChat(chatOrId, user, action, options) {
+  return chatRoles.can(chatOrId, user, action, options);
 }
 
 function scheduleEditedMessagePreview(messageRow, text) {
@@ -1942,7 +1945,7 @@ function inviteLinksSupportedForChat(chat) {
 
 function canManageChatInviteLink(chat, user) {
   if (!chat || !user || !inviteLinksSupportedForChat(chat)) return false;
-  return Boolean(user.is_admin || Number(chat.created_by || 0) === Number(user.id || 0));
+  return canChat(chat, user, 'manage_invite');
 }
 
 function ensureChatInviteToken(chatId) {
@@ -2001,10 +2004,10 @@ documentsFeature = createDocumentsFeature({
   onMessagePublished: (message) => handleChatListMessageCreated(message),
 });
 
-function canManageDestructiveChat(chat, user) {
+function canManageDestructiveChat(chat, user, action) {
   if (!chat || !user) return false;
   if (isNotesChatRow(chat) || isGeneralChatRow(chat) || !isGroupOrPrivateChatRow(chat)) return false;
-  return Boolean(user.is_admin || Number(chat.created_by || 0) === Number(user.id || 0));
+  return canChat(chat, user, action);
 }
 
 function getChatLastAnyMessageId(chatId) {
@@ -2514,7 +2517,7 @@ app.post('/api/chats', auth, (req, res) => {
   }
 
   const groupCreateResult = db.transaction(() => {
-    const created = db.prepare('INSERT INTO chats(name,type,created_by) VALUES(?,?,?)').run(name.trim(), 'group', req.user.id);
+    const created = db.prepare('INSERT INTO chats(name,type,created_by,members_can_edit_info,members_can_add_members,members_can_pin) VALUES(?,?,?,?,?,?)').run(name.trim(), 'group', req.user.id, ...NEW_GROUP_MEMBER_PERMISSIONS);
     const createdChatId = Number(created.lastInsertRowid || 0);
     const addMemberStmt = db.prepare('INSERT OR IGNORE INTO chat_members(chat_id,user_id) VALUES(?,?)');
     db.prepare("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role) VALUES(?,?,'owner')").run(createdChatId, req.user.id);
@@ -2567,7 +2570,7 @@ app.post('/api/chats', auth, (req, res) => {
   });
   return res.json(publicChatPayload(groupCreateResult.createdChat));
 
-  const r = db.prepare('INSERT INTO chats(name,type,created_by) VALUES(?,?,?)').run(name.trim(), 'group', req.user.id);
+  const r = db.prepare('INSERT INTO chats(name,type,created_by,members_can_edit_info,members_can_add_members,members_can_pin) VALUES(?,?,?,?,?,?)').run(name.trim(), 'group', req.user.id, ...NEW_GROUP_MEMBER_PERMISSIONS);
   const chatId = r.lastInsertRowid;
   db.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'owner')").run(chatId, req.user.id);
 
@@ -2803,8 +2806,8 @@ app.delete('/api/chats/:chatId/history', auth, (req, res) => {
   const chatId = +req.params.chatId;
   const chat = db.prepare('SELECT * FROM chats WHERE id=?').get(chatId);
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
-  if (!canManageDestructiveChat(chat, req.user)) {
-    return res.status(403).json({ error: 'Only chat creator or admin can clear history' });
+  if (!canManageDestructiveChat(chat, req.user, 'clear_history')) {
+    return res.status(403).json({ error: 'Only chat owner or admin can clear history' });
   }
   deleteChatMessageData(chatId, { deleteChat: false });
   broadcastToChatAll(chatId, {
@@ -2827,8 +2830,8 @@ app.delete('/api/chats/:chatId', auth, (req, res) => {
   const chatId = +req.params.chatId;
   const chat = db.prepare('SELECT * FROM chats WHERE id=?').get(chatId);
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
-  if (!canManageDestructiveChat(chat, req.user)) {
-    return res.status(403).json({ error: 'Only chat creator or admin can delete chat' });
+  if (!canManageDestructiveChat(chat, req.user, 'delete_chat')) {
+    return res.status(403).json({ error: 'Only chat owner or admin can delete chat' });
   }
   const members = db.prepare('SELECT user_id FROM chat_members WHERE chat_id=?').all(chatId);
   const avatarPath = chatAssetPathFromUrl(chat.avatar_url, AVATARS_DIR);
@@ -2901,12 +2904,10 @@ app.put('/api/chats/:chatId/pin-settings', auth, (req, res) => {
   const chat = chatPinSettingsStmt.get(chatId);
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
 
-  if (!req.user.is_admin) {
-    if (!isChatMember(chatId, req.user.id))
-      return res.status(403).json({ error: 'Not a member' });
-    if (Number(chat.created_by || 0) !== Number(req.user.id))
-      return res.status(403).json({ error: 'Only chat creator or admin can change pin settings' });
-  }
+  if (!req.user.is_admin && !isChatMember(chatId, req.user.id))
+    return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'manage_pin_settings'))
+    return res.status(403).json({ error: 'Only chat owner or admin can change pin settings' });
 
   const allowUnpinAnyPin = boolPreferenceValue(
     req.body?.allow_unpin_any_pin,
@@ -2925,8 +2926,8 @@ app.put('/api/chats/:chatId/context-transform-settings', auth, (req, res) => {
   if (!chatId) return res.status(400).json({ error: 'Invalid chat' });
   const chat = chatContextTransformSettingsStmt.get(chatId);
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
-  if (!canManageContextTransform(chat, req.user)) {
-    return res.status(403).json({ error: 'Only chat creator or admin can change context transform settings' });
+  if (!canChat(chat, req.user, 'manage_context_transform')) {
+    return res.status(403).json({ error: 'Only chat owner or admin can change context transform settings' });
   }
 
   const enabled = boolPreferenceValue(
@@ -2948,7 +2949,7 @@ app.get('/api/chats/:chatId/invite-link', auth, (req, res) => {
     const chat = db.prepare('SELECT * FROM chats WHERE id=?').get(chatId);
     if (!chat) return res.status(404).json({ error: 'Chat not found' });
     if (!inviteLinksSupportedForChat(chat)) return res.status(400).json({ error: 'Invite links are only available for group chats' });
-    if (!canManageChatInviteLink(chat, req.user)) return res.status(403).json({ error: 'Only chat creator or admin can copy invite link' });
+    if (!canManageChatInviteLink(chat, req.user)) return res.status(403).json({ error: 'Only chat owner or admin can copy invite link' });
     const token = ensureChatInviteToken(chatId);
     res.json(chatInvitePayload(req, token));
   } catch (error) {
@@ -2964,7 +2965,7 @@ app.post('/api/chats/:chatId/invite-link/rotate', auth, (req, res) => {
     const chat = db.prepare('SELECT * FROM chats WHERE id=?').get(chatId);
     if (!chat) return res.status(404).json({ error: 'Chat not found' });
     if (!inviteLinksSupportedForChat(chat)) return res.status(400).json({ error: 'Invite links are only available for group chats' });
-    if (!canManageChatInviteLink(chat, req.user)) return res.status(403).json({ error: 'Only chat creator or admin can refresh invite link' });
+    if (!canManageChatInviteLink(chat, req.user)) return res.status(403).json({ error: 'Only chat owner or admin can refresh invite link' });
     const token = rotateChatInviteToken(chatId);
     res.json(chatInvitePayload(req, token));
   } catch (error) {
@@ -3027,6 +3028,8 @@ app.post('/api/chats/:chatId/members', auth, (req, res) => {
   if (chat.type === 'private') return res.status(400).json({ error: 'Cannot add to private chat' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'add_members'))
+    return res.status(403).json({ error: 'Not allowed to add members' });
   const targetUser = db.prepare('SELECT id,username,display_name,COALESCE(is_ai_bot,0) as is_ai_bot FROM users WHERE id=?').get(userId);
   if (!targetUser) return res.status(404).json({ error: 'User not found' });
   if (Number(targetUser.is_ai_bot) !== 0) {
@@ -3085,11 +3088,11 @@ app.delete('/api/chats/:chatId/members/me', auth, (req, res) => {
   if (chat.type !== 'group' || isNotesChatRow(chat) || isGeneralChatRow(chat)) {
     return res.status(400).json({ error: 'Cannot leave this chat' });
   }
-  if (Number(chat.created_by || 0) === Number(req.user.id)) {
-    return res.status(403).json({ error: 'Chat creator cannot leave this chat' });
-  }
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id)) {
     return res.status(403).json({ error: 'Not a member' });
+  }
+  if (!canChat(chat, req.user, 'leave')) {
+    return res.status(403).json({ error: 'Chat owner cannot leave this chat' });
   }
 
   db.prepare('DELETE FROM chat_members WHERE chat_id=? AND user_id=?').run(chatId, req.user.id);
@@ -3781,7 +3784,7 @@ app.post('/api/messages/:id/poll-close', auth, msgLimiter, (req, res) => {
   if (!state) return res.status(404).json({ error: 'Poll not found' });
   const canClose = req.user.is_admin ||
     Number(state.created_by) === Number(req.user.id) ||
-    Number(state.chat_created_by) === Number(req.user.id);
+    canChat(Number(state.chat_id), req.user, 'close_any_poll');
   if (!canClose) return res.status(403).json({ error: 'Not allowed to close this poll' });
 
   try {
@@ -3824,6 +3827,11 @@ app.get('/api/messages/:id/poll-voters', auth, (req, res) => {
 
 app.post('/api/messages/:id/pin', auth, msgLimiter, (req, res) => {
   const mid = +req.params.id;
+  const pinTarget = mid > 0 ? db.prepare('SELECT chat_id FROM messages WHERE id=?').get(mid) : null;
+  if (pinTarget && isChatMember(pinTarget.chat_id, req.user.id)
+    && !canChat(Number(pinTarget.chat_id), req.user, 'pin')) {
+    return res.status(403).json({ error: 'Not allowed to pin messages in this chat' });
+  }
   try {
     const payload = messageActions.pinMessage({ actor: req.user, messageId: mid });
     res.json(payload);
@@ -3852,6 +3860,7 @@ app.delete('/api/messages/:id/pin', auth, (req, res) => {
 
   const canUnpin = req.user.is_admin ||
     Number(pin.pinned_by) === Number(req.user.id) ||
+    ['owner', 'admin'].includes(chatRoles.getMemberRole(pin.chat_id, req.user.id)) ||
     (member && pin.allow_unpin_any_pin !== 0);
   if (!canUnpin) return res.status(403).json({ error: 'Not allowed to unpin this message' });
 
@@ -4153,6 +4162,8 @@ app.put('/api/chats/:chatId', auth, (req, res) => {
   if (chat.type === 'private') return res.status(400).json({ error: 'Cannot edit private chat' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'edit_info'))
+    return res.status(403).json({ error: 'Not allowed to change chat info' });
 
   const { name } = req.body;
   if (!name || typeof name !== 'string' || name.trim().length < 1 || name.length > 50)
@@ -4181,6 +4192,8 @@ app.post('/api/chats/:chatId/avatar', auth, upLimiter, (req, res) => {
   if (chat.type === 'private') return res.status(400).json({ error: 'Cannot edit private chat' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'edit_info'))
+    return res.status(403).json({ error: 'Not allowed to change chat info' });
 
   avatarUpload.single('avatar')(req, res, (err) => {
     if (err) return res.status(400).json({ error: err.message || 'Upload failed' });
@@ -4212,6 +4225,8 @@ app.delete('/api/chats/:chatId/avatar', auth, (req, res) => {
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'edit_info'))
+    return res.status(403).json({ error: 'Not allowed to change chat info' });
 
   if (chat.avatar_url) {
     const oldFile = path.join(AVATARS_DIR, path.basename(chat.avatar_url));
@@ -4241,12 +4256,15 @@ app.delete('/api/chats/:chatId/members/:userId', auth, (req, res) => {
   if (chat.type !== 'group') return res.status(400).json({ error: 'Cannot remove from this chat' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
-  if (userId === req.user.id && Number(chat.created_by || 0) === Number(req.user.id)) {
-    return res.status(403).json({ error: 'Chat creator cannot leave this chat' });
+  if (userId === req.user.id) {
+    if (!canChat(chat, req.user, 'leave'))
+      return res.status(403).json({ error: 'Chat owner cannot leave this chat' });
+  } else {
+    if (!chatRoles.getMemberRole(chatId, userId))
+      return res.status(404).json({ error: 'User is not a member' });
+    if (!canChat(chat, req.user, 'remove_member', { targetUserId: userId }))
+      return res.status(403).json({ error: 'Not allowed to remove this member' });
   }
-  // Only creator or admin can remove others; anyone can leave
-  if (userId !== req.user.id && chat.created_by !== req.user.id && !req.user.is_admin)
-    return res.status(403).json({ error: 'Only creator or admin can remove members' });
 
   const removed = db.prepare('DELETE FROM chat_members WHERE chat_id=? AND user_id=?').run(chatId, userId);
   db.prepare(`
@@ -4361,6 +4379,8 @@ app.post('/api/chats/:chatId/background', auth, upLimiter, (req, res) => {
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'edit_info'))
+    return res.status(403).json({ error: 'Not allowed to change chat info' });
 
   backgroundUpload.single('background')(req, res, (err) => {
     if (err) return res.status(400).json({ error: err.message || 'Upload failed' });
@@ -4396,6 +4416,8 @@ app.delete('/api/chats/:chatId/background', auth, (req, res) => {
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'edit_info'))
+    return res.status(403).json({ error: 'Not allowed to change chat info' });
 
   if (chat.background_url) {
     const oldFile = path.join(BACKGROUNDS_DIR, path.basename(chat.background_url));
@@ -4424,6 +4446,8 @@ app.put('/api/chats/:chatId/background-style', auth, (req, res) => {
   if (!chat) return res.status(404).json({ error: 'Chat not found' });
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
+  if (!canChat(chat, req.user, 'edit_info'))
+    return res.status(403).json({ error: 'Not allowed to change chat info' });
 
   const oldStyle = chat.background_style || 'cover';
   const styleChanged = style !== oldStyle;
@@ -4581,7 +4605,7 @@ app.delete('/api/messages/:id', auth, (req, res) => {
   const mid = +req.params.id;
   const m = db.prepare('SELECT * FROM messages WHERE id=?').get(mid);
   if (!m) return res.status(404).json({ error: 'Not found' });
-  if (!req.user.is_admin && m.user_id !== req.user.id)
+  if (m.user_id !== req.user.id && !canChat(Number(m.chat_id), req.user, 'delete_any_message'))
     return res.status(403).json({ error: 'Not allowed' });
   if (db.prepare('SELECT 1 FROM call_messages WHERE message_id=?').get(mid)) {
     return res.status(400).json({ error: 'Call messages cannot be deleted' });
