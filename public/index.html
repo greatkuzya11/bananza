@@ -7,7 +7,7 @@
   <title>🍌 BananZa</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍌</text></svg>">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css?v=1.9.4">
-  <link rel="stylesheet" href="/css/style.css?v=20261128-longpress-keyboard">
+  <link rel="stylesheet" href="/css/style.css?v=20261129-group-roles-ui">
   <link rel="stylesheet" href="/css/calls.css?v=20260621-call-mobile-controls">
   <link rel="stylesheet" href="/css/voice.css?v=glass-voice-play-2">
   <link rel="stylesheet" href="/css/telegram-transcription.css?v=20260915-settings-spacing">
@@ -2726,6 +2726,32 @@
           <div class="settings-hint">When off, only the person who pinned the message and admins can unpin it.</div>
           <div id="chatPinSettingsStatus" class="chat-preferences-status"></div>
         </div>
+        <div id="chatMemberPermissionsSection" class="chat-preferences-block hidden">
+          <h4 data-i18n="Member permissions">Member permissions</h4>
+          <div class="settings-item settings-toggle-item">
+            <span data-i18n="Members can change group info">Members can change group info</span>
+            <label class="toggle-switch">
+              <input type="checkbox" id="chatMemberPermEditInfoToggle">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="settings-item settings-toggle-item">
+            <span data-i18n="Members can add members">Members can add members</span>
+            <label class="toggle-switch">
+              <input type="checkbox" id="chatMemberPermAddMembersToggle">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="settings-item settings-toggle-item">
+            <span data-i18n="Members can pin messages">Members can pin messages</span>
+            <label class="toggle-switch">
+              <input type="checkbox" id="chatMemberPermPinToggle">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="settings-hint" data-i18n="The owner and admins can always do these things.">The owner and admins can always do these things.</div>
+          <div id="chatMemberPermissionsStatus" class="chat-preferences-status"></div>
+        </div>
         <div id="chatInviteLinkSection" class="chat-preferences-block hidden">
           <h4 data-i18n="Invite link">Invite link</h4>
           <div class="settings-item chat-invite-card">
@@ -3039,7 +3065,7 @@
   <script src="/js/sounds.js"></script>
   <script src="/js/messageCache.js"></script>
   <script src="/js/ai-image-risk.js"></script>
-  <script src="/js/i18n.js?v=20261129-group-roles"></script>
+  <script src="/js/i18n.js?v=20261129-group-roles-ui"></script>
   <script src="/vendor/leaflet/leaflet.js?v=1.9.4"></script>
   <script src="/js/document-editor.bundle.js?v=20260620-doc-image-handles1"></script>
   <script src="/js/qip-infium-original.js?v=20260523-qip-infium-original"></script>
@@ -3061,9 +3087,9 @@
     <script src="/js/app/mobile-viewport.js?v=20260531-dom-mobile-shell"></script>
     <script src="/js/app/chat-header-actions.js?v=20261107-capsule-overflow"></script>
     <script src="/js/app/shell/mobile-composer-guard.js?v=20261128-longpress-keyboard"></script>
-    <script src="/js/app/shell/events.js?v=20261128-new-chat-search"></script>
-    <script src="/js/app/shell/ui-runtime.js?v=20261128-new-chat-search"></script>
-    <script src="/js/app/shell/shell-runtime.js?v=20261128-new-chat-search"></script>
+    <script src="/js/app/shell/events.js?v=20261129-group-roles-ui"></script>
+    <script src="/js/app/shell/ui-runtime.js?v=20261129-group-roles-ui"></script>
+    <script src="/js/app/shell/shell-runtime.js?v=20261129-group-roles-ui"></script>
     <script src="/js/app/shell/mobile-runtime-adapters.js?v=20260601-runtime-final"></script>
     <script src="/js/app/modal-manager.js?v=20261107-chat-capsule"></script>
   <script src="/js/app/settings/ui-settings.js?v=20261107-poll-composer"></script>
@@ -3093,7 +3119,7 @@
   <script src="/js/app/messages/state.js?v=20260531-messages"></script>
   <script src="/js/app/messages/attachments.js?v=20261024-visible-preparation"></script>
   <script src="/js/app/messages/locations.js?v=20260702-maps1"></script>
-  <script src="/js/app/messages/polls.js?v=20260531-messages"></script>
+  <script src="/js/app/messages/polls.js?v=20261129-group-roles-ui"></script>
   <script src="/js/app/messages/call-cards.js?v=20260531-messages"></script>
   <script src="/js/app/messages/outbox.js?v=20261024-media-reply-edit"></script>
   <script src="/js/app/messages/updates.js?v=20261024-media-reply-edit"></script>
@@ -3119,7 +3145,7 @@
   <script src="/js/app/boot/api.js?v=20260531-runtime-split"></script>
   <script src="/js/app/boot/auth.js?v=20260531-runtime-split"></script>
   <script src="/js/app/boot/websocket.js?v=20260531-runtime-split"></script>
-  <script src="/js/app/boot/ws-dispatch.js?v=20261128-typing-per-chat"></script>
+  <script src="/js/app/boot/ws-dispatch.js?v=20261129-group-roles-ui"></script>
   <script src="/js/app/boot/runtime-core.js?v=20260601-runtime-final"></script>
   <script src="/js/app/boot/composition/export-utils.js?v=20260601-feature-composition-final"></script>
   <script src="/js/app/boot/composition/feature-primitives.js?v=20260601-feature-composition-final"></script>

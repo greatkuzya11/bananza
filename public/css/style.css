@@ -431,6 +431,7 @@ input[type="radio"]:focus-visible {
   .msg-reply,
   .avatar-upload-label,
   .member-remove,
+  .member-role-action,
   .color-swatch,
   .mention-picker-item,
   .forward-chat-item
@@ -4808,19 +4809,6 @@ select.modal-input optgroup {
   line-height: 1;
   pointer-events: none;
 }
-.user-list-item.chat-owner .name::after {
-  content: 'Creator';
-  display: inline-flex;
-  align-items: center;
-  margin-left: 8px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--accent-soft-bg);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-  vertical-align: middle;
-}
 .user-list-item .name {
   min-width: 0;
   overflow: hidden;
@@ -8157,6 +8145,21 @@ html[data-visual-mode="rich"] .poll-card {
   justify-content: center; border-radius: 50%; flex-shrink: 0;
 }
 .member-remove:hover { color: var(--danger); background: rgba(225,112,118,.15); }
+.member-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.member-role-badge {
+  flex-shrink: 0; padding: 1px 6px; border-radius: 6px;
+  font-size: 11px; font-weight: 700; line-height: 16px;
+  color: var(--accent); background: var(--accent-soft-bg);
+}
+.member-role-badge.is-owner { color: #b8860b; background: rgba(229,202,119,.22); }
+.member-role-action {
+  color: var(--text-secondary); font-size: 15px;
+  width: 28px; height: 28px; display: flex; align-items: center;
+  justify-content: center; border-radius: 50%; flex-shrink: 0;
+}
+.member-role-action:first-of-type { margin-left: auto; }
+.member-role-action:hover { color: var(--accent); background: var(--accent-soft-bg); }
+.member-role-action ~ .member-remove { margin-left: 0; }
 
 /* ── Chat header avatar ──────────────────────────────────────────────────── */
 .chat-header-avatar {

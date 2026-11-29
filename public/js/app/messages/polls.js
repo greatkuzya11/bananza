@@ -279,11 +279,10 @@
       const poll = normalizePoll(msg?.poll);
       if (!getCurrentUser() || !poll || poll.is_closed) return false;
       const chat = getChatById(msg?.chat_id || msg?.chatId || getCurrentChatId());
-      return Boolean(
-        getCurrentUser().is_admin ||
-        Number(poll.created_by || 0) === Number(getCurrentUser().id || 0) ||
-        Number(chat?.created_by || 0) === Number(getCurrentUser().id || 0)
-      );
+      if (getCurrentUser().is_admin || Number(poll.created_by || 0) === Number(getCurrentUser().id || 0)) return true;
+      const caps = chat && chat.capabilities;
+      if (caps && typeof caps === 'object' && 'close_any_poll' in caps) return caps.close_any_poll === true;
+      return Number(chat?.created_by || 0) === Number(getCurrentUser().id || 0);
     }
     
     

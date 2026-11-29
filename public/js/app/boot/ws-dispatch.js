@@ -260,7 +260,7 @@
             const event = normalizeSystemEvent(msg.event || msg.system_event || msg.systemEvent || {});
             if (!event) break;
             const chatId = Number(msg.chatId || msg.chat_id || event.chat_id || 0);
-            const memberEventTypes = new Set(['member_added', 'member_left', 'member_removed']);
+            const memberEventTypes = new Set(['member_added', 'member_left', 'member_removed', 'member_role_changed', 'chat_owner_changed']);
             if (memberEventTypes.has(event.event_type)) {
               try { chatMembersCache.delete(chatId); } catch (e) {}
               if (Number(chatId || 0) === Number(currentChatId || 0)) {
@@ -272,6 +272,10 @@
               appendSystemEventIfVisible(event);
             }
             loadChats({ silent: true }).catch(() => {});
+            break;
+          }
+          case 'chat_access_updated': case 'chat_member_role_updated': case 'chat_owner_changed': case 'chat_permissions_updated': {
+            window.BananzaApp?.shell?.chatRolesUi?.handleRealtimeMessage?.(msg, { applyChatUpdate, openChatInfoModal, chatMembersCache, chatInfoModal, currentChatId });
             break;
           }
           case 'chat_updated': {

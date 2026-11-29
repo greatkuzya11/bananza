@@ -454,25 +454,28 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         `;
       }
     
-      function renderChatMemberItem(user, { ownerId = 0, canRemove = false } = {}) {
-        const isOwner = ownerId && Number(user?.id) === Number(ownerId);
+      function renderChatMemberItem(user, { ownerId = 0, canRemove = false, roleActions = null } = {}) {
+        const isOwner = user?.role ? user.role === 'owner' : Boolean(ownerId && Number(user?.id) === Number(ownerId));
+        const isGroupAdmin = user?.role === 'admin';
         const isBot = isAiBotDirectoryUser(user);
         const isOnline = onlineUsers.has(user?.id);
         const status = profileStatusLabel(user);
         const presenceText = isOnline ? 'online' : 'offline';
         return `
           <div class="user-list-item${isOwner ? ' chat-owner' : ''}${isBot ? ' is-ai-bot' : ''}" data-uid="${user.id}" data-bot="${isBot ? 1 : 0}">
-            <div class="member-avatar-wrap${isOwner ? ' is-owner' : ''}" title="${isOwner ? 'Chat creator' : ''}">
+            <div class="member-avatar-wrap${isOwner ? ' is-owner' : ''}" title="${isOwner ? esc(t('Group owner')) : ''}">
               ${avatarHtml(user.display_name, user.avatar_color, user.avatar_url)}
-              ${isOwner ? '<span class="member-owner-crown" aria-label="Chat creator" title="Chat creator">&#128081;</span>' : ''}
+              ${isOwner ? `<span class="member-owner-crown" aria-label="${esc(t('Group owner'))}" title="${esc(t('Group owner'))}">&#128081;</span>` : ''}
             </div>
             <div class="user-list-copy">
-              <div class="name">${esc(user.display_name)}</div>
+              <div class="member-name-row"><div class="name">${esc(user.display_name)}</div>${isOwner ? `<span class="member-role-badge is-owner">${esc(t('Owner'))}</span>` : ''}${isGroupAdmin ? `<span class="member-role-badge is-admin">${esc(t('Admin'))}</span>` : ''}</div>
               ${isBot
                 ? `<div class="user-list-meta">${esc(botChatMemberMetaText(user))}</div>`
                 : `<div class="admin-user-status ${isOnline ? 'online' : 'offline'}"><span class="status-dot"></span><span class="admin-user-status-label">${presenceText}${status ? ` <span class="user-profile-status-inline">\u2022 ${esc(status)}</span>` : ''}</span></div>`}
             </div>
-            ${canRemove && Number(user.id) !== Number(currentUser?.id || 0) ? `<button class="member-remove" data-uid="${user.id}" title="Remove">\u2715</button>` : ''}
+            ${roleActions?.toggleAdmin ? `<button type="button" class="member-role-action" data-role-action="${isGroupAdmin ? 'demote' : 'promote'}" data-uid="${user.id}" title="${esc(t(isGroupAdmin ? 'Remove admin' : 'Make admin'))}" aria-label="${esc(t(isGroupAdmin ? 'Remove admin' : 'Make admin'))}">${isGroupAdmin ? '&#9733;' : '&#9734;'}</button>` : ''}
+            ${roleActions?.transfer ? `<button type="button" class="member-role-action" data-role-action="transfer" data-uid="${user.id}" title="${esc(t('Transfer ownership'))}" aria-label="${esc(t('Transfer ownership'))}">&#128081;</button>` : ''}
+            ${canRemove && Number(user.id) !== Number(currentUser?.id || 0) ? `<button class="member-remove" data-uid="${user.id}" title="${esc(t('Remove'))}" aria-label="${esc(t('Remove'))}">\u2715</button>` : ''}
           </div>
         `;
       }
@@ -1775,12 +1778,24 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         }
       }
     
+      // Group roles: the server sends per-viewer `capabilities` and `my_role` with each chat.
+      // Older cached chats may lack them, so every check keeps its pre-roles fallback.
+      function chatCapability(chat, action, fallback) {
+        const caps = chat && chat.capabilities;
+        if (caps && typeof caps === 'object' && Object.prototype.hasOwnProperty.call(caps, action)) {
+          return caps[action] === true;
+        }
+        return typeof fallback === 'function' ? Boolean(fallback()) : false;
+      }
+      function isChatCreatorOrGlobalAdmin(chat) {
+        return Boolean(currentUser && chat && (currentUser.is_admin || Number(chat.created_by || 0) === Number(currentUser.id)));
+      }
       function chatAllowsUnpinAnyPin(chat) {
         return chat && (chat.allow_unpin_any_pin === true || chat.allow_unpin_any_pin === 1 || chat.allow_unpin_any_pin === '1');
       }
       function canManagePinSettings(chat = getChatById(currentChatId)) {
         if (!currentUser || !chat || isDocumentChat(chat)) return false;
-        return Boolean(currentUser.is_admin || Number(chat.created_by || 0) === Number(currentUser.id));
+        return chatCapability(chat, 'manage_pin_settings', () => isChatCreatorOrGlobalAdmin(chat));
       }
       function isGeneralChat(chat) {
         return String(chat?.type || '') === 'general';
@@ -1799,18 +1814,18 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
           && chat.type === 'group'
           && !isNotesChat(chat)
           && !isGeneralChat(chat)
-          && Number(chat.created_by || 0) !== Number(currentUser?.id || 0)
+          && chatCapability(chat, 'leave', () => Number(chat.created_by || 0) !== Number(currentUser?.id || 0))
         );
       }
     
-      function canManageDestructiveChat(chat) {
+      function canManageDestructiveChat(chat, action = 'delete_chat') {
         return Boolean(
           currentUser
           && chat
           && isGroupOrPrivateChat(chat)
           && !isNotesChat(chat)
           && !isGeneralChat(chat)
-          && (currentUser.is_admin || Number(chat.created_by || 0) === Number(currentUser.id))
+          && chatCapability(chat, action, () => isChatCreatorOrGlobalAdmin(chat))
         );
       }
 
@@ -1833,7 +1848,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
     
       function canManageContextTransformSettings(chat = getChatById(currentChatId)) {
         if (!currentUser || !chat) return false;
-        return Boolean(currentUser.is_admin || Number(chat.created_by || 0) === Number(currentUser.id));
+        return chatCapability(chat, 'manage_context_transform', () => isChatCreatorOrGlobalAdmin(chat));
       }
     
       function setChatContextTransformStatus(message, type = '') {
@@ -1893,9 +1908,9 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         const leaveBtn = $('#leaveChatBtn');
         const deleteBtn = $('#deleteChatBtn');
         const isDocument = isDocumentChat(chat);
-        const showClear = canManageDestructiveChat(chat);
+        const showClear = canManageDestructiveChat(chat, 'clear_history');
         const showLeave = canLeaveChat(chat);
-        const showDelete = showClear;
+        const showDelete = canManageDestructiveChat(chat, 'delete_chat');
         const labels = isDocument
           ? ['Document management', 'Clear document', 'Leave document', 'Delete document']
           : ['Chat management', 'Clear history', 'Leave chat', 'Delete chat'];
@@ -2010,7 +2025,9 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         if (!pin || !currentUser) return false;
         if (currentUser.is_admin) return true;
         if (Number(pin.pinned_by) === Number(currentUser.id)) return true;
-        return chatAllowsUnpinAnyPin(getChatById(pin.chat_id));
+        const chat = getChatById(pin.chat_id);
+        if (chat && (chat.my_role === 'owner' || chat.my_role === 'admin')) return true;
+        return chatAllowsUnpinAnyPin(chat);
       }
     
       function getPinActionState(msg) {
@@ -2018,6 +2035,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         const chatId = Number(msg.chat_id || msg.chatId || currentChatId || 0);
         const pin = getPinForMessage(msg.id, chatId);
         if (!pin) {
+          if (!chatCapability(getChatById(chatId), 'pin', () => true)) return { show: false };
           return {
             show: true,
             isPinned: false,

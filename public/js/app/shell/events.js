@@ -361,7 +361,9 @@
         return Boolean(
           currentUser
           && isInviteCapableGroupChat(chat)
-          && (currentUser.is_admin || Number(chat.created_by || 0) === Number(currentUser.id))
+          && (chat.capabilities && typeof chat.capabilities === 'object' && 'manage_invite' in chat.capabilities
+            ? chat.capabilities.manage_invite === true
+            : (currentUser.is_admin || Number(chat.created_by || 0) === Number(currentUser.id)))
         );
       }
 
@@ -1348,4 +1350,189 @@
     reapply,
     prepare,
   };
+})();
+
+(function () {
+  'use strict';
+
+  // Group roles UI for the chat info modal: member list context (who may remove,
+  // promote or transfer), owner/admin actions, member permission toggles, and the
+  // realtime events that change roles. Rendering of member rows stays in ui-runtime.
+  const root = window.BananzaApp = window.BananzaApp || {};
+  const shellRoot = root.shell = root.shell || {};
+
+  const PERMISSION_TOGGLES = [
+    ['chatMemberPermEditInfoToggle', 'edit_info'],
+    ['chatMemberPermAddMembersToggle', 'add_members'],
+    ['chatMemberPermPinToggle', 'pin'],
+  ];
+  const ROLE_EVENTS = new Set(['chat_access_updated', 'chat_member_role_updated', 'chat_owner_changed', 'chat_permissions_updated']);
+
+  function roleRank(role) {
+    if (role === 'owner') return 2;
+    if (role === 'admin') return 1;
+    return 0;
+  }
+
+  function capabilitiesOf(chat) {
+    return chat && chat.capabilities && typeof chat.capabilities === 'object' ? chat.capabilities : null;
+  }
+
+  // Missing capabilities (old cached chats) fall back to the given default.
+  function capability(chat, action, fallback) {
+    const caps = capabilitiesOf(chat);
+    if (caps && Object.prototype.hasOwnProperty.call(caps, action)) return caps[action] === true;
+    return Boolean(fallback);
+  }
+
+  function isRoleChat(chat, { isDocumentChat, isNotesChat }) {
+    return Boolean(chat && chat.type === 'group' && !isDocumentChat(chat) && !isNotesChat(chat));
+  }
+
+  function createChatRolesUi(deps = {}) {
+    const $ = deps.$ || ((selector) => document.querySelector(selector));
+    const t = deps.t || ((key) => key);
+    const api = deps.api;
+    const dialogs = deps.dialogs || window.BananzaDialogs;
+    const getCurrentUser = deps.getCurrentUser || (() => null);
+    const getChatById = deps.getChatById || (() => null);
+    const applyChatUpdate = deps.applyChatUpdate || (() => null);
+    const isDocumentChat = deps.isDocumentChat || (() => false);
+    const isNotesChat = deps.isNotesChat || (() => false);
+    const refreshChatInfo = deps.refreshChatInfo || (() => {});
+    const invalidateMembers = deps.invalidateMembers || (() => {});
+
+    function canEditChatInfo(chat) {
+      return isDocumentChat(chat) || capability(chat, 'edit_info', true);
+    }
+
+    function canAddMembers(chat) {
+      return capability(chat, 'add_members', true);
+    }
+
+    // Who the viewer may remove / promote / hand ownership to in this member list.
+    function memberListContext(chat, members = []) {
+      const user = getCurrentUser() || {};
+      const userId = Number(user.id || 0);
+      const roleOwner = members.find((member) => member.role === 'owner');
+      const ownerId = Number(roleOwner ? roleOwner.id : (chat && chat.created_by) || 0);
+      const roles = isRoleChat(chat, { isDocumentChat, isNotesChat });
+      const self = members.find((member) => Number(member.id) === userId);
+      const myRole = roles ? (chat.my_role || (self && self.role) || null) : null;
+      const fallbackManager = ownerId === userId || Boolean(user.is_admin);
+      const canManageMembers = Boolean(chat && chat.type === 'group') && capability(chat, 'manage_members', fallbackManager);
+      const canManageAdmins = roles && capability(chat, 'manage_admins', myRole === 'owner');
+      return {
+        ownerId,
+        canRemoveUser(member) {
+          if (!canManageMembers || Number(member.id) === userId) return false;
+          // No role data (old cached chat): keep the creator-based decision.
+          if (user.is_admin || !roles || !myRole) return true;
+          return roleRank(member.role) < roleRank(myRole);
+        },
+        roleActionsFor(member) {
+          if (!canManageAdmins || Number(member.id) === userId || member.is_ai_bot || member.role === 'owner') return null;
+          return { toggleAdmin: true, transfer: myRole === 'owner' || Boolean(user.is_admin) };
+        },
+      };
+    }
+
+    function bindMemberRoleActions(memberList, members = [], chatId) {
+      if (!memberList) return;
+      memberList.querySelectorAll('.member-role-action').forEach((button) => {
+        button.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          const targetId = Number(button.dataset.uid || 0);
+          const target = members.find((member) => Number(member.id) === targetId);
+          const name = (target && target.display_name) || '';
+          const action = button.dataset.roleAction;
+          try {
+            if (action === 'transfer') {
+              if (!(await dialogs.confirm(t('Transfer group ownership to {name}? You will become an admin.', { name })))) return;
+              await api(`/api/chats/${chatId}/transfer-ownership`, { method: 'POST', body: { userId: targetId } });
+            } else {
+              const role = action === 'promote' ? 'admin' : 'member';
+              const question = role === 'admin'
+                ? t('Make {name} an admin?', { name })
+                : t('Remove admin rights from {name}?', { name });
+              if (!(await dialogs.confirm(question))) return;
+              await api(`/api/chats/${chatId}/members/${targetId}/role`, { method: 'PUT', body: { role } });
+            }
+            invalidateMembers(chatId);
+            refreshChatInfo();
+          } catch (error) {
+            await dialogs.alert(error.message);
+          }
+        });
+      });
+    }
+
+    function setPermissionsStatus(message, type = '') {
+      const el = $('#chatMemberPermissionsStatus');
+      if (!el) return;
+      el.textContent = message ? t(message) : '';
+      el.classList.toggle('is-error', type === 'error');
+      el.classList.toggle('is-success', type === 'success');
+    }
+
+    function renderPermissionsSection(chat) {
+      const section = $('#chatMemberPermissionsSection');
+      if (!section) return;
+      const show = isRoleChat(chat, { isDocumentChat, isNotesChat }) && capability(chat, 'manage_permissions', false);
+      section.classList.toggle('hidden', !show);
+      if (!show) return;
+      const permissions = chat.member_permissions || {};
+      PERMISSION_TOGGLES.forEach(([id, key]) => {
+        const toggle = document.getElementById(id);
+        if (!toggle) return;
+        toggle.checked = permissions[key] !== false;
+        toggle.onchange = () => { savePermission(chat.id, key, toggle.checked); };
+      });
+      setPermissionsStatus('');
+    }
+
+    async function savePermission(chatId, key, value) {
+      setPermissionsStatus('Saving...');
+      try {
+        const result = await api(`/api/chats/${chatId}/permissions`, { method: 'PUT', body: { [key]: value } });
+        if (result && result.member_permissions) applyChatUpdate({ id: chatId, member_permissions: result.member_permissions });
+        setPermissionsStatus('Saved', 'success');
+      } catch (error) {
+        setPermissionsStatus(error.message || 'Could not save member permissions', 'error');
+        renderPermissionsSection(getChatById(chatId));
+      }
+    }
+
+    return {
+      bindMemberRoleActions,
+      canAddMembers,
+      canEditChatInfo,
+      memberListContext,
+      renderPermissionsSection,
+    };
+  }
+
+  // Realtime role events. Returns true when the message was a role event.
+  function handleRealtimeMessage(msg, deps = {}) {
+    if (!msg || !ROLE_EVENTS.has(msg.type)) return false;
+    const chatId = Number(msg.chatId || msg.chat_id || 0);
+    if (!chatId) return true;
+    const applyChatUpdate = deps.applyChatUpdate || (() => null);
+    if (msg.type === 'chat_access_updated') {
+      applyChatUpdate({
+        id: chatId,
+        my_role: msg.my_role || null,
+        member_permissions: msg.member_permissions || null,
+        capabilities: msg.capabilities || null,
+      });
+    } else if (msg.type === 'chat_permissions_updated' && msg.member_permissions) {
+      applyChatUpdate({ id: chatId, member_permissions: msg.member_permissions });
+    }
+    try { deps.chatMembersCache?.delete?.(chatId); } catch (e) {}
+    const infoOpen = deps.chatInfoModal && !deps.chatInfoModal.classList.contains('hidden');
+    if (infoOpen && chatId === Number(deps.currentChatId || 0)) deps.openChatInfoModal?.();
+    return true;
+  }
+
+  shellRoot.chatRolesUi = { createChatRolesUi, handleRealtimeMessage, roleRank };
 })();

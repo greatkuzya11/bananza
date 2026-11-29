@@ -605,6 +605,13 @@
         $('#cpSuccess').textContent = '';
       }
     
+      let chatRolesUi = null;
+      function getChatRolesUi() {
+        const factory = window.BananzaApp?.shell?.chatRolesUi?.createChatRolesUi;
+        if (!chatRolesUi && factory) chatRolesUi = factory({ $, t, api, getCurrentUser: () => currentUser, getChatById, applyChatUpdate, isDocumentChat, isNotesChat,
+          refreshChatInfo: () => openChatInfoModal(), invalidateMembers: (chatId) => { try { chatMembersCache.delete(chatId); } catch (e) {} } });
+        return chatRolesUi;
+      }
       // Chat info modal
       async function openChatInfoModal(opener = getChatSettingsActionOpener()) {
         if (!currentChatId) return;
@@ -648,8 +655,10 @@
           }
         });
         // Group/document edit section
-        const editSection = $('#chatEditSection');
-        if (chat && !isNotesChat(chat) && (isDocument || chat.type === 'group' || chat.type === 'general')) {
+        const editSection = $('#chatEditSection'), rolesUi = getChatRolesUi(), canEditInfo = rolesUi ? rolesUi.canEditChatInfo(chat) : true;
+        if (!isDocument) $('#chatBackgroundSection')?.classList.toggle('hidden', !canEditInfo);
+        rolesUi?.renderPermissionsSection(chat);
+        if (chat && canEditInfo && !isNotesChat(chat) && (isDocument || chat.type === 'group' || chat.type === 'general')) {
           editSection.classList.remove('hidden');
           const chatAvatarEl = $('#chatAvatar');
           const removeChatAvatarBtn = $('#removeChatAvatar');
@@ -774,28 +783,9 @@
           // Cache members for this chat so header can count per-chat online users
           try { chatMembersCache.set(currentChatId, members); } catch (e) {}
           const memberList = $('#chatMemberList');
-          const ownerId = Number(chat?.created_by || 0);
-          const canRemove = chat && chat.type === 'group' && (ownerId === Number(currentUser.id) || currentUser.is_admin);
-    
-          memberList.innerHTML = members.map(u => {
-            const isOwner = ownerId && Number(u.id) === ownerId;
-            return `
-            <div class="user-list-item${isOwner ? ' chat-owner' : ''}" data-uid="${u.id}" data-bot="${u.is_ai_bot ? 1 : 0}">
-              <div class="member-avatar-wrap${isOwner ? ' is-owner' : ''}" title="${isOwner ? 'Chat creator' : ''}">
-                ${avatarHtml(u.display_name, u.avatar_color, u.avatar_url)}
-                ${isOwner ? '<span class="member-owner-crown" aria-label="Chat creator" title="Chat creator">&#128081;</span>' : ''}
-              </div>
-              <div>
-                <div class="name">${esc(u.display_name)}</div>
-                <div class="admin-user-status ${u.is_ai_bot ? 'bot' : (onlineUsers.has(u.id) ? 'online' : 'offline')}">
-                  <span class="status-dot"></span>${u.is_ai_bot ? 'AI bot' : (onlineUsers.has(u.id) ? 'online' : 'offline')}
-                </div>
-              </div>
-              ${canRemove && u.id !== currentUser.id ? `<button class="member-remove" data-uid="${u.id}" title="Remove">\u2715</button>` : ''}
-            </div>
-          `;
-          }).join('');
-          memberList.innerHTML = members.map((user) => renderChatMemberItem(user, { ownerId, canRemove })).join('');
+          const roleCtx = getChatRolesUi()?.memberListContext(chat, members);
+          const ownerId = roleCtx ? roleCtx.ownerId : Number(chat?.created_by || 0);
+          memberList.innerHTML = members.map((user) => renderChatMemberItem(user, { ownerId, canRemove: roleCtx ? roleCtx.canRemoveUser(user) : false, roleActions: roleCtx?.roleActionsFor(user) || null })).join('');
     
           // Update status indicators in modal
           try { refreshChatMemberStatuses(); } catch (e) {}
@@ -824,6 +814,7 @@
             }
           } catch (e) {}
     
+          getChatRolesUi()?.bindMemberRoleActions(memberList, members, currentChatId);
           // Remove member handlers
           memberList.querySelectorAll('.member-remove').forEach(btn => {
             btn.addEventListener('click', async (e) => {
@@ -840,7 +831,7 @@
     
           // Add member section for groups
           const addWrap = $('#addMemberWrap');
-          if (chat && chat.type === 'group') {
+          if (chat && chat.type === 'group' && (getChatRolesUi()?.canAddMembers(chat) ?? true)) {
             addWrap.classList.remove('hidden');
             const allUsers = await api('/api/users');
             const memberIds = new Set(members.map(m => m.id));
