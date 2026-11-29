@@ -4671,6 +4671,10 @@ html[data-modal-animation="none"] .search-panel {
 #newChatModal .new-chat-user-search {
   flex: 0 0 auto;
 }
+#chatInfoModal .add-member-search {
+  width: 100%;
+  margin-bottom: 10px;
+}
 #newChatModal .new-document-members-note {
   flex: 0 0 auto;
   color: var(--text-secondary);

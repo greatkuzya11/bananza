@@ -562,6 +562,86 @@ test('new chat user lists are sorted smartly and filtered by search', async (t) 
   assert.ok(empty.classList.contains('hidden'));
 });
 
+test('group add-member list is sorted smartly, filtered by search and keeps query on refresh', async (t) => {
+  const chatId = 88;
+  const user = (id, username, display_name, extra = {}) => ({
+    id, username, display_name, avatar_color: '#65aadd', avatar_url: null, is_ai_bot: 0, online: false, ...extra,
+  });
+  let memberIds = [];
+  let allUsers = [];
+  const dom = await bootAppDom({
+    fetchHandler: ({ url, dom, currentUser }) => {
+      if (url.pathname === `/api/chats/${chatId}/preferences`) {
+        return createJsonResponse(dom, { preferences: { notify_enabled: true, sounds_enabled: true } });
+      }
+      if (url.pathname === `/api/chats/${chatId}/members`) {
+        const self = user(currentUser.id, currentUser.username, currentUser.display_name, { role: 'owner' });
+        return createJsonResponse(dom, [self, ...allUsers.filter((u) => memberIds.includes(u.id))]);
+      }
+      if (url.pathname === '/api/users') return createJsonResponse(dom, allUsers);
+      return null;
+    },
+  });
+  t.after(() => {
+    dom.window.close();
+  });
+
+  allUsers = [
+    user(2, 'zed', 'Zed'),
+    user(3, 'natasha', 'Natasha'),
+    user(4, 'anna', 'Anna'),
+    user(5, 'oleg', 'Oleg', { online: true }),
+    user(6, 'member', 'Already Member'),
+    user(12, 'assist_bot', 'Assist Bot', { is_ai_bot: 1, ai_bot_mention: 'assist' }),
+  ];
+  memberIds = [6];
+
+  const { document, BananzaAppBridge } = dom.window;
+  BananzaAppBridge.__testing.setChats([
+    { id: chatId, type: 'group', name: 'Team', created_at: '2026-04-28 10:00:00' },
+    {
+      id: 77,
+      type: 'private',
+      name: 'Zed',
+      last_time: '2026-11-20 10:00:00',
+      private_user: { id: 2, username: 'zed', display_name: 'Zed', is_ai_bot: 0 },
+    },
+  ], { currentChatId: chatId });
+
+  await BananzaAppBridge.__testing.openChatInfoModal(document.getElementById('chatInfoBtn'));
+  const addList = document.getElementById('addMemberList');
+  await waitForCondition(dom.window, () => addList.querySelectorAll('.user-list-item').length === 5);
+
+  const order = [...addList.querySelectorAll('.user-list-item')].map((el) => Number(el.dataset.uid));
+  assert.deepEqual(order, [5, 2, 4, 3, 12]);
+
+  const search = document.getElementById('addMemberSearch');
+  assert.equal(search.classList.contains('hidden'), false);
+  search.value = '@nat';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const visible = [...addList.querySelectorAll('.user-list-item:not(.hidden)')].map((el) => Number(el.dataset.uid));
+  assert.deepEqual(visible, [3]);
+
+  search.value = 'nobody-here';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const empty = addList.querySelector('.new-chat-user-empty');
+  assert.ok(empty && !empty.classList.contains('hidden'));
+
+  // Refreshing the same chat (as after adding a member) keeps the query applied.
+  search.value = 'nat';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  memberIds = [6, 4];
+  await BananzaAppBridge.__testing.openChatInfoModal(document.getElementById('chatInfoBtn'));
+  await waitForCondition(dom.window, () => addList.querySelectorAll('.user-list-item').length === 4);
+  assert.equal(search.value, 'nat');
+  const afterRefresh = [...addList.querySelectorAll('.user-list-item:not(.hidden)')].map((el) => Number(el.dataset.uid));
+  assert.deepEqual(afterRefresh, [3]);
+
+  search.value = '';
+  search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(addList.querySelectorAll('.user-list-item.hidden').length, 0);
+});
+
 test('applyChatUpdate keeps human private display name when chat_updated omits private_user', async (t) => {
   const dom = await bootAppDom();
   t.after(() => {

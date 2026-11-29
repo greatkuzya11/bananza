@@ -833,12 +833,23 @@
           const addWrap = $('#addMemberWrap');
           if (chat && chat.type === 'group' && (getChatRolesUi()?.canAddMembers(chat) ?? true)) {
             addWrap.classList.remove('hidden');
+            const userSearch = window.BananzaApp.shell.newChatUserSearch;
+            userSearch.bind(chatInfoModal, { getEmptyText: () => t('No users found') });
+            // Keep the query across refreshes after adding a member; reset it when switching chats.
+            if (addWrap.dataset.chatId !== String(currentChatId)) {
+              userSearch.reset(chatInfoModal);
+              addWrap.dataset.chatId = String(currentChatId);
+            }
             const allUsers = await api('/api/users');
             const memberIds = new Set(members.map(m => m.id));
-            const nonMembers = allUsers.filter(u => !memberIds.has(u.id) && (!isDocument || Number(u?.is_ai_bot || 0) === 0));
-    
+            const nonMembers = userSearch.sortUsers(
+              allUsers.filter(u => !memberIds.has(u.id) && (!isDocument || Number(u?.is_ai_bot || 0) === 0)),
+              { chats, onlineUsers },
+            );
+
             const addList = $('#addMemberList');
-            addList.innerHTML = nonMembers.map((user) => renderSelectableUserItem(user)).join('')
+            $('#addMemberSearch')?.classList.toggle('hidden', nonMembers.length === 0);
+            addList.innerHTML = nonMembers.map((user) => renderSelectableUserItem(user, { showPresence: true })).join('')
               || `<div style="color:var(--text-secondary)">${esc(t('All users are already members'))}</div>`;
     
             addList.querySelectorAll('.user-list-item').forEach(el => {
@@ -851,6 +862,7 @@
                 } catch {}
               });
             });
+            userSearch.reapply(chatInfoModal);
           } else {
             addWrap.classList.add('hidden');
           }
