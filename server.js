@@ -1287,7 +1287,7 @@ function chatMemberUserIds(chatId) {
 }
 
 // Gives an ownerless group a new owner: the longest-standing admin, else the longest-standing member.
-function ensureGroupOwner(chatId, { actor = null } = {}) {
+function ensureGroupOwner(chatId, { actor = null, reason = null } = {}) {
   const chat = db.prepare('SELECT * FROM chats WHERE id=?').get(Number(chatId || 0));
   if (!chat || chat.type !== 'group' || isNotesChatRow(chat) || isDocumentChatRow(chat)) return null;
   if (chatRoles.getOwnerId(chat.id)) return null;
@@ -1300,11 +1300,33 @@ function ensureGroupOwner(chatId, { actor = null } = {}) {
     eventType: 'chat_owner_changed',
     actor,
     targetUserId: ownerId,
-    metadata: { source: 'auto' },
+    metadata: reason ? { source: 'auto', reason } : { source: 'auto' },
   });
   broadcastToChatAll(chat.id, { type: 'chat_owner_changed', chatId: chat.id, ownerId, previousOwnerId: null });
   sendChatAccessUpdated(chat.id, [ownerId]);
   return ownerId;
+}
+
+// A blocked user cannot manage groups, so every group they own gets a new owner.
+// The blocked user stays a plain member; groups with no other eligible member keep them as owner.
+function handOverGroupsOwnedByBlockedUser(userId, { actor = null } = {}) {
+  const owned = db.prepare(`
+    SELECT c.id
+    FROM chat_members cm
+    JOIN chats c ON c.id=cm.chat_id
+    WHERE cm.user_id=? AND cm.role='owner' AND c.type='group'
+  `).all(Number(userId || 0));
+  const handedOver = [];
+  for (const { id: chatId } of owned) {
+    if (!ownerCandidateStmt.get(chatId)) continue;
+    db.transaction(() => {
+      setMemberRoleStmt.run('member', chatId, userId);
+      ensureGroupOwner(chatId, { actor, reason: 'owner_blocked' });
+    })();
+    broadcastToChatAll(chatId, { type: 'chat_member_role_updated', chatId, userId: Number(userId), role: 'member' });
+    handedOver.push(chatId);
+  }
+  return handedOver;
 }
 
 function parseMemberPermissionsInput(body) {
@@ -4746,6 +4768,7 @@ app.post('/api/admin/users/:id/block', auth, adminOnly, (req, res) => {
     const c = clients.get(uid);
     if (c) c.forEach(ws => ws.close(4003, 'Blocked'));
     sessionService.revokeAllForUser(uid, { reason: 'admin_block' });
+    handOverGroupsOwnedByBlockedUser(uid, { actor: req.user });
   }
   res.json({ is_blocked: next });
 });

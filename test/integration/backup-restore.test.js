@@ -5,6 +5,9 @@ const path = require('path');
 const bcrypt = require('bcrypt');
 const Database = require('better-sqlite3');
 
+const { spawnSync } = require('child_process');
+const tar = require('tar');
+
 const { createSandbox } = require('../support/runtimeSandbox');
 const { createBasicChatScenario } = require('../support/scenario');
 const { createBot: createTelegramBot, readBot: readTelegramBot, getBotToken } = require('../../telegramTranscription/settings');
@@ -314,5 +317,104 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
   } finally {
     await sandbox.stop();
     sandbox = null;
+  }
+});
+
+test('restoring a backup made before group roles migrates owners and member permissions', async () => {
+  sandbox = await createSandbox({
+    name: 'backup-restore-roles',
+    env: { BANANZA_TEST_RESTORE_NO_EXIT: '1' },
+  });
+  const workDir = fs.mkdtempSync(path.join(sandbox.appDir, '..', 'pre-roles-backup-'));
+  try {
+    const { admin, bob, carol } = await createBasicChatScenario(sandbox.baseUrl);
+    const { data: group } = await bob.request('/api/chats', {
+      method: 'POST',
+      json: { name: `Pre-roles ${Date.now()}`, type: 'group', memberIds: [carol.user.id] },
+    });
+    const groupId = Number(group.id);
+
+    const exportResponse = await fetch(`${sandbox.baseUrl}/api/admin/backup/export`, {
+      headers: { Authorization: `Bearer ${admin.token}` },
+    });
+    assert.equal(exportResponse.status, 200);
+    const extractDir = path.join(workDir, 'extract');
+    fs.mkdirSync(extractDir, { recursive: true });
+    const exportedPath = path.join(workDir, 'exported.tar.gz');
+    fs.writeFileSync(exportedPath, Buffer.from(await exportResponse.arrayBuffer()));
+    await tar.extract({ file: exportedPath, cwd: extractDir });
+
+    // Turn the exported database into one from before group roles existed.
+    const oldDb = new Database(path.join(extractDir, 'bananza.db'));
+    try {
+      oldDb.exec(`
+        DROP INDEX IF EXISTS idx_chat_members_chat_role;
+        ALTER TABLE chat_members DROP COLUMN role;
+        ALTER TABLE chats DROP COLUMN members_can_edit_info;
+        ALTER TABLE chats DROP COLUMN members_can_add_members;
+        ALTER TABLE chats DROP COLUMN members_can_pin;
+      `);
+      oldDb.pragma('wal_checkpoint(TRUNCATE)');
+    } finally {
+      oldDb.close();
+    }
+    for (const suffix of ['-wal', '-shm']) fs.rmSync(path.join(extractDir, `bananza.db${suffix}`), { force: true });
+    const oldArchivePath = path.join(workDir, 'pre-roles.tar.gz');
+    await tar.create({ gzip: true, file: oldArchivePath, cwd: extractDir }, fs.readdirSync(extractDir));
+
+    const form = new FormData();
+    form.append('backup', new Blob([fs.readFileSync(oldArchivePath)], { type: 'application/gzip' }), 'pre-roles.tar.gz');
+    const preview = await admin.request('/api/admin/backup/restore/preview', { method: 'POST', formData: form });
+    assert.equal(preview.data.includes.database, true);
+    const applied = await admin.request('/api/admin/backup/restore/apply', {
+      method: 'POST',
+      json: {
+        restore_id: preview.data.restore_id,
+        confirm: 'RESTORE',
+        recovery_admin: { username: 'roles_restore_admin', password: 'restore-password' },
+      },
+    });
+    assert.equal(applied.data.ok, true);
+
+    // The restored file still has the old schema until the next startup runs migrations.
+    const beforeStartup = new Database(path.join(sandbox.appDir, 'bananza.db'), { readonly: true });
+    try {
+      const columns = beforeStartup.prepare('PRAGMA table_info(chat_members)').all().map((column) => column.name);
+      assert.equal(columns.includes('role'), false);
+    } finally {
+      beforeStartup.close();
+    }
+
+    // Startup migrations (db.js) bring the restored database up to date.
+    const startup = spawnSync(process.execPath, ['-e', `
+      const db = require('./db');
+      const payload = {
+        roles: db.prepare('SELECT user_id, role FROM chat_members WHERE chat_id=? ORDER BY user_id').all(${groupId}),
+        perms: db.prepare('SELECT members_can_edit_info, members_can_add_members, members_can_pin FROM chats WHERE id=?').get(${groupId}),
+        nonGroupRoles: db.prepare("SELECT DISTINCT cm.role FROM chat_members cm JOIN chats c ON c.id=cm.chat_id WHERE c.type!='group'").all().map((row) => row.role),
+        recoveryAdmin: db.prepare('SELECT is_admin FROM users WHERE username=?').get('roles_restore_admin'),
+        integrity: db.pragma('integrity_check', { simple: true }),
+      };
+      db.close();
+      console.log('ROLES_RESTORE ' + JSON.stringify(payload));
+    `], { cwd: sandbox.appDir, encoding: 'utf8' });
+    assert.equal(startup.status, 0, startup.stderr || startup.stdout);
+    const line = startup.stdout.split(/\r?\n/).find((entry) => entry.startsWith('ROLES_RESTORE '));
+    assert.ok(line, startup.stdout);
+    const result = JSON.parse(line.slice('ROLES_RESTORE '.length));
+
+    assert.deepEqual(result.roles, [
+      { user_id: bob.user.id, role: 'owner' },
+      { user_id: carol.user.id, role: 'member' },
+    ].sort((a, b) => a.user_id - b.user_id));
+    // Groups from old backups keep the old behavior: every member permission is on.
+    assert.deepEqual(result.perms, { members_can_edit_info: 1, members_can_add_members: 1, members_can_pin: 1 });
+    assert.deepEqual(result.nonGroupRoles, ['member']);
+    assert.equal(result.recoveryAdmin.is_admin, 1);
+    assert.equal(result.integrity, 'ok');
+  } finally {
+    await sandbox.stop();
+    sandbox = null;
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 });

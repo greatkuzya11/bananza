@@ -823,6 +823,80 @@ test('group role routes manage admins, ownership and member permissions', async 
   await bob.request(`/api/chats/${scenario.privateChat.id}/permissions`, { method: 'PUT', json: { pin: false }, expectedStatus: 400 });
 });
 
+test('group settings routes follow roles and a blocked owner hands groups over', async () => {
+  const { admin, bob, carol } = scenario;
+  const owner = createSession(sandbox.baseUrl);
+  const dave = createSession(sandbox.baseUrl);
+  await owner.register(makeUser('blockowner'));
+  await dave.register(makeUser('blockdave'));
+
+  // owner creates the group; carol becomes admin, dave and bob stay members.
+  const { data: chat } = await owner.request('/api/chats', {
+    method: 'POST',
+    json: { name: `Block owner ${Date.now()}`, type: 'group', memberIds: [bob.user.id, carol.user.id, dave.user.id] },
+  });
+  const chatId = Number(chat.id);
+  const chatFor = async (session) => (await session.request('/api/chats')).data.find((item) => Number(item.id) === chatId);
+  await owner.request(`/api/chats/${chatId}/members/${carol.user.id}/role`, { method: 'PUT', json: { role: 'admin' } });
+
+  // Members get 403 on every settings route; admins pass.
+  const settingsRoutes = [
+    { path: `/api/chats/${chatId}/avatar`, method: 'DELETE' },
+    { path: `/api/chats/${chatId}/background`, method: 'DELETE' },
+    { path: `/api/chats/${chatId}/background-style`, method: 'PUT', json: { style: 'tile' } },
+    { path: `/api/chats/${chatId}/pin-settings`, method: 'PUT', json: { allow_unpin_any_pin: true } },
+    { path: `/api/chats/${chatId}/context-transform-settings`, method: 'PUT', json: { context_transform_enabled: false } },
+    { path: `/api/chats/${chatId}/permissions`, method: 'PUT', json: { pin: true } },
+    { path: `/api/chats/${chatId}/invite-link`, method: 'GET' },
+  ];
+  for (const route of settingsRoutes) {
+    const options = { method: route.method, ...(route.json ? { json: route.json } : {}) };
+    await dave.request(route.path, { ...options, expectedStatus: 403 });
+    await carol.request(route.path, options);
+  }
+  // Owner-only actions stay closed to admins.
+  await carol.request(`/api/chats/${chatId}/members/${dave.user.id}/role`, { method: 'PUT', json: { role: 'admin' }, expectedStatus: 403 });
+  await carol.request(`/api/chats/${chatId}/transfer-ownership`, { method: 'POST', json: { userId: dave.user.id }, expectedStatus: 403 });
+
+  // Blocking the owner hands the group to the longest-standing admin; the blocked user becomes a member.
+  const carolSocket = await carol.openWebSocket();
+  try {
+    const ownerChanged = waitForSocketMessage(carolSocket, (message) => message.type === 'chat_owner_changed' && Number(message.chatId) === chatId);
+    const blocked = await admin.request(`/api/admin/users/${owner.user.id}/block`, { method: 'POST', json: {} });
+    assert.equal(blocked.data.is_blocked, 1);
+    assert.equal(Number((await ownerChanged).ownerId), carol.user.id);
+  } finally {
+    carolSocket.close();
+  }
+  assert.equal((await chatFor(carol)).my_role, 'owner');
+  const members = (await carol.request(`/api/chats/${chatId}/members`)).data;
+  assert.equal(members.find((m) => Number(m.id) === owner.user.id).role, 'member');
+  const ownerEvent = (await carol.request(`/api/chats/${chatId}/messages`, { searchParams: { meta: 1 } })).data.system_events
+    .find((event) => event.event_type === 'chat_owner_changed');
+  assert.deepEqual(ownerEvent.metadata, { source: 'auto', reason: 'owner_blocked' });
+  assert.equal(Number(ownerEvent.target_user_id), carol.user.id);
+
+  // Unblocking does not restore ownership.
+  await admin.request(`/api/admin/users/${owner.user.id}/block`, { method: 'POST', json: {} });
+  assert.equal((await chatFor(carol)).my_role, 'owner');
+
+  // A group with no other eligible member keeps its blocked owner.
+  const solo = createSession(sandbox.baseUrl);
+  await solo.register(makeUser('soloowner'));
+  const { data: soloChat } = await solo.request('/api/chats', {
+    method: 'POST',
+    json: { name: `Solo ${Date.now()}`, type: 'group', memberIds: [] },
+  });
+  await admin.request(`/api/admin/users/${solo.user.id}/block`, { method: 'POST', json: {} });
+  const soloDb = new Database(path.join(sandbox.appDir, 'bananza.db'), { readonly: true });
+  try {
+    const row = soloDb.prepare('SELECT role FROM chat_members WHERE chat_id=? AND user_id=?').get(Number(soloChat.id), solo.user.id);
+    assert.equal(row.role, 'owner');
+  } finally {
+    soloDb.close();
+  }
+});
+
 test('context convert all-chat availability respects chat-level gates and bot enabled state', async () => {
   const { admin, bob, carol } = scenario;
   const db = new Database(path.join(sandbox.appDir, 'bananza.db'));

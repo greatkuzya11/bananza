@@ -1475,12 +1475,14 @@
       el.classList.toggle('is-success', type === 'success');
     }
 
+    let permissionsChatId = 0;
+
     function renderPermissionsSection(chat) {
       const section = $('#chatMemberPermissionsSection');
       if (!section) return;
       const show = isRoleChat(chat, { isDocumentChat, isNotesChat }) && capability(chat, 'manage_permissions', false);
       section.classList.toggle('hidden', !show);
-      if (!show) return;
+      if (!show) { permissionsChatId = 0; return; }
       const permissions = chat.member_permissions || {};
       PERMISSION_TOGGLES.forEach(([id, key]) => {
         const toggle = document.getElementById(id);
@@ -1488,7 +1490,9 @@
         toggle.checked = permissions[key] !== false;
         toggle.onchange = () => { savePermission(chat.id, key, toggle.checked); };
       });
-      setPermissionsStatus('');
+      // Keep "Saved"/errors when the same chat re-renders after its own realtime update.
+      if (permissionsChatId !== Number(chat.id)) setPermissionsStatus('');
+      permissionsChatId = Number(chat.id);
     }
 
     async function savePermission(chatId, key, value) {

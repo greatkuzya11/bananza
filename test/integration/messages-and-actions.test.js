@@ -4,6 +4,7 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { before, after } = require('node:test');
 
+const { createSession, makeUser } = require('../support/api');
 const { createSandbox } = require('../support/runtimeSandbox');
 const { createBasicChatScenario, waitFor } = require('../support/scenario');
 
@@ -521,6 +522,60 @@ test('link previews, reactions, pins, polls, notes and forwarding work through p
   assert.equal(unpinned.data.ok, true);
   assert.equal(unpinned.data.action, 'unpinned');
   assert.equal(unpinned.data.messageId, previewMessage.data.id);
+});
+
+test('group roles gate pins, unpins, foreign message deletion and poll closing', async () => {
+  const { admin, bob, carol } = scenario;
+  const dave = createSession(sandbox.baseUrl);
+  await dave.register(makeUser('pindave'));
+
+  // bob owns the group; carol and dave are plain members.
+  const { data: chat } = await bob.request('/api/chats', {
+    method: 'POST',
+    json: { name: `Role actions ${Date.now()}`, type: 'group', memberIds: [carol.user.id, dave.user.id] },
+  });
+  const chatId = Number(chat.id);
+  const post = (session, json) => session.request(`/api/chats/${chatId}/messages`, { method: 'POST', json });
+  const pollJson = (text) => ({ text, poll: { style: 'pulse', options: ['Yes', 'No'], show_voters: false, allows_multiple: false } });
+
+  // Pin settings belong to the owner and admins.
+  await carol.request(`/api/chats/${chatId}/pin-settings`, { method: 'PUT', json: { allow_unpin_any_pin: false }, expectedStatus: 403 });
+  await bob.request(`/api/chats/${chatId}/pin-settings`, { method: 'PUT', json: { allow_unpin_any_pin: false } });
+
+  // With "unpin any pin" off, a member cannot unpin someone else's pin, but an admin can.
+  const daveMessage = await post(dave, { text: 'dave pins this' });
+  await dave.request(`/api/messages/${daveMessage.data.id}/pin`, { method: 'POST', json: {} });
+  await carol.request(`/api/messages/${daveMessage.data.id}/pin`, { method: 'DELETE', expectedStatus: 403 });
+  await bob.request(`/api/chats/${chatId}/members/${carol.user.id}/role`, { method: 'PUT', json: { role: 'admin' } });
+  const unpinned = await carol.request(`/api/messages/${daveMessage.data.id}/pin`, { method: 'DELETE' });
+  assert.equal(unpinned.data.action, 'unpinned');
+
+  // When members may not pin, only the owner and admins pin.
+  await carol.request(`/api/chats/${chatId}/permissions`, { method: 'PUT', json: { pin: false } });
+  await dave.request(`/api/messages/${daveMessage.data.id}/pin`, { method: 'POST', json: {}, expectedStatus: 403 });
+  const ownerPin = await bob.request(`/api/messages/${daveMessage.data.id}/pin`, { method: 'POST', json: {} });
+  assert.equal(ownerPin.data.action, 'pinned');
+
+  // Members delete only their own messages; the owner deletes anyone's.
+  const bobMessage = await post(bob, { text: 'owner message' });
+  await dave.request(`/api/messages/${bobMessage.data.id}`, { method: 'DELETE', expectedStatus: 403 });
+  const daveSecond = await post(dave, { text: 'dave second' });
+  await dave.request(`/api/messages/${daveSecond.data.id}`, { method: 'DELETE' });
+  const daveThird = await post(dave, { text: 'dave third' });
+  await bob.request(`/api/messages/${daveThird.data.id}`, { method: 'DELETE' });
+
+  // Polls: the author, the owner and admins may close; other members may not.
+  const bobPoll = await post(bob, pollJson('Owner poll'));
+  await dave.request(`/api/messages/${bobPoll.data.id}/poll-close`, { method: 'POST', json: {}, expectedStatus: 403 });
+  const davePoll = await post(dave, pollJson('Member poll'));
+  const closedByAdmin = await carol.request(`/api/messages/${davePoll.data.id}/poll-close`, { method: 'POST', json: {} });
+  assert.equal(closedByAdmin.data.poll.is_closed, true);
+  const closedByOwner = await bob.request(`/api/messages/${bobPoll.data.id}/poll-close`, { method: 'POST', json: {} });
+  assert.equal(closedByOwner.data.poll.is_closed, true);
+
+  // A global admin who is not a member keeps moderation rights.
+  const daveFourth = await post(dave, { text: 'dave fourth' });
+  await admin.request(`/api/messages/${daveFourth.data.id}`, { method: 'DELETE' });
 });
 
 test('voice and video note endpoints work in isolated sandbox with mocked providers', async () => {

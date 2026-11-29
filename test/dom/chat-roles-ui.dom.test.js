@@ -98,6 +98,12 @@ test('member permissions section renders for managers and saves toggles', async 
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(plain(calls[0]), { url: '/api/chats/12/permissions', options: { method: 'PUT', body: { pin: false } } });
   assert.deepEqual(plain(updates.at(-1)), { id: 12, member_permissions: { edit_info: false, add_members: true, pin: false } });
+  const status = doc.querySelector('#chatMemberPermissionsStatus');
+  assert.equal(status.textContent, 'Saved');
+  ui.renderPermissionsSection({ ...chat, member_permissions: { edit_info: false, add_members: true, pin: false } });
+  assert.equal(status.textContent, 'Saved', 'a realtime refresh of the same chat keeps the status');
+  ui.renderPermissionsSection({ ...chat, id: 13 });
+  assert.equal(status.textContent, '', 'switching chats clears the status');
 
   ui.renderPermissionsSection({ ...chat, capabilities: { manage_permissions: false } });
   assert.equal(doc.querySelector('#chatMemberPermissionsSection').classList.contains('hidden'), true);

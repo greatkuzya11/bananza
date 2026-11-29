@@ -839,7 +839,7 @@
     
             const addList = $('#addMemberList');
             addList.innerHTML = nonMembers.map((user) => renderSelectableUserItem(user)).join('')
-              || '<div style="color:var(--text-secondary)">All users are already members</div>';
+              || `<div style="color:var(--text-secondary)">${esc(t('All users are already members'))}</div>`;
     
             addList.querySelectorAll('.user-list-item').forEach(el => {
               el.addEventListener('click', async () => {
