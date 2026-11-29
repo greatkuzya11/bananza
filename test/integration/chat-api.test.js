@@ -897,6 +897,81 @@ test('group settings routes follow roles and a blocked owner hands groups over',
   }
 });
 
+test('group role edge cases: bots, member adds, uploads and access fan-out', async () => {
+  const { admin, bob, carol } = scenario;
+  const dave = createSession(sandbox.baseUrl);
+  const erin = createSession(sandbox.baseUrl);
+  await dave.register(makeUser('edgedave'));
+  await erin.register(makeUser('edgeerin'));
+
+  // bob owns the group; carol is admin; dave is a member; a bot joins first by joined_at.
+  const { data: chat } = await bob.request('/api/chats', {
+    method: 'POST',
+    json: { name: `Edges ${Date.now()}`, type: 'group', memberIds: [carol.user.id, dave.user.id] },
+  });
+  const chatId = Number(chat.id);
+  await bob.request(`/api/chats/${chatId}/members/${carol.user.id}/role`, { method: 'PUT', json: { role: 'admin' } });
+  const bot = await createOpenAiBot(admin, { visibleToUsers: true });
+  const botUserId = Number(bot.user_id);
+  const edgeDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
+  try {
+    edgeDb.prepare("INSERT INTO chat_members(chat_id, user_id, joined_at) VALUES(?, ?, datetime('now', '-1 day'))").run(chatId, botUserId);
+    edgeDb.prepare("UPDATE chat_members SET joined_at=datetime('now', '-2 day') WHERE chat_id=? AND user_id=?").run(chatId, bob.user.id);
+    // joined_at has one-second precision, so make carol the clear longest-standing human after bob.
+    edgeDb.prepare("UPDATE chat_members SET joined_at=datetime('now', '-12 hours') WHERE chat_id=? AND user_id=?").run(chatId, carol.user.id);
+  } finally {
+    edgeDb.close();
+  }
+
+  // Bots never get roles or ownership; non-members cannot receive ownership.
+  await bob.request(`/api/chats/${chatId}/members/${botUserId}/role`, { method: 'PUT', json: { role: 'admin' }, expectedStatus: 400 });
+  await bob.request(`/api/chats/${chatId}/transfer-ownership`, { method: 'POST', json: { userId: botUserId }, expectedStatus: 400 });
+  await bob.request(`/api/chats/${chatId}/transfer-ownership`, { method: 'POST', json: { userId: erin.user.id }, expectedStatus: 404 });
+  const members = (await bob.request(`/api/chats/${chatId}/members`)).data;
+  assert.equal(members.find((m) => Number(m.id) === botUserId).role, 'member');
+
+  // Members add members while the group allows it; new members start as plain members.
+  await dave.request(`/api/chats/${chatId}/members`, { method: 'POST', json: { userId: erin.user.id } });
+  const afterAdd = (await bob.request(`/api/chats/${chatId}/members`)).data;
+  assert.equal(afterAdd.find((m) => Number(m.id) === erin.user.id).role, 'member');
+
+  // Avatar and background uploads follow edit_info.
+  const imageForm = (field) => {
+    const form = new FormData();
+    form.append(field, new Blob([Buffer.from(field)], { type: 'image/png' }), `${field}.png`);
+    return form;
+  };
+  await dave.request(`/api/chats/${chatId}/avatar`, { method: 'POST', formData: imageForm('avatar'), expectedStatus: 403 });
+  await dave.request(`/api/chats/${chatId}/background`, { method: 'POST', formData: imageForm('background'), expectedStatus: 403 });
+  const avatar = await carol.request(`/api/chats/${chatId}/avatar`, { method: 'POST', formData: imageForm('avatar') });
+  assert.ok(avatar.data.avatar_url);
+  const background = await carol.request(`/api/chats/${chatId}/background`, { method: 'POST', formData: imageForm('background') });
+  assert.ok(background.data.background_url);
+
+  // Changing member permissions refreshes access for every member, not just the actor.
+  const daveSocket = await dave.openWebSocket();
+  try {
+    const access = waitForSocketMessage(daveSocket, (message) => message.type === 'chat_access_updated' && Number(message.chatId) === chatId);
+    const permissions = waitForSocketMessage(daveSocket, (message) => message.type === 'chat_permissions_updated' && Number(message.chatId) === chatId);
+    await carol.request(`/api/chats/${chatId}/permissions`, { method: 'PUT', json: { pin: false, add_members: false } });
+    const daveAccess = await access;
+    assert.equal(daveAccess.my_role, 'member');
+    assert.equal(daveAccess.capabilities.pin, false);
+    assert.equal(daveAccess.capabilities.add_members, false);
+    assert.deepEqual((await permissions).member_permissions, { edit_info: false, add_members: false, pin: false });
+  } finally {
+    daveSocket.close();
+  }
+
+  // Automatic ownership skips the bot even though it joined before everyone else.
+  await bob.request(`/api/chats/${chatId}/members/${carol.user.id}/role`, { method: 'PUT', json: { role: 'member' } });
+  await bob.request(`/api/chats/${chatId}/members`, { method: 'POST', json: { userId: admin.user.id } });
+  await admin.request(`/api/chats/${chatId}/members/${bob.user.id}`, { method: 'DELETE' });
+  const finalMembers = (await carol.request(`/api/chats/${chatId}/members`)).data;
+  assert.equal(finalMembers.find((m) => Number(m.id) === botUserId).role, 'member');
+  assert.equal(finalMembers.find((m) => Number(m.id) === carol.user.id).role, 'owner', 'the longest-standing human member becomes owner');
+});
+
 test('context convert all-chat availability respects chat-level gates and bot enabled state', async () => {
   const { admin, bob, carol } = scenario;
   const db = new Database(path.join(sandbox.appDir, 'bananza.db'));
