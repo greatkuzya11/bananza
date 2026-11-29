@@ -65,6 +65,9 @@ db.exec(`
     chatshot_banana_filter_enabled INTEGER DEFAULT 1,
     invite_token TEXT DEFAULT NULL,
     invite_token_created_at TEXT DEFAULT NULL,
+    members_can_edit_info INTEGER NOT NULL DEFAULT 1,
+    members_can_add_members INTEGER NOT NULL DEFAULT 1,
+    members_can_pin INTEGER NOT NULL DEFAULT 1,
     created_at TEXT DEFAULT (datetime('now'))
   );
 
@@ -78,6 +81,7 @@ db.exec(`
     chat_list_pin_order INTEGER DEFAULT NULL,
     hidden_at TEXT DEFAULT NULL,
     hidden_after_message_id INTEGER DEFAULT NULL,
+    role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','admin','member')),
     PRIMARY KEY (chat_id, user_id)
   );
 
@@ -1068,5 +1072,50 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_files_stored_name ON files(stored_name);
   CREATE INDEX IF NOT EXISTS idx_messages_file ON messages(file_id) WHERE file_id IS NOT NULL;
 `);
+
+// Group roles: owner/admin/member per chat member, plus per-group member permissions.
+// Defaults keep the pre-roles behavior (every member could edit info, add members and pin).
+try {
+  db.prepare("SELECT role FROM chat_members LIMIT 1").get();
+} catch {
+  db.exec("ALTER TABLE chat_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner','admin','member'))");
+}
+for (const column of ['members_can_edit_info', 'members_can_add_members', 'members_can_pin']) {
+  try {
+    db.prepare(`SELECT ${column} FROM chats LIMIT 1`).get();
+  } catch {
+    db.exec(`ALTER TABLE chats ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 1`);
+  }
+}
+// Idempotent repair (also covers restored pre-roles backups): a group without an owner
+// gets its creator as owner when the creator is still a member.
+db.prepare(`
+  UPDATE chat_members
+  SET role='owner'
+  WHERE role<>'owner'
+    AND EXISTS (
+      SELECT 1 FROM chats c
+      WHERE c.id=chat_members.chat_id
+        AND c.type='group'
+        AND COALESCE(c.is_notes,0)=0
+        AND COALESCE(c.is_document,0)=0
+        AND c.created_by=chat_members.user_id
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM chat_members o
+      WHERE o.chat_id=chat_members.chat_id AND o.role='owner'
+    )
+`).run();
+// Roles only exist in regular groups.
+db.prepare(`
+  UPDATE chat_members
+  SET role='member'
+  WHERE role<>'member'
+    AND chat_id IN (
+      SELECT id FROM chats
+      WHERE type<>'group' OR COALESCE(is_notes,0)=1 OR COALESCE(is_document,0)=1
+    )
+`).run();
+db.exec("CREATE INDEX IF NOT EXISTS idx_chat_members_chat_role ON chat_members(chat_id, role)");
 
 module.exports = db;

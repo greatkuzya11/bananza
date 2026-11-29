@@ -651,6 +651,18 @@ test('group invite links enforce permissions, rotate tokens and join users once'
     && event.metadata?.source === 'invite_link'
   ));
   assert.equal(inviteEventsAfterRepeat.length, 1);
+
+  const rolesDb = new Database(path.join(sandbox.appDir, 'bananza.db'), { readonly: true });
+  try {
+    const roles = rolesDb.prepare('SELECT user_id, role FROM chat_members WHERE chat_id=? ORDER BY user_id').all(chatId);
+    const roleOf = (userId) => roles.find((row) => Number(row.user_id) === Number(userId))?.role;
+    assert.equal(roleOf(bob.user.id), 'owner');
+    assert.equal(roleOf(carol.user.id), 'member');
+    assert.equal(roleOf(dave.user.id), 'member');
+    assert.equal(roles.filter((row) => row.role === 'owner').length, 1);
+  } finally {
+    rolesDb.close();
+  }
 });
 
 test('context convert all-chat availability respects chat-level gates and bot enabled state', async () => {

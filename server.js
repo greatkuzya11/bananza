@@ -2517,7 +2517,7 @@ app.post('/api/chats', auth, (req, res) => {
     const created = db.prepare('INSERT INTO chats(name,type,created_by) VALUES(?,?,?)').run(name.trim(), 'group', req.user.id);
     const createdChatId = Number(created.lastInsertRowid || 0);
     const addMemberStmt = db.prepare('INSERT OR IGNORE INTO chat_members(chat_id,user_id) VALUES(?,?)');
-    addMemberStmt.run(createdChatId, req.user.id);
+    db.prepare("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role) VALUES(?,?,'owner')").run(createdChatId, req.user.id);
     humanTargets.forEach((user) => addMemberStmt.run(createdChatId, user.id));
     const createdChat = db.prepare('SELECT * FROM chats WHERE id=?').get(createdChatId);
     recordChatSystemEvent({
@@ -2569,7 +2569,7 @@ app.post('/api/chats', auth, (req, res) => {
 
   const r = db.prepare('INSERT INTO chats(name,type,created_by) VALUES(?,?,?)').run(name.trim(), 'group', req.user.id);
   const chatId = r.lastInsertRowid;
-  db.prepare('INSERT INTO chat_members(chat_id,user_id) VALUES(?,?)').run(chatId, req.user.id);
+  db.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'owner')").run(chatId, req.user.id);
 
   if (Array.isArray(memberIds)) {
     const stmt = db.prepare('INSERT OR IGNORE INTO chat_members(chat_id,user_id) VALUES(?,?)');

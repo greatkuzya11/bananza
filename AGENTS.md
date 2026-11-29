@@ -19,6 +19,7 @@
   - `linkPreview.js` — извлечение URL и fetch preview metadata.
   - `soundSettings.js` — пользовательские sound settings.
   - `sessions.js` — отзываемые сессии входа (`user_sessions`, JWT с `sid`), проверка токенов для HTTP/WS/документов, HttpOnly cookie `bz_sid`.
+  - `chatRoles.js` — роли в группах (`chat_members.role`: owner/admin/member), разрешения участников (`chats.members_can_*`) и единая проверка `can(chat, user, action)`.
   - `fileAccess.js` — права на `/uploads` (участники чата, автор, админ, гости документа); режим `UPLOADS_ACCESS_MODE=off|audit|enforce`.
 - Фронтенд без build step:
   - UI shell в `public/index.html`.
