@@ -25,6 +25,24 @@ function documentAssetsTableSql({ ifNotExists = true } = {}) {
   );`;
 }
 
+const CHAT_SYSTEM_EVENT_TYPES = [
+  'chat_created',
+  'member_added',
+  'member_left',
+  'member_removed',
+  'chat_renamed',
+  'chat_avatar_updated',
+  'chat_avatar_removed',
+  'chat_background_updated',
+  'chat_background_removed',
+  'chat_background_style_updated',
+  'chat_history_cleared',
+  'member_role_changed',
+  'chat_owner_changed',
+  'chat_permissions_updated',
+];
+const CHAT_SYSTEM_EVENT_TYPES_SQL = CHAT_SYSTEM_EVENT_TYPES.map((type) => `'${type}'`).join(',');
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -260,19 +278,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS chat_system_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-    event_type TEXT NOT NULL CHECK(event_type IN (
-      'chat_created',
-      'member_added',
-      'member_left',
-      'member_removed',
-      'chat_renamed',
-      'chat_avatar_updated',
-      'chat_avatar_removed',
-      'chat_background_updated',
-      'chat_background_removed',
-      'chat_background_style_updated',
-      'chat_history_cleared'
-    )),
+    event_type TEXT NOT NULL CHECK(event_type IN (${CHAT_SYSTEM_EVENT_TYPES_SQL})),
     actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     actor_name TEXT DEFAULT NULL,
     target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -845,19 +851,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS chat_system_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-    event_type TEXT NOT NULL CHECK(event_type IN (
-      'chat_created',
-      'member_added',
-      'member_left',
-      'member_removed',
-      'chat_renamed',
-      'chat_avatar_updated',
-      'chat_avatar_removed',
-      'chat_background_updated',
-      'chat_background_removed',
-      'chat_background_style_updated',
-      'chat_history_cleared'
-    )),
+    event_type TEXT NOT NULL CHECK(event_type IN (${CHAT_SYSTEM_EVENT_TYPES_SQL})),
     actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     actor_name TEXT DEFAULT NULL,
     target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -1117,5 +1111,41 @@ db.prepare(`
     )
 `).run();
 db.exec("CREATE INDEX IF NOT EXISTS idx_chat_members_chat_role ON chat_members(chat_id, role)");
+
+// Widen the chat_system_events.event_type CHECK when new event types appear.
+// SQLite cannot alter a CHECK constraint, so the table is rebuilt with its rows and ids.
+(() => {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='chat_system_events'").get();
+  const tableSql = String(row?.sql || '');
+  if (!tableSql || CHAT_SYSTEM_EVENT_TYPES.every((type) => tableSql.includes(`'${type}'`))) return;
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE chat_system_events_rebuild (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        event_type TEXT NOT NULL CHECK(event_type IN (${CHAT_SYSTEM_EVENT_TYPES_SQL})),
+        actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        actor_name TEXT DEFAULT NULL,
+        target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        target_user_name TEXT DEFAULT NULL,
+        target_is_ai_bot INTEGER DEFAULT 0,
+        metadata_json TEXT DEFAULT NULL,
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+      INSERT INTO chat_system_events_rebuild(
+        id, chat_id, event_type, actor_id, actor_name,
+        target_user_id, target_user_name, target_is_ai_bot, metadata_json, created_at
+      )
+      SELECT
+        id, chat_id, event_type, actor_id, actor_name,
+        target_user_id, target_user_name, target_is_ai_bot, metadata_json, created_at
+      FROM chat_system_events;
+      DROP TABLE chat_system_events;
+      ALTER TABLE chat_system_events_rebuild RENAME TO chat_system_events;
+      CREATE INDEX IF NOT EXISTS idx_chat_system_events_chat_created ON chat_system_events(chat_id, created_at, id);
+      CREATE INDEX IF NOT EXISTS idx_chat_system_events_target ON chat_system_events(target_user_id, chat_id);
+    `);
+  })();
+})();
 
 module.exports = db;

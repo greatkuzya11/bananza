@@ -37,6 +37,12 @@ function openDbSnapshot(appDir) {
     const payload = {
       roles: db.prepare('SELECT chat_id, user_id, role FROM chat_members WHERE chat_id >= 900 ORDER BY chat_id, user_id').all(),
       perms: db.prepare('SELECT id, members_can_edit_info, members_can_add_members, members_can_pin FROM chats WHERE id >= 900 ORDER BY id').all(),
+      events: db.prepare("SELECT id, event_type, actor_name, metadata_json FROM chat_system_events WHERE chat_id >= 900 AND event_type='chat_renamed' ORDER BY id").all(),
+      newTypeInsert: (() => {
+        const info = db.prepare("INSERT INTO chat_system_events(chat_id, event_type, actor_id) VALUES(911, 'member_role_changed', 901)").run();
+        db.prepare('DELETE FROM chat_system_events WHERE id=?').run(info.lastInsertRowid);
+        return Number(info.lastInsertRowid) > 9301;
+      })(),
       integrity: db.prepare('PRAGMA integrity_check').get().integrity_check,
     };
     db.pragma('wal_checkpoint(TRUNCATE)');
@@ -90,11 +96,30 @@ test('db startup adds roles to a pre-roles database and backfills group owners',
         (911, 901), (911, 902),
         (912, 901), (912, 902),
         (913, 901), (913, 902);
+      CREATE TABLE chat_system_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        event_type TEXT NOT NULL CHECK(event_type IN ('chat_created','member_added','member_left','member_removed','chat_renamed','chat_avatar_updated','chat_avatar_removed','chat_background_updated','chat_background_removed','chat_background_style_updated','chat_history_cleared')),
+        actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        actor_name TEXT DEFAULT NULL,
+        target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        target_user_name TEXT DEFAULT NULL,
+        target_is_ai_bot INTEGER DEFAULT 0,
+        metadata_json TEXT DEFAULT NULL,
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+      INSERT INTO chat_system_events(id, chat_id, event_type, actor_id, actor_name, metadata_json, created_at)
+        VALUES (9301, 911, 'chat_renamed', 901, 'Creator', '{"new_name":"Group"}', '2026-06-01 10:00:00');
     `);
     legacy.close();
 
     const first = openDbSnapshot(appDir);
     assert.equal(first.integrity, 'ok');
+    // chat_system_events was rebuilt with the wider CHECK, keeping rows and the id sequence.
+    assert.deepEqual(first.events, [
+      { id: 9301, event_type: 'chat_renamed', actor_name: 'Creator', metadata_json: '{"new_name":"Group"}' },
+    ]);
+    assert.equal(first.newTypeInsert, true);
     assert.deepEqual(first.roles, [
       { chat_id: 911, user_id: 901, role: 'owner' },
       { chat_id: 911, user_id: 902, role: 'member' },

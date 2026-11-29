@@ -63,7 +63,7 @@ const { createVideoNoteFeature } = require('./videoNotes');
 const { createVideoNoteStorage } = require('./videoNotes/storage');
 const { createTelegramTranscriptionFeature } = require('./telegramTranscription');
 const { extractMentionTokens } = require('./mentionTokens');
-const { createChatRoles } = require('./chatRoles');
+const { createChatRoles, MEMBER_PERMISSION_COLUMNS } = require('./chatRoles');
 
 // JWT Secret
 const SECRET_PATH = path.join(__dirname, '.secret');
@@ -1256,6 +1256,69 @@ function isChatMember(chatId, userId) {
 const chatRoles = createChatRoles({ db });
 // Member permissions for newly created groups: edit info off, add members on, pin on.
 const NEW_GROUP_MEMBER_PERMISSIONS = [0, 1, 1];
+const chatAccessUserStmt = db.prepare('SELECT id, is_admin FROM users WHERE id=?');
+const setMemberRoleStmt = db.prepare('UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=?');
+const ownerCandidateStmt = db.prepare(`
+  SELECT cm.user_id, cm.role
+  FROM chat_members cm
+  JOIN users u ON u.id=cm.user_id
+  WHERE cm.chat_id=? AND COALESCE(u.is_ai_bot,0)=0 AND COALESCE(u.is_blocked,0)=0
+  ORDER BY CASE cm.role WHEN 'admin' THEN 0 ELSE 1 END, cm.joined_at ASC, cm.user_id ASC
+  LIMIT 1
+`);
+
+function chatAccessPayloadForUser(chat, userOrId) {
+  const user = userOrId && typeof userOrId === 'object' ? userOrId : chatAccessUserStmt.get(Number(userOrId || 0));
+  if (!chat || !user) return {};
+  return chatRoles.accessPayload(chat, user);
+}
+
+// Per-viewer role/capabilities differ, so they go to each user separately.
+function sendChatAccessUpdated(chatId, userIds) {
+  const chat = db.prepare('SELECT * FROM chats WHERE id=?').get(Number(chatId || 0));
+  if (!chat) return;
+  for (const userId of new Set((userIds || []).map(Number).filter(Boolean))) {
+    sendToUser(userId, { type: 'chat_access_updated', chatId: chat.id, ...chatAccessPayloadForUser(chat, userId) });
+  }
+}
+
+function chatMemberUserIds(chatId) {
+  return db.prepare('SELECT user_id FROM chat_members WHERE chat_id=?').all(Number(chatId || 0)).map((row) => Number(row.user_id));
+}
+
+// Gives an ownerless group a new owner: the longest-standing admin, else the longest-standing member.
+function ensureGroupOwner(chatId, { actor = null } = {}) {
+  const chat = db.prepare('SELECT * FROM chats WHERE id=?').get(Number(chatId || 0));
+  if (!chat || chat.type !== 'group' || isNotesChatRow(chat) || isDocumentChatRow(chat)) return null;
+  if (chatRoles.getOwnerId(chat.id)) return null;
+  const candidate = ownerCandidateStmt.get(chat.id);
+  if (!candidate) return null;
+  const ownerId = Number(candidate.user_id);
+  setMemberRoleStmt.run('owner', chat.id, ownerId);
+  recordChatSystemEvent({
+    chatId: chat.id,
+    eventType: 'chat_owner_changed',
+    actor,
+    targetUserId: ownerId,
+    metadata: { source: 'auto' },
+  });
+  broadcastToChatAll(chat.id, { type: 'chat_owner_changed', chatId: chat.id, ownerId, previousOwnerId: null });
+  sendChatAccessUpdated(chat.id, [ownerId]);
+  return ownerId;
+}
+
+function parseMemberPermissionsInput(body) {
+  const input = body && typeof body === 'object' ? body : {};
+  const result = {};
+  for (const [key, column] of Object.entries(MEMBER_PERMISSION_COLUMNS)) {
+    const raw = Object.prototype.hasOwnProperty.call(input, key) ? input[key] : input[column];
+    if (raw === undefined) continue;
+    if (typeof raw === 'boolean') result[key] = raw;
+    else if (raw === 0 || raw === 1 || raw === '0' || raw === '1') result[key] = String(raw) === '1';
+    else return { error: `Invalid value for ${key}` };
+  }
+  return { values: result };
+}
 
 function canChat(chatOrId, user, action, options) {
   return chatRoles.can(chatOrId, user, action, options);
@@ -1425,6 +1488,9 @@ const CHAT_SYSTEM_EVENT_TYPES = new Set([
   'chat_background_removed',
   'chat_background_style_updated',
   'chat_history_cleared',
+  'member_role_changed',
+  'chat_owner_changed',
+  'chat_permissions_updated',
 ]);
 
 function systemActorPayload(actor) {
@@ -1907,6 +1973,7 @@ function publicChatPayload(chat) {
 function publicChatPayloadForViewer(chat, viewerUserId) {
   const payload = publicChatPayload(chat);
   if (!payload) return payload;
+  if (viewerUserId) Object.assign(payload, chatAccessPayloadForUser(payload, viewerUserId));
   if (isNotesChatRow(payload)) return notesChatPayload(payload);
   if (payload.type === 'private') {
     const other = privatePeerPayload(payload.id, viewerUserId);
@@ -2324,7 +2391,9 @@ function deleteChatMessageData(chatId, options = {}) {
 
 function decorateChatListRows(rows, viewerUserId) {
   const uid = Number(viewerUserId || 0);
+  const viewer = uid ? chatAccessUserStmt.get(uid) : null;
   for (const chat of rows) {
+    if (viewer) Object.assign(chat, chatRoles.accessPayload(chat, viewer));
     chat.last_attachment_count = chat.last_message_id ? messageAttachments.get(chat.last_message_id).length : 0;
     delete chat.invite_token;
     delete chat.invite_token_created_at;
@@ -2734,7 +2803,8 @@ app.get('/api/chats/:chatId/members', auth, (req, res) => {
       CASE
         WHEN COALESCE(ab.kind, 'text')='image' THEN COALESCE(ab.image_model, '')
         ELSE COALESCE(ab.response_model, '')
-      END as ai_bot_model
+      END as ai_bot_model,
+      COALESCE(cm.role, 'member') as role
     FROM users u
     JOIN chat_members cm ON cm.user_id=u.id
     LEFT JOIN ai_bots ab ON ab.user_id=u.id
@@ -4266,6 +4336,7 @@ app.delete('/api/chats/:chatId/members/:userId', auth, (req, res) => {
       return res.status(403).json({ error: 'Not allowed to remove this member' });
   }
 
+  const removedRole = chatRoles.getMemberRole(chatId, userId);
   const removed = db.prepare('DELETE FROM chat_members WHERE chat_id=? AND user_id=?').run(chatId, userId);
   db.prepare(`
     UPDATE ai_chat_bots
@@ -4284,9 +4355,117 @@ app.delete('/api/chats/:chatId/members/:userId', auth, (req, res) => {
       target: targetUser,
       metadata: { source: userId === req.user.id ? 'member_leave' : 'member_remove' },
     });
+    if (removedRole === 'owner') ensureGroupOwner(chatId, { actor: req.user });
   }
   sendToUser(userId, { type: 'chat_removed', chatId });
   res.json({ ok: true });
+});
+
+// GROUP ROLE ROUTES
+
+function loadGroupForRoleChange(req, res) {
+  const chatId = +req.params.chatId;
+  const chat = chatId ? db.prepare('SELECT * FROM chats WHERE id=?').get(chatId) : null;
+  if (!chat) { res.status(404).json({ error: 'Chat not found' }); return null; }
+  if (chat.type !== 'group' || isNotesChatRow(chat) || isDocumentChatRow(chat)) {
+    res.status(400).json({ error: 'Roles are only available in group chats' });
+    return null;
+  }
+  return chat;
+}
+
+function loadRoleTarget(chat, rawUserId, res) {
+  const userId = Number(rawUserId || 0);
+  const target = userId ? db.prepare('SELECT id, username, display_name, COALESCE(is_ai_bot,0) as is_ai_bot FROM users WHERE id=?').get(userId) : null;
+  const role = target ? chatRoles.getMemberRole(chat.id, target.id) : null;
+  if (!target || !role) { res.status(404).json({ error: 'User is not a member' }); return null; }
+  if (Number(target.is_ai_bot) !== 0) { res.status(400).json({ error: 'Bots cannot have group roles' }); return null; }
+  return { target, role };
+}
+
+app.put('/api/chats/:chatId/members/:userId/role', auth, (req, res) => {
+  const chat = loadGroupForRoleChange(req, res);
+  if (!chat) return;
+  const nextRole = String(req.body?.role || '').trim();
+  if (nextRole !== 'admin' && nextRole !== 'member') return res.status(400).json({ error: 'Role must be admin or member' });
+  const loaded = loadRoleTarget(chat, req.params.userId, res);
+  if (!loaded) return;
+  const { target, role: previousRole } = loaded;
+  if (!canChat(chat, req.user, 'manage_admins', { targetUserId: target.id })) {
+    return res.status(403).json({ error: 'Only the chat owner can change admins' });
+  }
+  if (previousRole === nextRole) return res.json({ ok: true, chatId: chat.id, userId: target.id, role: nextRole, changed: false });
+
+  setMemberRoleStmt.run(nextRole, chat.id, target.id);
+  recordChatSystemEvent({
+    chatId: chat.id,
+    eventType: 'member_role_changed',
+    actor: req.user,
+    target,
+    metadata: { role: nextRole, previous_role: previousRole },
+  });
+  broadcastToChatAll(chat.id, { type: 'chat_member_role_updated', chatId: chat.id, userId: target.id, role: nextRole });
+  sendChatAccessUpdated(chat.id, [target.id]);
+  res.json({ ok: true, chatId: chat.id, userId: target.id, role: nextRole, changed: true });
+});
+
+app.post('/api/chats/:chatId/transfer-ownership', auth, (req, res) => {
+  const chat = loadGroupForRoleChange(req, res);
+  if (!chat) return;
+  const loaded = loadRoleTarget(chat, req.body?.userId, res);
+  if (!loaded) return;
+  const { target } = loaded;
+  if (!canChat(chat, req.user, 'transfer_ownership', { targetUserId: target.id })) {
+    return res.status(403).json({ error: 'Only the chat owner can transfer ownership' });
+  }
+  const previousOwnerId = chatRoles.getOwnerId(chat.id);
+  db.transaction(() => {
+    if (previousOwnerId) setMemberRoleStmt.run('admin', chat.id, previousOwnerId);
+    setMemberRoleStmt.run('owner', chat.id, target.id);
+  })();
+  recordChatSystemEvent({
+    chatId: chat.id,
+    eventType: 'chat_owner_changed',
+    actor: req.user,
+    target,
+    metadata: { source: 'transfer', previous_owner_id: previousOwnerId || null },
+  });
+  broadcastToChatAll(chat.id, { type: 'chat_owner_changed', chatId: chat.id, ownerId: target.id, previousOwnerId: previousOwnerId || null });
+  sendChatAccessUpdated(chat.id, [target.id, previousOwnerId]);
+  res.json({ ok: true, chatId: chat.id, ownerId: target.id, previousOwnerId: previousOwnerId || null });
+});
+
+app.put('/api/chats/:chatId/permissions', auth, (req, res) => {
+  const chat = loadGroupForRoleChange(req, res);
+  if (!chat) return;
+  if (!canChat(chat, req.user, 'manage_permissions')) {
+    return res.status(403).json({ error: 'Only chat owner or admin can change member permissions' });
+  }
+  const parsed = parseMemberPermissionsInput(req.body);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const current = chatRoles.memberPermissionsFromChat(chat);
+  const changes = {};
+  for (const [key, value] of Object.entries(parsed.values)) {
+    if (current[key] !== value) changes[key] = value;
+  }
+  const changed = Object.keys(changes).length > 0;
+  if (changed) {
+    const assignments = Object.keys(changes).map((key) => `${MEMBER_PERMISSION_COLUMNS[key]}=?`).join(', ');
+    db.prepare(`UPDATE chats SET ${assignments} WHERE id=?`).run(...Object.values(changes).map((value) => (value ? 1 : 0)), chat.id);
+    recordChatSystemEvent({
+      chatId: chat.id,
+      eventType: 'chat_permissions_updated',
+      actor: req.user,
+      metadata: Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, value ? 1 : 0])),
+    });
+  }
+  const updated = db.prepare('SELECT * FROM chats WHERE id=?').get(chat.id);
+  const memberPermissions = chatRoles.memberPermissionsFromChat(updated);
+  if (changed) {
+    broadcastToChatAll(chat.id, { type: 'chat_permissions_updated', chatId: chat.id, member_permissions: memberPermissions });
+    sendChatAccessUpdated(chat.id, chatMemberUserIds(chat.id));
+  }
+  res.json({ ok: true, chatId: chat.id, member_permissions: memberPermissions, changed });
 });
 
 // FILE ROUTES

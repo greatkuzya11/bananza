@@ -411,6 +411,16 @@
           return t('{actor} changed the chat background style', { actor });
         case 'chat_history_cleared':
           return t('{actor} cleared chat history', { actor });
+        case 'member_role_changed':
+          return metadata.role === 'admin'
+            ? t('{actor} made {target} an admin', { actor, target })
+            : t('{actor} removed admin rights from {target}', { actor, target });
+        case 'chat_owner_changed':
+          return metadata.source === 'auto'
+            ? t('{target} is now the group owner', { target })
+            : t('{actor} transferred group ownership to {target}', { actor, target });
+        case 'chat_permissions_updated':
+          return t('{actor} changed member permissions', { actor });
         default:
           return t('Chat event');
       }

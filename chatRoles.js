@@ -225,14 +225,41 @@ function createChatRoles({ db }) {
   function capabilitiesFor(chatOrId, user) {
     const chat = resolveChat(chatOrId);
     const result = {};
+    const userId = Number(user?.id || 0);
+    const role = chat && userId ? getMemberRole(chat.id, userId) : null;
     for (const action of CHAT_ACTIONS) {
       if (TARGETED_ACTIONS.has(action)) continue;
-      result[action] = can(chat, user, action);
+      result[action] = Boolean(chat && userId) && evaluateChatAction({
+        chat,
+        action,
+        userId,
+        isGlobalAdmin: flag(user.is_admin, false),
+        role,
+      });
     }
+    // Whether the viewer may act on members at all (per-member checks still apply).
+    result.manage_members = Boolean(chat && userId) && (
+      flag(user.is_admin, false) || (chatKind(chat) === 'group' && (role === 'owner' || role === 'admin'))
+    );
+    result.manage_admins = Boolean(chat && userId) && chatKind(chat) === 'group'
+      && (flag(user.is_admin, false) || role === 'owner');
     return result;
   }
 
+  // Role, member permissions and capabilities for client payloads.
+  function accessPayload(chatOrId, user) {
+    const chat = resolveChat(chatOrId);
+    if (!chat) return {};
+    const userId = Number(user?.id || 0);
+    return {
+      my_role: chatKind(chat) === 'group' && userId ? getMemberRole(chat.id, userId) : null,
+      member_permissions: memberPermissionsFromChat(chat),
+      capabilities: capabilitiesFor(chat, user),
+    };
+  }
+
   return {
+    accessPayload,
     can,
     capabilitiesFor,
     getMemberRole,

@@ -4,7 +4,7 @@ const path = require('path');
 const { before, after } = require('node:test');
 const Database = require('better-sqlite3');
 
-const { createSession, makeUser } = require('../support/api');
+const { createSession, makeUser, waitForSocketMessage } = require('../support/api');
 const { createSandbox } = require('../support/runtimeSandbox');
 const { createBasicChatScenario, sleep, waitFor } = require('../support/scenario');
 
@@ -730,6 +730,97 @@ test('group roles gate chat management routes', async () => {
   } finally {
     rolesDb.close();
   }
+});
+
+test('group role routes manage admins, ownership and member permissions', async () => {
+  const { admin, bob, carol } = scenario;
+  const dave = createSession(sandbox.baseUrl);
+  await dave.register(makeUser('mgmtdave'));
+
+  const { data: chat } = await bob.request('/api/chats', {
+    method: 'POST',
+    json: { name: `Manage ${Date.now()}`, type: 'group', memberIds: [carol.user.id, dave.user.id] },
+  });
+  const chatId = Number(chat.id);
+  const chatFor = async (session) => (await session.request('/api/chats')).data.find((item) => Number(item.id) === chatId);
+  const systemEvents = async () => (await bob.request(`/api/chats/${chatId}/messages`, { searchParams: { meta: 1 } })).data.system_events;
+
+  // Payloads expose the viewer's role, member permissions and capabilities.
+  const bobView = await chatFor(bob);
+  assert.equal(bobView.my_role, 'owner');
+  assert.equal(bobView.capabilities.manage_admins, true);
+  assert.equal(bobView.capabilities.delete_chat, true);
+  assert.deepEqual(bobView.member_permissions, { edit_info: false, add_members: true, pin: true });
+  const carolView = await chatFor(carol);
+  assert.equal(carolView.my_role, 'member');
+  assert.equal(carolView.capabilities.edit_info, false);
+  assert.equal(carolView.capabilities.pin, true);
+  assert.equal(carolView.capabilities.manage_members, false);
+  const members = (await bob.request(`/api/chats/${chatId}/members`)).data;
+  assert.equal(members.find((m) => Number(m.id) === bob.user.id).role, 'owner');
+  assert.equal(members.find((m) => Number(m.id) === carol.user.id).role, 'member');
+
+  // Only the owner appoints admins.
+  await carol.request(`/api/chats/${chatId}/members/${dave.user.id}/role`, { method: 'PUT', json: { role: 'admin' }, expectedStatus: 403 });
+  await bob.request(`/api/chats/${chatId}/members/${carol.user.id}/role`, { method: 'PUT', json: { role: 'owner' }, expectedStatus: 400 });
+  await bob.request(`/api/chats/${chatId}/members/${admin.user.id}/role`, { method: 'PUT', json: { role: 'admin' }, expectedStatus: 404 });
+  await bob.request(`/api/chats/${chatId}/members/${bob.user.id}/role`, { method: 'PUT', json: { role: 'member' }, expectedStatus: 403 });
+
+  const carolSocket = await carol.openWebSocket();
+  try {
+    const accessUpdate = waitForSocketMessage(carolSocket, (message) => message.type === 'chat_access_updated' && Number(message.chatId) === chatId);
+    const roleUpdate = waitForSocketMessage(carolSocket, (message) => message.type === 'chat_member_role_updated' && Number(message.chatId) === chatId);
+    const promoted = await bob.request(`/api/chats/${chatId}/members/${carol.user.id}/role`, { method: 'PUT', json: { role: 'admin' } });
+    assert.equal(promoted.data.changed, true);
+    const access = await accessUpdate;
+    assert.equal(access.my_role, 'admin');
+    assert.equal(access.capabilities.edit_info, true);
+    assert.equal(access.capabilities.manage_admins, false);
+    assert.equal((await roleUpdate).role, 'admin');
+  } finally {
+    carolSocket.close();
+  }
+  const repeat = await bob.request(`/api/chats/${chatId}/members/${carol.user.id}/role`, { method: 'PUT', json: { role: 'admin' } });
+  assert.equal(repeat.data.changed, false);
+  const roleEvents = (await systemEvents()).filter((event) => event.event_type === 'member_role_changed');
+  assert.equal(roleEvents.length, 1);
+  assert.equal(roleEvents[0].metadata.role, 'admin');
+  assert.equal(Number(roleEvents[0].target_user_id), carol.user.id);
+
+  // Admins manage member permissions; members cannot.
+  await carol.request(`/api/chats/${chatId}/members/${dave.user.id}/role`, { method: 'PUT', json: { role: 'admin' }, expectedStatus: 403 });
+  await dave.request(`/api/chats/${chatId}/permissions`, { method: 'PUT', json: { edit_info: true }, expectedStatus: 403 });
+  await carol.request(`/api/chats/${chatId}/permissions`, { method: 'PUT', json: { edit_info: 'yes' }, expectedStatus: 400 });
+  await dave.request(`/api/chats/${chatId}`, { method: 'PUT', json: { name: 'Dave rename' }, expectedStatus: 403 });
+  const perms = await carol.request(`/api/chats/${chatId}/permissions`, { method: 'PUT', json: { edit_info: true, pin: false } });
+  assert.equal(perms.data.changed, true);
+  assert.deepEqual(perms.data.member_permissions, { edit_info: true, add_members: true, pin: false });
+  await dave.request(`/api/chats/${chatId}`, { method: 'PUT', json: { name: 'Dave rename' } });
+  const permEvent = (await systemEvents()).find((event) => event.event_type === 'chat_permissions_updated');
+  assert.deepEqual(permEvent.metadata, { edit_info: 1, pin: 0 });
+
+  // Ownership transfer: owner only, never to self; the previous owner becomes an admin.
+  await carol.request(`/api/chats/${chatId}/transfer-ownership`, { method: 'POST', json: { userId: dave.user.id }, expectedStatus: 403 });
+  await bob.request(`/api/chats/${chatId}/transfer-ownership`, { method: 'POST', json: { userId: bob.user.id }, expectedStatus: 403 });
+  const transferred = await bob.request(`/api/chats/${chatId}/transfer-ownership`, { method: 'POST', json: { userId: dave.user.id } });
+  assert.equal(transferred.data.ownerId, dave.user.id);
+  assert.equal(transferred.data.previousOwnerId, bob.user.id);
+  assert.equal((await chatFor(bob)).my_role, 'admin');
+  assert.equal((await chatFor(dave)).my_role, 'owner');
+  const ownerEvent = (await systemEvents()).find((event) => event.event_type === 'chat_owner_changed');
+  assert.equal(ownerEvent.metadata.source, 'transfer');
+  await bob.request(`/api/chats/${chatId}/members/me`, { method: 'DELETE' });
+
+  // Removing the owner hands the group to the longest-standing admin.
+  await dave.request(`/api/chats/${chatId}/members`, { method: 'POST', json: { userId: admin.user.id } });
+  await admin.request(`/api/chats/${chatId}/members/${dave.user.id}`, { method: 'DELETE' });
+  assert.equal((await chatFor(carol)).my_role, 'owner');
+  const autoEvent = (await carol.request(`/api/chats/${chatId}/messages`, { searchParams: { meta: 1 } })).data.system_events
+    .find((event) => event.event_type === 'chat_owner_changed' && event.metadata?.source === 'auto');
+  assert.equal(Number(autoEvent.target_user_id), carol.user.id);
+
+  // Roles do not exist outside groups.
+  await bob.request(`/api/chats/${scenario.privateChat.id}/permissions`, { method: 'PUT', json: { pin: false }, expectedStatus: 400 });
 });
 
 test('context convert all-chat availability respects chat-level gates and bot enabled state', async () => {
