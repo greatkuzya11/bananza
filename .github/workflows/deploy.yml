@@ -42,6 +42,13 @@ jobs:
           key: ${{ secrets.SSH_KEY }}
           script: |
             set -e
+            # Refuse to deploy onto a nearly full disk: SQLite, uploads and nginx all fail at ENOSPC.
+            df -h / /var/www /tmp
+            FREE_KB=$(df --output=avail -k /var/www | tail -n 1 | tr -d ' ')
+            if [ "$FREE_KB" -lt 1048576 ]; then
+              echo "::error::Less than 1 GB free on /var/www ($((FREE_KB / 1024)) MB). Free disk space before deploying."
+              exit 1
+            fi
             rm -rf /tmp/bananza-prod
             mkdir -p /tmp/bananza-prod
             tar -xzf /tmp/bananza-prod.tgz -C /tmp/bananza-prod
@@ -54,6 +61,14 @@ jobs:
               --exclude bananza.db-wal \
               --exclude .secret \
               --exclude .vapid.json \
+              --exclude .env \
+              --exclude .env.local \
+              --exclude logs \
+              --exclude restore-pending \
+              --exclude restore-pending.json \
+              --exclude restore-rollbacks \
+              --exclude voice/whisper.cpp \
+              --exclude voice/whisper-runtime \
               /tmp/bananza-prod/ /var/www/bananza/
             cd /var/www/bananza
             npm install --omit=dev

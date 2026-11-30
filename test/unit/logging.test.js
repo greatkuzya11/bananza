@@ -99,6 +99,27 @@ test('disk failures retain a bounded queue, announce dropped entries and retry',
   assert.ok(records.some((entry) => entry.fields?.count === logger.dropped));
 });
 
+test('a full disk reports the failure once instead of on every retry', async (t) => {
+  let failing = true;
+  const diagnostics = [];
+  const io = Object.create(fs);
+  io.writeSync = (...args) => { if (failing) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); return fs.writeSync(...args); };
+  const logger = fixture(t, { io, retryMs: 10, diagnostic: (message) => diagnostics.push(message) });
+  logger.write('info', 'test', 'first');
+  logger.flushSync();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(diagnostics.length, 1, 'retries while the disk stays full stay quiet');
+  assert.equal(logger.status().writing, false);
+  failing = false;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(logger.status().writing, true);
+  assert.equal(logger.status().error, null);
+  failing = true;
+  logger.write('info', 'test', 'second');
+  logger.flushSync();
+  assert.equal(diagnostics.length, 2, 'a new failure after recovery is reported again');
+});
+
 test('failed partial writes are rolled back before retry', (t) => {
   let writes = 0;
   const io = Object.create(fs);

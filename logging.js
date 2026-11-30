@@ -109,7 +109,6 @@ class FileLogger extends EventEmitter {
         this.io.ftruncateSync(this.fd, this.size);
       }
     }
-    this.errorCode = null;
   }
 
   makeRecord(level, source, message, fields) {
@@ -229,6 +228,12 @@ class FileLogger extends EventEmitter {
         this.pendingDropped = 0;
         this.write('warn', 'logging', 'Log records dropped because the queue was full', { count });
         if (limit === Infinity) this.flushSync();
+      }
+      // Clear the error only after writes succeed: reopening a file on a full disk works,
+      // and resetting earlier would repeat the diagnostic on every retry.
+      if (this.errorCode) {
+        this.errorCode = null;
+        this.emit('status', this.status());
       }
     } catch (error) { this.fail(error); }
     if (this.queue.length && !this.retryTimer) this.schedule();

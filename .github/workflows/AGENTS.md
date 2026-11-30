@@ -10,8 +10,9 @@
   - checkout on the GitHub runner;
   - build a production tarball without local-only test files and test tooling config;
   - upload that bundle to the server;
+  - refuse to deploy when less than 1 GB is free on `/var/www` (a full disk breaks SQLite, uploads and nginx);
   - deploy into `/var/www/bananza` via `rsync --delete`;
-  - preserve runtime state in `uploads`, `voice/models`, `bananza.db*`, `.secret`, `.vapid.json`;
+  - preserve runtime state in `uploads`, `voice/models`, `voice/whisper.cpp`, `voice/whisper-runtime`, `bananza.db*`, `.secret`, `.vapid.json`, `.env*`, `logs`, `restore-pending*`, `restore-rollbacks`;
   - run `npm install --omit=dev`;
   - restart `bananza` with `systemctl`.
 
@@ -30,7 +31,7 @@
 ## Gotchas
 - This repo does not use a large CI matrix, Docker pipeline, or build artifacts for the app itself.
 - Production deploy must not ship local-only test files such as `test/`, `coverage/`, `playwright-report/`, `test-results/`, `playwright.config.js`, `.c8rc.json`, or `scripts/run-node-tests.js`.
-- Preserve server runtime data during deploy; do not overwrite or delete uploads, SQLite data, secrets, or `voice/models`.
+- Preserve server runtime data during deploy; do not overwrite or delete uploads, SQLite data, secrets, `.env`, logs, pending restores, restore rollbacks or voice runtimes/models. A new gitignored runtime path needs a matching `rsync --exclude`.
 
 ## Verify
 - After editing workflow files, verify:
