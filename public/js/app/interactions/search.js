@@ -1002,6 +1002,7 @@ function performSearch({ immediate = false } = {}) {
       for (const r of results) {
         const el = document.createElement('div');
         el.className = 'search-result-item';
+        el.dataset.messageId = String(r.id);
         el.setAttribute('role', 'button');
         el.tabIndex = 0;
         const highlighted = esc(r.text || '').replace(

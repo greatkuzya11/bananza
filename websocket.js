@@ -1,7 +1,12 @@
 const { WebSocketServer } = require('ws');
 const db = require('./db');
 
+const { createPrivacyService } = require('./privacy');
+const { isMuted } = require('./notificationPolicy');
+const hiddenMessages = require('./hiddenMessages').createHiddenMessagesService(db);
 const clients = new Map(); // userId -> Set<ws>
+
+const privacyService = createPrivacyService(db, { isOnline: id => clients.has(id) });
 
 // options.verifyToken(token, req) -> { userId, username, sessionId } | null
 function setupWebSocket(server, { verifyToken } = {}) {
@@ -65,53 +70,62 @@ function setupWebSocket(server, { verifyToken } = {}) {
 
     ws.on('close', () => {
       const s = clients.get(user.id);
-      if (s) { s.delete(ws); if (s.size === 0) clients.delete(user.id); }
+      if (s) { s.delete(ws); if (s.size === 0) { clients.delete(user.id); privacyService.markOffline(user.id); } }
       broadcastOnlineUsers();
     });
   });
 
-  setInterval(() => {
+  const heartbeat = setInterval(() => {
     wss.clients.forEach((ws) => {
       if (!ws.isAlive) return ws.terminate();
       ws.isAlive = false;
       ws.ping();
     });
   }, 30000);
+  heartbeat.unref();
+  wss.on('close', () => clearInterval(heartbeat));
 
   return wss;
 }
 
+function recipientPayload(userId, data, chatId = data.chatId || data.message?.chat_id) {
+  data = hiddenMessages.sanitizePayload(userId, data);
+  if (!data) return null;
+  const actorId = Number(data.actorId || data.actor?.id || data.userId || data.message?.user_id || data.call?.started_by || 0);
+  const blocked = actorId > 0 && privacyService.isBlocked(Number(userId), actorId);
+  if (blocked && (['typing', 'call_invite'].includes(data.type) || (data.type === 'chat_created' && data.is_invite))) return null;
+  if (!['message', 'reaction', 'pins_updated'].includes(data.type) || !chatId) return data;
+  const prefs = db.prepare('SELECT * FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, userId);
+  return { ...data, suppress_alerts: blocked || isMuted(prefs),
+    suppress_notifications: blocked || isMuted(prefs) || prefs?.notify_enabled === 0,
+    suppress_sound: blocked || isMuted(prefs) || prefs?.sounds_enabled === 0 };
+}
+
 function broadcastToChat(chatId, data, excludeUserId) {
   const members = db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ?').all(chatId);
-  const json = JSON.stringify(data);
   for (const { user_id } of members) {
     if (user_id === excludeUserId) continue;
-    const conns = clients.get(user_id);
-    if (conns) conns.forEach(ws => { if (ws.readyState === 1) ws.send(json); });
+    sendToUser(user_id, data, chatId);
   }
 }
 
 function broadcastToChatAll(chatId, data) {
-  const members = db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ?').all(chatId);
-  const json = JSON.stringify(data);
-  for (const { user_id } of members) {
-    const conns = clients.get(user_id);
-    if (conns) conns.forEach(ws => { if (ws.readyState === 1) ws.send(json); });
-  }
+  broadcastToChat(chatId, data);
 }
 
 function broadcastOnlineUsers() {
-  const ids = [...clients.keys()];
-  const json = JSON.stringify({ type: 'online', userIds: ids });
-  clients.forEach(conns => {
+  clients.forEach((conns, viewerId) => {
+    const json = JSON.stringify(privacyService.snapshot(viewerId));
     conns.forEach(ws => { if (ws.readyState === 1) ws.send(json); });
   });
 }
 
-function sendToUser(userId, data) {
+function sendToUser(userId, data, chatId) {
   const conns = clients.get(userId);
   if (conns) {
-    const json = JSON.stringify(data);
+    const payload = recipientPayload(userId, data, chatId);
+    if (!payload) return;
+    const json = JSON.stringify(payload);
     conns.forEach(ws => { if (ws.readyState === 1) ws.send(json); });
   }
 }
@@ -139,4 +153,4 @@ function closeSessionSockets(userId, sessionIds = [], { includeLegacy = false } 
   return closed;
 }
 
-module.exports = { setupWebSocket, broadcastToChat, broadcastToChatAll, broadcastOnlineUsers, sendToUser, sendToSession, closeSessionSockets, clients };
+module.exports = { privacyService, setupWebSocket, broadcastToChat, broadcastToChatAll, broadcastOnlineUsers, sendToUser, sendToSession, closeSessionSockets, clients };

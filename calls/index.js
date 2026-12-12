@@ -120,6 +120,7 @@ function createCallFeature({
   onMessageCreated,
   secret = '',
   roomServiceClientFactory = null,
+  canContact = () => true,
   getAiBotFeature = null,
 }) {
   const callLimiter = rateLimit
@@ -2549,6 +2550,7 @@ function createCallFeature({
   }
 
   function validateChatForCall(chat, members, userId, res) {
+    if (chat && !canContact(chat.id, userId)) return boolError(res, 403, 'Contact is unavailable', 'CONTACT_UNAVAILABLE');
     const settings = getCallSettings(db);
     if (!chat) return boolError(res, 404, 'Chat not found', 'chat_not_found');
     if (!isMember(chat.id, userId)) return boolError(res, 403, 'Forbidden', 'forbidden');
@@ -2935,6 +2937,8 @@ function createCallFeature({
     if (!hasParticipant(callId, req.user.id)) return boolError(res, 403, 'Not invited to this call', 'not_call_participant');
     const updatedCall = getCall(callId);
     const token = await createTokenForCall(updatedCall, req.user);
+    if (!canContact(call.chat_id, req.user.id)) return boolError(res, 403, 'Contact is unavailable', 'CONTACT_UNAVAILABLE');
+    if (callByIdStmt.get(callId)?.status !== 'active') return boolError(res, 404, 'Call not found', 'call_not_found');
     res.json({
       call: updatedCall,
       livekit: {
@@ -3534,6 +3538,14 @@ function createCallFeature({
     getPublicSettings: publicSettings,
     getSettings: () => getCallSettings(db),
     endAllActiveCalls,
+    endPrivateCallsBetween(userId, targetId) {
+      const calls = db.prepare(`SELECT cs.id FROM call_sessions cs JOIN chats c ON c.id=cs.chat_id
+        JOIN chat_members a ON a.chat_id=c.id AND a.user_id=?
+        JOIN chat_members b ON b.chat_id=c.id AND b.user_id=?
+        WHERE c.type='private' AND cs.status='active'`).all(userId, targetId);
+      calls.forEach(call => endCall(call.id, userId, 'contact_unavailable'));
+      return calls.length;
+    },
     attachCallMetadata,
     serializeCall,
     getCall,

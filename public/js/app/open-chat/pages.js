@@ -104,6 +104,9 @@
     }
 
     function normalizeMessagesPage(data) {
+      const clean = rows => rows.map(msg => getCache()?.sanitizeMessage ? getCache().sanitizeMessage(msg) : msg).filter(Boolean);
+      if(Array.isArray(data))data=clean(data);
+      else if(data?.messages)data={...data,messages:clean(data.messages)};
       if (Array.isArray(data)) return { messages: data, pinEvents: [], systemEvents: [], hasMoreBefore: null, hasMoreAfter: null };
       if (data && Array.isArray(data.messages)) {
         return {

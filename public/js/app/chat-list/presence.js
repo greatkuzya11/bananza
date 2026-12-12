@@ -83,7 +83,7 @@
       if (memberOnlineEl && item.dataset.bot !== '1') {
         const status = typeof actions.profileStatusLabel === 'function' ? actions.profileStatusLabel(user) : '';
         const isOnline = memberOnlineEl.classList.contains('online');
-        memberOnlineEl.innerHTML = `<span class="status-dot"></span><span class="admin-user-status-label">${isOnline ? 'online' : 'offline'}${status ? ` <span class="user-profile-status-inline">\u2022 ${esc(status)}</span>` : ''}</span>`;
+        memberOnlineEl.innerHTML = `<span class="status-dot"></span><span class="admin-user-status-label">${esc(describePresence(store?.getPresence?.(user.id)))}${status ? ` <span class="user-profile-status-inline">\u2022 ${esc(status)}</span>` : ''}</span>`;
         item.querySelector('.user-profile-status-line')?.remove();
       }
     }
@@ -287,7 +287,18 @@
 
   chatListRoot.activity = { createChatActivityController };
 
+  function describePresence(presence) {
+    const tx = (key, params) => window.BananzaI18n?.t?.(key, params) || key;
+    if (presence?.online === true) return tx('online');
+    if (presence?.last_seen_at) {
+      const time = new Date(presence.last_seen_at).toLocaleString(window.BananzaI18n?.getLanguage?.() === 'en' ? 'en-GB' : 'ru-RU');
+      return tx('Last seen {time}', { time }).replace('{time}', time);
+    }
+    return presence?.online === false ? tx('offline') : tx('Status hidden');
+  }
+
   chatListRoot.presence = {
+    describePresence,
     createPresenceController,
   };
 })();

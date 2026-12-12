@@ -93,7 +93,9 @@ test('modal manager registers, opens, closes, and preserves duplicate register c
   assert.equal(manager.getEntry('modalManagerTestA').closeOnBackdrop, false);
 
   const opened = manager.open('modalManagerTestA', { opener });
-  await wait(dom, 80);
+  // Opening mounts on two animation frames; elapsed milliseconds do not
+  // guarantee those frames have run when the full suite loads the machine.
+  await new Promise(resolve => dom.window.requestAnimationFrame(() => dom.window.requestAnimationFrame(resolve)));
 
   assert.equal(opened.id, 'modalManagerTestA');
   assert.equal(modalA.classList.contains('hidden'), false);

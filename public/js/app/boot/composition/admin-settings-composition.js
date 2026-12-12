@@ -82,6 +82,7 @@
             openModal: (id, options = {}) => openModal(id, options),
             getTopModal: () => getTopModal(),
             getOnlineUsers: () => onlineUsers,
+            presenceText: id => chatListService.presenceText(id),
             avatarHtml,
           esc,
           formatDate,
@@ -130,7 +131,6 @@
         refreshAdminUserStatuses: () => resolvedAdminControllers?.users?.refreshAdminUserStatuses?.(),
         openAdminModal: async () => (await ensureAdminControllers()).users.openAdminModal(),
       };
-    
       const uiSettingsFactory = window.BananzaApp?.settings?.ui?.createUiSettings;
       const weatherSettingsFactory = window.BananzaApp?.settings?.weather?.createWeatherSettings;
       const mapSettingsFactory = window.BananzaApp?.settings?.maps?.createMapSettings;
@@ -145,14 +145,12 @@
         || typeof settingsModalFactory !== 'function') {
         throw new Error('BananzaApp settings modules are required before app.js');
       }
-    
       function setCurrentUserFromSettings(nextUser = null, { persist = true } = {}) {
         currentUser = nextUser;
         syncCoreStateToRuntime();
         if (currentUser && persist) persistCurrentUser();
         return currentUser;
       }
-    
       const uiSettings = uiSettingsFactory({
         document,
         window,
@@ -244,6 +242,10 @@
           getCurrentChatId: () => currentChatId,
         },
         actions: {
+          openModal: (id) => openModal(id),
+          getChatById: (id) => getChatById(id),
+          patchChat: (id, prefs) => chatListStore.patchChat(id, prefs),
+          refreshMutedUI: () => renderChatList(chatSearch.value),
           setInlineStatus: (...args) => setInlineStatus(...args),
         },
       });
@@ -270,6 +272,7 @@
         sound: soundSettingsController,
         getCurrentUser: () => currentUser,
         actions: {
+          getCurrentChat: () => getChatById(currentChatId), refreshChats: () => loadChats(),
           copyTextToClipboard: (textValue) => copyTextToClipboard(textValue),
           logout: (options) => logout(options),
         },

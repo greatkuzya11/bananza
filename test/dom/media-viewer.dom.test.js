@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { waitFor } = require('../support/scenario');
 const assert = require('node:assert/strict');
 
 const {
@@ -4395,7 +4396,7 @@ test('mobile message context convert action keeps the keyboard attached', async 
   assert.ok(contextConvertBtn, 'Expected a message context convert action');
 
   dispatchPointerTap(dom.window, contextConvertBtn);
-  await wait(dom, 100);
+  await waitFor(() => assert.ok(document.getElementById('contextConvertPicker')));
 
   assert.equal(document.getElementById('contextConvertPicker').classList.contains('hidden'), false);
   assert.equal(document.activeElement, msgInput);
@@ -4483,7 +4484,8 @@ test('mobile long-press reaction picker keeps the keyboard attached', async (t) 
   await wait(dom, 560);
 
   assert.equal(reactionPicker.classList.contains('hidden'), false);
-  assert.equal(row.classList.contains('reaction-long-press-pending'), false);
+  // The finger is still down: native selection stays blocked until release.
+  assert.equal(row.classList.contains('reaction-long-press-pending'), true);
   assert.equal(selection.rangeCount, 0);
   assert.equal(selection.toString(), '');
   assert.equal(document.activeElement, msgInput);
@@ -4495,6 +4497,7 @@ test('mobile long-press reaction picker keeps the keyboard attached', async (t) 
   }));
   await wait(dom, 80);
 
+  assert.equal(row.classList.contains('reaction-long-press-pending'), false);
   assert.equal(row.classList.contains('actions-open'), false);
   assert.equal(document.activeElement, msgInput);
 });

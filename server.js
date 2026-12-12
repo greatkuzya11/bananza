@@ -41,7 +41,7 @@ applyPendingRestoreOnStartup({
 });
 
 const db = require('./db');
-const { setupWebSocket, broadcastToChatAll, sendToUser, sendToSession, closeSessionSockets, clients } = require('./websocket');
+const { privacyService, broadcastOnlineUsers, setupWebSocket, broadcastToChatAll, sendToUser, sendToSession, closeSessionSockets, clients } = require('./websocket');
 const { createSessionService } = require('./sessions');
 const { createFileAccess } = require('./fileAccess');
 const { extractUrls, fetchPreview } = require('./linkPreview');
@@ -51,6 +51,10 @@ const { createMapFeature, locationPayload, normalizeMessageLocation } = require(
 const { createForwardingFeature } = require('./forwarding');
 const { createMessageCopyService } = require('./messageCopy');
 const { createPushFeature } = require('./push');
+const { computeMute, isMuted } = require('./notificationPolicy');
+const { createPersonalBlocksService, CONTACT_ERROR } = require('./personalBlocks');
+const { createHiddenMessagesService } = require('./hiddenMessages');
+const hiddenMessages = createHiddenMessagesService(db);
 const { createSoundSettingsFeature } = require('./soundSettings');
 const { createAiBotFeature } = require('./ai');
 const { createAiInitiativeFeature } = require('./ai/initiative');
@@ -407,6 +411,16 @@ function realtimeUser(u) {
   };
 }
 
+const personalBlocks = createPersonalBlocksService(db, {
+  privacy: privacyService,
+  changed: (userId, targetId, blocked) => {
+    if (blocked) callFeature?.endPrivateCallsBetween(userId, targetId);
+    sendToUser(userId, { type: 'personal_blocks_updated' });
+    for (const id of [userId, targetId]) sendChatListUpdated(id, { reason: 'contact_policy' });
+    broadcastOnlineUsers();
+  },
+});
+
 function auth(req, res, next) {
   const h = req.headers.authorization;
   if (!h || !h.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized' });
@@ -426,6 +440,16 @@ function auth(req, res, next) {
       writable: true,
     });
     req.user = user;
+    req.enforceCommunication = () => {
+      if (!personalBlocks.requestBlocked(req)) return true;
+      res.status(403).json(CONTACT_ERROR);
+      return false;
+    };
+    if (!req.enforceCommunication()) return;
+    const targetMessage = req.path.match(/^\/api\/messages\/(\d+)(?:\/|$)/);
+    if (targetMessage && hiddenMessages.isHidden(user.id, Number(targetMessage[1]))) return res.status(404).json({ error: 'Message not found' });
+    const json = res.json.bind(res);
+    res.json = value => json(hiddenMessages.sanitizePayload(user.id, value));
     next();
   } catch { res.status(401).json({ error: 'Invalid token' }); }
 }
@@ -470,10 +494,27 @@ function notifyUserDirectoryChanged(userId) {
 }
 
 const pushFeature = createPushFeature({
+  isBlocked: (a, b) => privacyService.isBlocked(a, b),
+  isHidden: (userId, messageId) => hiddenMessages.isHidden(userId, messageId),
   app,
   db,
   auth,
   rateLimit,
+});
+
+app.get('/api/push/delivery-policy', (req, res) => {
+  const verified = sessionService.verifyRequestCookie(req)
+    || sessionService.verifyAccessToken(sessionService.bearerToken(req), { req });
+  if (!verified) return res.status(401).json({ allowed: false });
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.query.type === 'calls' && Number(req.query.callId) > 0) {
+    const call = db.prepare(`SELECT cs.id FROM call_sessions cs JOIN call_participants cp ON cp.call_id=cs.id
+      WHERE cs.id=? AND cs.status='active' AND cp.user_id=?`).get(Number(req.query.callId), verified.userId);
+    if (!call) return res.json({allowed:false,silent:true});
+  }
+  res.json(pushFeature.deliveryPolicy(verified.userId, String(req.query.type || ''), {
+    chatId: Number(req.query.chatId) || null, sentAt: req.query.sentAt, messageId: Number(req.query.messageId) || 0, actorId: Number(req.query.actorId) || 0,
+  }));
 });
 
 const pollFeature = createPollService({
@@ -523,6 +564,7 @@ createBackupFeature({
 });
 
 callFeature = createCallFeature({
+  canContact: (chatId, userId) => !personalBlocks.privateChatUnavailable(chatId, userId),
   app,
   db,
   auth,
@@ -812,7 +854,7 @@ const chatMemberPreferencesStmt = db.prepare(`
     chat_id,
     user_id,
     notify_enabled,
-    sounds_enabled,
+    sounds_enabled, mute_until, notification_cutoff_at,
     COALESCE(chat_list_pin_order, NULL) as chat_list_pin_order,
     hidden_at,
     hidden_after_message_id
@@ -1231,7 +1273,7 @@ function decorateMessageFilePayload(row) {
 
 function hydrateMessageById(messageId, viewerUserId = null) {
   const row = applyReplyTextFallback(messageByIdStmt.get(messageId));
-  if (!row) return null;
+  if (!row || hiddenMessages.isHidden(viewerUserId, messageId)) return null;
   row.previews = messagePreviewsStmt.all(row.id);
   row.reactions = messageReactionsStmt.all(row.id);
   attachMessageMentions(row);
@@ -1246,7 +1288,7 @@ function hydrateMessageById(messageId, viewerUserId = null) {
   const withVoice = voiceFeature.attachVoiceMetadata([row])[0];
   const withPoll = pollFeature.attachPollMetadata([withVoice], viewerUserId, { ensureClosed: false, broadcastOnClose: false })[0];
   const withCall = callFeature?.attachCallMetadata?.([withPoll])?.[0] || withPoll;
-  return attachContextTransformOriginalAvailability(decorateMessageFilePayload(attachMessageLocation(withCall)));
+  return hiddenMessages.sanitizeMessage(viewerUserId, attachContextTransformOriginalAvailability(decorateMessageFilePayload(attachMessageLocation(withCall))));
 }
 
 function isChatMember(chatId, userId) {
@@ -1927,14 +1969,24 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// Presence is personalized for every HTTP and WebSocket viewer.
+personalBlocks.registerRoutes(app, auth);
+hiddenMessages.registerRoutes(app, auth, { sendToUser, changed: userId => sendChatListUpdated(userId, { reason: 'messages_hidden' }) });
+privacyService.registerRoutes(app, auth, { changed: broadcastOnlineUsers, sendToUser });
+app.use('/api/chats', (req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    res.once('finish', () => { if (req.user && res.statusCode < 400) broadcastOnlineUsers(); });
+  }
+  next();
+});
+
 // USER ROUTES
 
 app.get('/api/users', auth, (req, res) => {
   const users = db.prepare('SELECT id,username,display_name,avatar_color,avatar_url,profile_status_key,profile_status_text,is_blocked,0 as is_ai_bot FROM users WHERE id!=? AND COALESCE(is_ai_bot,0)=0').all(req.user.id);
   const botUsers = aiBotFeature?.listSelectableBotUsersForViewer(req.user) || [];
-  const online = [...clients.keys()];
   res.json([
-    ...users.map((u) => ({ ...u, online: online.includes(u.id) })),
+    ...users.map((u) => ({ ...u, ...privacyService.present(req.user.id, u.id) })),
     ...botUsers,
   ]);
 });
@@ -1952,6 +2004,9 @@ function chatPreferencesPayload(row) {
   return {
     notify_enabled: row ? row.notify_enabled !== 0 : true,
     sounds_enabled: row ? row.sounds_enabled !== 0 : true,
+    mute_until: row?.mute_until || null,
+    notification_cutoff_at: row?.notification_cutoff_at || null,
+    muted: isMuted(row),
   };
 }
 
@@ -2420,6 +2475,7 @@ function decorateChatListRows(rows, viewerUserId) {
     delete chat.invite_token;
     delete chat.invite_token_created_at;
     Object.assign(chat, chatPreferencesPayload(chat));
+    chat.contact_unavailable = personalBlocks.privateChatUnavailable(chat.id, uid);
     Object.assign(chat, chatSidebarPinPayload(chat));
     if (isDocumentChatRow(chat)) {
       chat.is_document = 1;
@@ -2444,7 +2500,7 @@ function decorateChatListRows(rows, viewerUserId) {
     }
     if (!isDocumentChatRow(chat)) {
       const lastRead = chat.last_read_id || 0;
-      const unread = db.prepare('SELECT COUNT(*) as c FROM messages WHERE chat_id=? AND id>? AND is_deleted=0 AND user_id!=?').get(chat.id, lastRead, uid);
+      const unread = db.prepare(`SELECT COUNT(*) as c FROM messages m WHERE chat_id=? AND id>? AND is_deleted=0 AND user_id!=? AND ${hiddenMessages.visible('m', uid)}`).get(chat.id, lastRead, uid);
       chat.unread_count = unread ? unread.c : 0;
     }
     if (!String(chat.last_text || '').trim() && Number(chat.last_voice_message_id || 0) > 0) {
@@ -2464,7 +2520,7 @@ app.get('/api/chats', auth, (req, res) => {
       d.title as document_title,
       d.updated_at as document_updated_at,
       cm.notify_enabled,
-      cm.sounds_enabled,
+      cm.sounds_enabled, cm.mute_until, cm.notification_cutoff_at,
       cm.chat_list_pin_order,
       cm.hidden_at,
       cm.hidden_after_message_id,
@@ -2472,28 +2528,28 @@ app.get('/api/chats', auth, (req, res) => {
       CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(NULLIF(m.text, ''), NULLIF(vm.transcription_text, ''))
         FROM messages m
         LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_text,
       CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT vm.message_id
         FROM messages m
         LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_voice_message_id,
       CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(vm.note_kind, 'voice')
         FROM messages m
         LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_note_kind,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN d.updated_at ELSE (SELECT m.created_at FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 1) END as last_time,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT u.display_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.chat_id=c.id AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 1) END as last_user,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT m.file_id FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 1) END as last_file_id,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN d.updated_at ELSE (SELECT m.created_at FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_time,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT u.display_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_user,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT m.file_id FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_file_id,
       CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT CASE WHEN ml.message_id IS NOT NULL THEN 1 ELSE 0 END
         FROM messages m
         LEFT JOIN message_locations ml ON ml.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_location,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT MAX(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0) END as last_message_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT MIN(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND m.id>COALESCE(cm.last_read_id,0) AND m.user_id!=cm.user_id) END as first_unread_id,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT MAX(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)) END as last_message_id,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT MIN(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) AND m.id>COALESCE(cm.last_read_id,0) AND m.user_id!=cm.user_id) END as first_unread_id,
       cm.last_read_id
     FROM chats c
     JOIN chat_members cm ON cm.chat_id=c.id
@@ -2525,7 +2581,7 @@ app.get('/api/chats/hidden', auth, (req, res) => {
       d.title as document_title,
       d.updated_at as document_updated_at,
       cm.notify_enabled,
-      cm.sounds_enabled,
+      cm.sounds_enabled, cm.mute_until, cm.notification_cutoff_at,
       cm.chat_list_pin_order,
       cm.hidden_at,
       cm.hidden_after_message_id,
@@ -2533,28 +2589,28 @@ app.get('/api/chats/hidden', auth, (req, res) => {
       CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(NULLIF(m.text, ''), NULLIF(vm.transcription_text, ''))
         FROM messages m
         LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_text,
       CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT vm.message_id
         FROM messages m
         LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_voice_message_id,
       CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(vm.note_kind, 'voice')
         FROM messages m
         LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_note_kind,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN d.updated_at ELSE (SELECT m.created_at FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 1) END as last_time,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT u.display_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.chat_id=c.id AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 1) END as last_user,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT m.file_id FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 1) END as last_file_id,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN d.updated_at ELSE (SELECT m.created_at FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_time,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT u.display_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_user,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT m.file_id FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_file_id,
       CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT CASE WHEN ml.message_id IS NOT NULL THEN 1 ELSE 0 END
         FROM messages m
         LEFT JOIN message_locations ml ON ml.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
         ORDER BY m.id DESC LIMIT 1) END as last_location,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT MAX(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0) END as last_message_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT MIN(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND m.id>COALESCE(cm.last_read_id,0) AND m.user_id!=cm.user_id) END as first_unread_id,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT MAX(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)) END as last_message_id,
+      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT MIN(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) AND m.id>COALESCE(cm.last_read_id,0) AND m.user_id!=cm.user_id) END as first_unread_id,
       cm.last_read_id
     FROM chats c
     JOIN chat_members cm ON cm.chat_id=c.id
@@ -2654,6 +2710,7 @@ app.post('/api/chats', auth, (req, res) => {
     });
     if (userId !== req.user.id) {
       pushFeature.notifyChatInvite(userId, {
+      actorId: req.user.id,
         chat: publicChatPayload(groupCreateResult.createdChat),
         actorName: req.user.display_name,
       });
@@ -2684,6 +2741,7 @@ app.post('/api/chats', auth, (req, res) => {
     });
     if (user_id !== req.user.id) {
       pushFeature.notifyChatInvite(user_id, {
+      actorId: req.user.id,
         chat: publicChatPayload(chat),
         actorName: req.user.display_name,
       });
@@ -2759,6 +2817,7 @@ app.post('/api/chats/private', auth, (req, res) => {
       is_invite: true,
     });
     pushFeature.notifyChatInvite(targetUserId, {
+      actorId: req.user.id,
       chat: { ...publicChatPayload(createdPrivateChat), name: req.user.display_name },
       actorName: req.user.display_name,
       title: req.user.display_name,
@@ -2796,6 +2855,7 @@ app.post('/api/chats/private', auth, (req, res) => {
     is_invite: true,
   });
   pushFeature.notifyChatInvite(targetUserId, {
+      actorId: req.user.id,
     chat: { ...publicChatPayload(chat), name: req.user.display_name },
     actorName: req.user.display_name,
     title: req.user.display_name,
@@ -2843,7 +2903,7 @@ app.get('/api/chats/:chatId/mention-targets', auth, (req, res) => {
 
 app.get('/api/chats/:chatId/preferences', auth, (req, res) => {
   const chatId = +req.params.chatId;
-  const row = db.prepare('SELECT notify_enabled,sounds_enabled FROM chat_members WHERE chat_id=? AND user_id=?')
+  const row = db.prepare('SELECT notify_enabled,sounds_enabled,mute_until,notification_cutoff_at FROM chat_members WHERE chat_id=? AND user_id=?')
     .get(chatId, req.user.id);
   if (!row) return res.status(403).json({ error: 'Not a member' });
   res.json({ preferences: chatPreferencesPayload(row) });
@@ -2851,15 +2911,19 @@ app.get('/api/chats/:chatId/preferences', auth, (req, res) => {
 
 app.put('/api/chats/:chatId/preferences', auth, (req, res) => {
   const chatId = +req.params.chatId;
-  const row = db.prepare('SELECT notify_enabled,sounds_enabled FROM chat_members WHERE chat_id=? AND user_id=?')
+  const row = db.prepare('SELECT notify_enabled,sounds_enabled,mute_until,notification_cutoff_at FROM chat_members WHERE chat_id=? AND user_id=?')
     .get(chatId, req.user.id);
   if (!row) return res.status(403).json({ error: 'Not a member' });
   const next = {
     notify_enabled: boolPreferenceValue(req.body?.notify_enabled, row.notify_enabled !== 0),
     sounds_enabled: boolPreferenceValue(req.body?.sounds_enabled, row.sounds_enabled !== 0),
   };
-  db.prepare('UPDATE chat_members SET notify_enabled=?, sounds_enabled=? WHERE chat_id=? AND user_id=?')
-    .run(next.notify_enabled ? 1 : 0, next.sounds_enabled ? 1 : 0, chatId, req.user.id);
+  try { Object.assign(next, computeMute(req.body || {}, row)); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  db.prepare('UPDATE chat_members SET notify_enabled=?, sounds_enabled=?,mute_until=?,notification_cutoff_at=? WHERE chat_id=? AND user_id=?')
+    .run(next.notify_enabled ? 1 : 0, next.sounds_enabled ? 1 : 0, next.mute_until, next.notification_cutoff_at, chatId, req.user.id);
+  next.muted = isMuted(next);
+  sendToUser(req.user.id, { type: 'chat_preferences_updated', chatId, preferences: next });
   sendChatListUpdated(req.user.id, { chatId, reason: 'preferences' });
   res.json({ preferences: next });
 });
@@ -3164,6 +3228,7 @@ app.post('/api/chats/:chatId/members', auth, (req, res) => {
   });
   if (added.changes > 0 && userId !== req.user.id) {
     pushFeature.notifyChatInvite(userId, {
+      actorId: req.user.id,
       chat: publicChatPayload(chat),
       actorName: req.user.display_name,
     });
@@ -3220,7 +3285,7 @@ app.get('/api/chats/:chatId/media', auth, (req, res) => {
   const mediaWhere = `
     FROM messages m
     LEFT JOIN voice_messages vm ON vm.message_id=m.id
-    WHERE m.chat_id=? AND m.is_deleted=0 AND EXISTS (
+    WHERE m.chat_id=? AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} AND EXISTS (
       SELECT 1 FROM files f WHERE f.type IN ('image','video') AND (f.id=m.file_id OR f.id IN
         (SELECT file_id FROM message_attachments WHERE message_id=m.id)))
       AND (vm.message_id IS NULL OR COALESCE(vm.note_kind, 'voice')!='video_note')
@@ -3252,6 +3317,14 @@ app.get('/api/chats/:chatId/media', auth, (req, res) => {
     : false;
 
   res.json({ media, has_more_before: hasMoreBefore, has_more_after: hasMoreAfter });
+});
+
+app.get('/api/chats/:chatId/export', auth, (req, res) => {
+  const chatId = Number(req.params.chatId);
+  if (!isChatMember(chatId, req.user.id)) return res.status(403).json({ error: 'Not a member' });
+  const ids = db.prepare(`SELECT id FROM messages m WHERE chat_id=? AND is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} ORDER BY id`).all(chatId);
+  res.setHeader('Content-Disposition', `attachment; filename="chat-${chatId}.json"`);
+  res.json({ chatId, messages: ids.map(row => hydrateMessageById(row.id, req.user.id)).filter(Boolean) });
 });
 
 app.get('/api/chats/:chatId/messages', auth, (req, res) => {
@@ -3296,13 +3369,13 @@ app.get('/api/chats/:chatId/messages', auth, (req, res) => {
 
   let msgs;
   if (anchor) {
-    let anchorMsg = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id=? AND m.is_deleted=0`).get(chatId, anchor);
+    let anchorMsg = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id=? AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)}`).get(chatId, anchor);
     if (!anchorMsg) {
-      anchorMsg = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id<? AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 1`)
+      anchorMsg = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id<? AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} ORDER BY m.id DESC LIMIT 1`)
         .get(chatId, anchor);
     }
     if (!anchorMsg) {
-      anchorMsg = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id>? AND m.is_deleted=0 ORDER BY m.id ASC LIMIT 1`)
+      anchorMsg = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id>? AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} ORDER BY m.id ASC LIMIT 1`)
         .get(chatId, anchor);
     }
     if (anchorMsg) {
@@ -3310,11 +3383,11 @@ app.get('/api/chats/:chatId/messages', auth, (req, res) => {
       const anchorId = anchorMsg.id;
       const olderLimit = Math.floor((limit - 1) / 2);
       const newerLimit = Math.max(0, limit - olderLimit - 1);
-      const older = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id<? AND m.is_deleted=0 ORDER BY m.id DESC LIMIT ?`)
+      const older = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id<? AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} ORDER BY m.id DESC LIMIT ?`)
         .all(chatId, anchorId, olderLimit)
         .map((row) => applyReplyTextFallback(row))
         .reverse();
-      const newer = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id>? AND m.is_deleted=0 ORDER BY m.id ASC LIMIT ?`)
+      const newer = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id>? AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} ORDER BY m.id ASC LIMIT ?`)
         .all(chatId, anchorId, newerLimit)
         .map((row) => applyReplyTextFallback(row));
       msgs = [...older, anchorMsg, ...newer];
@@ -3323,11 +3396,11 @@ app.get('/api/chats/:chatId/messages', auth, (req, res) => {
 
   if (!msgs) {
     if (after) {
-      msgs = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id>? AND m.is_deleted=0 ORDER BY m.id ASC LIMIT ?`)
+      msgs = db.prepare(`${selectSql} WHERE m.chat_id=? AND m.id>? AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} ORDER BY m.id ASC LIMIT ?`)
         .all(chatId, after, limit)
         .map((row) => applyReplyTextFallback(row));
     } else {
-      const q = `${selectSql} WHERE m.chat_id=? ${before ? 'AND m.id<?' : ''} AND m.is_deleted=0 ORDER BY m.id DESC LIMIT ?`;
+      const q = `${selectSql} WHERE m.chat_id=? ${before ? 'AND m.id<?' : ''} AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} ORDER BY m.id DESC LIMIT ?`;
       msgs = before
         ? db.prepare(q).all(chatId, before, limit)
         : db.prepare(q).all(chatId, limit);
@@ -3386,11 +3459,11 @@ app.get('/api/chats/:chatId/messages', auth, (req, res) => {
       return id > 0 ? Math.min(min, id) : min;
     }, Number.MAX_SAFE_INTEGER);
     const hasMoreBefore = firstId !== Number.MAX_SAFE_INTEGER
-      ? !!db.prepare('SELECT 1 FROM messages WHERE chat_id=? AND id<? AND is_deleted=0 LIMIT 1').get(chatId, firstId)
+      ? !!db.prepare(`SELECT 1 FROM messages m WHERE chat_id=? AND id<? AND is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} LIMIT 1`).get(chatId, firstId)
       : false;
     const lastId = result.reduce((max, msg) => Math.max(max, Number(msg.id) || 0), 0);
     const hasMoreAfter = lastId
-      ? !!db.prepare('SELECT 1 FROM messages WHERE chat_id=? AND id>? AND is_deleted=0 LIMIT 1').get(chatId, lastId)
+      ? !!db.prepare(`SELECT 1 FROM messages m WHERE chat_id=? AND id>? AND is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)} LIMIT 1`).get(chatId, lastId)
       : false;
     return res.json({
       messages: result,
@@ -4724,7 +4797,7 @@ app.get('/api/admin/users', auth, adminOnly, (req, res) => {
     SELECT id,username,display_name,is_admin,is_blocked,can_add_bots_to_chats,avatar_color,avatar_url,created_at,last_activity
     FROM users
     WHERE COALESCE(is_ai_bot,0)=0
-  `).all());
+  `).all().map(user => ({ ...user, ...privacyService.present(req.user.id, user.id), last_activity: privacyService.present(req.user.id, user.id).last_seen_at })));
 });
 
 app.post('/api/admin/users/:id/tokens', auth, adminOnly, (req, res) => {
@@ -4872,7 +4945,7 @@ app.get('/api/messages/search', auth, (req, res) => {
       WHERE m.chat_id=? AND (m.text LIKE ? OR EXISTS (
         SELECT 1 FROM files f WHERE f.original_name LIKE ? AND
         (f.id=m.file_id OR f.id IN (SELECT file_id FROM message_attachments WHERE message_id=m.id)))
-      ) AND m.is_deleted=0
+      ) AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)}
       ORDER BY m.id DESC LIMIT 50
     `).all(cid, query, query);
   } else {
@@ -4885,7 +4958,7 @@ app.get('/api/messages/search', auth, (req, res) => {
       WHERE (m.text LIKE ? OR EXISTS (
         SELECT 1 FROM files f WHERE f.original_name LIKE ? AND
         (f.id=m.file_id OR f.id IN (SELECT file_id FROM message_attachments WHERE message_id=m.id)))
-      ) AND m.is_deleted=0
+      ) AND m.is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)}
       ORDER BY m.id DESC LIMIT 50
     `).all(req.user.id, query, query);
   }
@@ -4898,12 +4971,12 @@ app.post('/api/chats/:chatId/read', auth, (req, res) => {
   if (!db.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?').get(chatId, req.user.id))
     return res.status(403).json({ error: 'Not a member' });
 
-  const last = db.prepare('SELECT MAX(id) as mid FROM messages WHERE chat_id=? AND is_deleted=0').get(chatId);
+  const last = db.prepare(`SELECT MAX(id) as mid FROM messages m WHERE chat_id=? AND is_deleted=0 AND ${hiddenMessages.visible('m', req.user.id)}`).get(chatId);
   if (last && last.mid) {
     let nextReadId = last.mid;
     const requestedReadId = Number(req.body?.lastReadId || 0);
     if (Number.isFinite(requestedReadId) && requestedReadId > 0) {
-      const bounded = db.prepare('SELECT MAX(id) as mid FROM messages WHERE chat_id=? AND is_deleted=0 AND id<=?')
+      const bounded = db.prepare(`SELECT MAX(id) as mid FROM messages m WHERE chat_id=? AND is_deleted=0 AND id<=? AND ${hiddenMessages.visible('m', req.user.id)}`)
         .get(chatId, Math.min(requestedReadId, last.mid));
       nextReadId = bounded?.mid || 0;
     }

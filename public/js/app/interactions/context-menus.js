@@ -59,6 +59,8 @@ function createContextMenus(options = {}) {
   const getReactions = () => objectOrDefault(typeof opts.getReactions === 'function' ? opts.getReactions() : opts.reactions);
   const getForwarding = () => objectOrDefault(typeof opts.getForwarding === 'function' ? opts.getForwarding() : opts.forwarding);
   const deps = {
+    openPersonalContact: actions.openPersonalContact || (() => {}),
+    openChatMuteDialog: actions.openChatMuteDialog || (() => {}),
     window: win, document: doc, navigator: win.navigator, location: win.location, Element: win.Element, HTMLElement: win.HTMLElement, File: win.File, Blob: win.Blob, Image: win.Image, ClipboardItem: getter(() => win.ClipboardItem), URL: win.URL,
     chatList: dom.chatList, messagesEl: dom.messagesEl, chatContextMenuBackdrop: dom.chatContextMenuBackdrop, chatContextMenu: dom.chatContextMenu, mediaContextMenuBackdrop: dom.mediaContextMenuBackdrop, mediaContextMenu: dom.mediaContextMenu, currentChatId: getter(() => state.getCurrentChatId?.() || null), chatSearch: dom.chatSearch,
     MEDIA_CONTEXT_TARGET_SELECTOR: config.MEDIA_CONTEXT_TARGET_SELECTOR || '.msg-image, .msg-video video, .msg-audio audio, .msg-file, .video-note-stage', MEDIA_CONTEXT_LONG_PRESS_MS: config.MEDIA_CONTEXT_LONG_PRESS_MS ?? 500, CHAT_CONTEXT_LONG_PRESS_MS: config.CHAT_CONTEXT_LONG_PRESS_MS ?? 500,
@@ -675,6 +677,12 @@ function renderChatContextMenu(chat) {
       disabled: !moveState.canMoveDown,
     },
     {
+      action: 'personal-contact', icon: '&#128100;', label: 'Manage contact', hidden: !chat.private_user || Number(chat.is_notes || 0) === 1, disabled: false,
+    },
+    {
+      action: 'mute-chat', icon: '&#128277;', label: 'Mute chat', hidden: false, disabled: false,
+    },
+    {
       action: 'toggle-notifications',
       icon: '&#128276;',
       label: notificationsEnabled ? 'Disable notifications' : 'Enable notifications',
@@ -915,6 +923,8 @@ async function handleChatContextMenuAction(action, chatId) {
     await moveChatSidebarPin(chatId, 'down');
     return;
   }
+  if (action === 'personal-contact') { openPersonalContact(chat.private_user); return; }
+  if (action === 'mute-chat') { openChatMuteDialog([chatId]); return; }
   if (action === 'toggle-notifications') {
     await updateChatContextPreference(chatId, {
       notify_enabled: !localChatPreferenceEnabled(chat.notify_enabled),

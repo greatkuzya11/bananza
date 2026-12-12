@@ -102,6 +102,7 @@
           button('Mark all as read', 'read', sheet, !Array.from(selection.ids).some(id => Number(store.getChatById(id)?.unread_count || 0) > 0));
           button('Add to folder', 'folders', sheet, !selection.ids.size);
           if (folder()?.kind === 'custom') button('Remove from this folder', 'remove', sheet, !selection.ids.size);
+          button('Mute chat', 'mute', sheet, !selection.ids.size);
           button('Enable notifications', 'notify-on', sheet, !selection.ids.size);
           button('Disable notifications', 'notify-off', sheet, !selection.ids.size);
           button('Enable sound', 'sound-on', sheet, !selection.ids.size);
@@ -173,6 +174,14 @@
 
     async function run(action) {
       if (selection.busy || !selection.ids.size) return;
+      if (action === 'mute') {
+        actions.openMuteDialog?.(Array.from(selection.ids), (completed) => {
+          completed.forEach(id => selection.ids.delete(id));
+          selection.active = selection.ids.size > 0;
+          sync();
+        });
+        return;
+      }
       const targetFolder = action.startsWith('folder:') ? Number(action.slice(7)) : Number(folder()?.id || 0);
       if (action.startsWith('folder:') && !(actions.getFolders?.() || []).some(item => item.id === targetFolder && item.kind === 'custom')) return;
       if (action === 'remove' && folder()?.kind !== 'custom') return;

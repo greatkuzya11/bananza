@@ -32,6 +32,10 @@ const ROOT_FILES = [
   'sessions.js',
   'chatRoles.js',
   'fileAccess.js',
+  'privacy.js',
+  'personalBlocks.js',
+  'hiddenMessages.js',
+  'notificationPolicy.js',
 ];
 
 const ROOT_DIRS = [
@@ -151,7 +155,10 @@ async function stopSandbox({ pid, rootDir } = {}) {
 
   if (process.env.BANANZA_KEEP_TEST_RUNTIME === '1') return;
   if (rootDir) {
-    fs.rmSync(rootDir, { recursive: true, force: true });
+    const target = path.resolve(rootDir);
+    const relative = path.relative(path.resolve(runtimeRoot), target);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Unsafe sandbox cleanup path');
+    await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

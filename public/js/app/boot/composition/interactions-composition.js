@@ -186,6 +186,8 @@
         },
         actions: {
           suppressNextChatItemTap: (options) => chatListControllers.tapGuard.suppress(options),
+          openPersonalContact: (user) => settingsModalController.openPersonalContact(user),
+          openChatMuteDialog: (ids) => notificationSettingsController.openChatMuteDialog(ids),
           selectChat: (chatId) => chatListControllers.selection.start(chatId),
           isChatSelectionBusy: () => chatListControllers.selection.isBusy(),
           getChatById: (chatId) => getChatById(chatId),

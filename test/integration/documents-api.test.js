@@ -434,7 +434,7 @@ test('document image assets upload for members and are removed with document cle
     const uploadedAgain = await uploadDocumentImage(admin, chatId, { filename: 'doc-delete.png' });
     assert.equal(fs.existsSync(path.join(uploadsDir, uploadedAgain.data.asset.stored_name)), true);
     await admin.request(`/api/chats/${chatId}`, { method: 'DELETE' });
-    assert.equal(fs.existsSync(path.join(uploadsDir, uploadedAgain.data.asset.stored_name)), false);
+    await waitFor(() => assert.equal(fs.existsSync(path.join(uploadsDir, uploadedAgain.data.asset.stored_name)), false));
     const db = new Database(dbPath, { readonly: true });
     try {
       assert.equal(db.prepare('SELECT COUNT(*) as count FROM documents WHERE chat_id=?').get(chatId).count, 0);

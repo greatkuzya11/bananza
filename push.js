@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const webpush = require('web-push');
+const { CHAT_NOTIFICATION_TYPES, allowsChatNotification } = require('./notificationPolicy');
 const { normalizeSoundSettings } = require('./soundSettings');
 
 const VAPID_PATH = path.join(__dirname, '.vapid.json');
@@ -211,7 +212,7 @@ function subscriptionFromRow(row) {
   };
 }
 
-function createPushFeature({ app, db, auth, rateLimit }) {
+function createPushFeature({ app, db, auth, rateLimit, isBlocked = () => false, isHidden = () => false }) {
   const vapidConfig = readVapidConfig();
   const isConfigured = Boolean(vapidConfig?.publicKey && vapidConfig?.privateKey);
   if (isConfigured) {
@@ -238,7 +239,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
     WHERE cm.chat_id=? AND cm.user_id!=? AND COALESCE(u.is_ai_bot,0)=0
   `);
   const chatNotificationStmt = db.prepare(`
-    SELECT notify_enabled FROM chat_members
+    SELECT notify_enabled,sounds_enabled,mute_until,notification_cutoff_at FROM chat_members
     WHERE chat_id=? AND user_id=?
   `);
   const reactionMessageStmt = db.prepare(`
@@ -332,28 +333,23 @@ function createPushFeature({ app, db, auth, rateLimit }) {
     `).run(reason, endpoint);
   }
 
-  function isChatNotificationEnabled(userId, chatId) {
-    if (!chatId) return true;
-    const row = chatNotificationStmt.get(chatId, userId);
-    return row ? row.notify_enabled !== 0 : false;
+  function deliveryPolicy(userId, type, { chatId = null, sentAt = null, actorId = 0, messageId = 0 } = {}) {
+    const settings = getSettings(userId);
+    const flag = TYPE_FLAGS[type];
+    const row = chatId ? chatNotificationStmt.get(chatId, userId) : null;
+    const isChatType = CHAT_NOTIFICATION_TYPES.has(type);
+    const allowed = Boolean(!isHidden(userId, messageId) && !isBlocked(userId, actorId) && settings.push_enabled && (!flag || settings[flag])
+      && (!isChatType || !chatId || allowsChatNotification(row, { sentAt })));
+    const sound = normalizeSoundSettings(soundSettingsStmt.get(userId));
+    const soundFlag = SOUND_TYPE_FLAGS[type];
+    const silent = !sound.sounds_enabled || (soundFlag && sound[soundFlag] === false)
+      || (isChatType && row?.sounds_enabled === 0);
+    return { allowed, silent: Boolean(silent) };
   }
 
-  function getSubscriptionsForType(userId, type, { ignoreSettings = false, chatId = null } = {}) {
-    if (!isConfigured) return [];
-    if (!ignoreSettings) {
-      const settings = getSettings(userId);
-      const flag = TYPE_FLAGS[type];
-      if (!settings.push_enabled || (flag && !settings[flag])) return [];
-      if ((type === 'messages' || type === 'reactions' || type === 'pins') && !isChatNotificationEnabled(userId, chatId)) return [];
-    }
+  function getSubscriptionsForType(userId, type, options = {}) {
+    if (!isConfigured || (!options.ignoreSettings && !deliveryPolicy(userId, type, options).allowed)) return [];
     return activeSubscriptionsStmt.all(userId);
-  }
-
-  function shouldUseSilentPush(userId, type = '') {
-    const settings = normalizeSoundSettings(soundSettingsStmt.get(userId));
-    const flag = SOUND_TYPE_FLAGS[type];
-    if (!settings.sounds_enabled) return true;
-    return flag ? settings[flag] === false : false;
   }
 
   async function sendToSubscription(row, payload) {
@@ -378,11 +374,13 @@ function createPushFeature({ app, db, auth, rateLimit }) {
   }
 
   async function sendUserNotification(userId, type, payload, options = {}) {
-    const subscriptions = getSubscriptionsForType(userId, type, options);
+    const subscriptions = getSubscriptionsForType(userId, type, { ...options, sentAt: payload.sent_at, actorId: payload.actorId, messageId: payload.messageId });
     if (subscriptions.length === 0) return { sent: 0, failed: 0, skipped: true };
     const userPayload = {
       ...payload,
-      silent: payload.silent ?? shouldUseSilentPush(userId, type),
+      notification_type: type,
+      sent_at: payload.sent_at || new Date().toISOString(),
+      silent: payload.silent ?? deliveryPolicy(userId, type, options).silent,
     };
     const results = await Promise.all(subscriptions.map(row => sendToSubscription(row, userPayload)));
     return {
@@ -393,6 +391,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
   }
 
   function queueUserNotification(userId, type, payload, options = {}) {
+    payload = { ...payload, sent_at: new Date().toISOString() };
     setImmediate(() => {
       sendUserNotification(userId, type, payload, options).catch((error) => {
         console.warn('[push] send failed:', error.message);
@@ -429,7 +428,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
       const senderName = message.display_name || pushText(language, 'user');
       if (mentionedIds.has(Number(userId))) {
         queueUserNotification(userId, 'mentions', {
-          type: 'mention',
+          type: 'mention', actorId: message.user_id,
           chatId: message.chat_id,
           messageId: message.id,
           title: isPrivate ? (message.display_name || 'BananZa') : (chat.name || 'BananZa'),
@@ -441,7 +440,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
         continue;
       }
       queueUserNotification(userId, 'messages', {
-        type: 'message',
+        type: 'message', actorId: message.user_id,
         chatId: message.chat_id,
         messageId: message.id,
         title: isPrivate ? (message.display_name || 'BananZa') : (chat.name || 'BananZa'),
@@ -452,12 +451,12 @@ function createPushFeature({ app, db, auth, rateLimit }) {
     }
   }
 
-  function notifyChatInvite(userId, { chat, actorName, title, body } = {}) {
+  function notifyChatInvite(userId, { chat, actorName, actorId, title, body } = {}) {
     if (!userId || !chat?.id) return;
     const language = getUserLanguage(userId);
     const resolvedActorName = actorName || pushText(language, 'you');
     queueUserNotification(userId, 'chat_invites', {
-      type: 'chat_invite',
+      type: 'chat_invite', actorId,
       chatId: chat.id,
       title: title || pushText(language, 'newChat'),
       body: body || pushText(language, 'addedToChat', { name: resolvedActorName, chat: chat.name || '' }).trim(),
@@ -475,7 +474,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
     const resolvedActorName = actorName || call?.started_by_name || pushText(language, 'someone');
     const isPrivate = resolvedChat.type === 'private';
     queueUserNotification(userId, 'calls', {
-      type: 'call_invite',
+      type: 'call_invite', actorId: call?.started_by,
       callId: Number(call?.id || 0) || null,
       chatId,
       title: isPrivate ? resolvedActorName : (resolvedChat.name || pushText(language, 'incomingCall')),
@@ -495,7 +494,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
     const language = getUserLanguage(message.user_id);
     const actorName = actor.display_name || actor.username || pushText(language, 'someone');
     queueUserNotification(message.user_id, 'reactions', {
-      type: 'reaction',
+      type: 'reaction', actorId: actor.id,
       chatId: message.chat_id,
       messageId,
       title: pushText(language, 'newReaction'),
@@ -529,7 +528,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
         ? pushText(language, 'pinnedPrivate', { preview })
         : pushText(language, 'pinnedInChat', { name: actorName, preview });
       queueUserNotification(userId, 'pins', {
-        type: 'pin',
+        type: 'pin', actorId,
         chatId: message.chat_id,
         messageId: resolvedMessageId,
         title,
@@ -605,6 +604,7 @@ function createPushFeature({ app, db, auth, rateLimit }) {
 
   return {
     getSettings,
+    deliveryPolicy,
     notifyMessageCreated,
     notifyChatInvite,
     notifyCallInvite,

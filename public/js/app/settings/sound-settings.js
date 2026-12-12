@@ -166,15 +166,15 @@
 
     function isChatIncomingSoundEnabled(chatId) {
       const chat = actions.getChatById?.(chatId);
-      return Boolean(soundSettings.sounds_enabled && (!chat || localChatPreferenceEnabled(chat.sounds_enabled)));
+      return Boolean(soundSettings.sounds_enabled && !root.settings.notifications?.isChatMuted(chat) && (!chat || localChatPreferenceEnabled(chat.sounds_enabled)));
     }
 
     function isPinSoundEnabled(chatId) {
       return Boolean(soundSettings.play_pins !== false && isChatIncomingSoundEnabled(chatId));
     }
 
-    function isMentionSoundEnabled() {
-      return Boolean(soundSettings.sounds_enabled && soundSettings.play_mentions !== false);
+    function isMentionSoundEnabled(chatId) {
+      return Boolean(isChatIncomingSoundEnabled(chatId) && soundSettings.play_mentions !== false);
     }
 
     function clearSaveTimer() {

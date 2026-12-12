@@ -160,6 +160,7 @@
         id: item.clientId,
         client_id: item.clientId,
         client_status: item.status || 'queued',
+        client_error: item.contactRejected ? 'Contact is unavailable. Retry manually after access is restored.' : '',
         client_upload: attachmentUploadState(item),
         is_outbox: true,
         chat_id: item.chatId,
@@ -308,6 +309,7 @@
         row.__outboxItem = item;
         if (row.__messageData) {
           row.__messageData.client_status = item.status;
+          row.__messageData.client_error = item.contactRejected ? 'Contact is unavailable. Retry manually after access is restored.' : '';
           row.__messageData.client_upload = attachmentUploadState(item);
         }
         renderer.updateRowStatus(row);
@@ -441,10 +443,12 @@
     
     
     
-    async function trySendOutboxItem(rawItem) {
+    async function trySendOutboxItem(rawItem, { manual = false } = {}) {
       const latest = await window.messageCache?.getOutboxItem?.(rawItem.chatId, rawItem.clientId);
       const item = latest || rawItem;
       if (!item?.clientId || messageState.isOutboxSending(item.clientId)) return;
+      if (item.contactRejected && !manual) return;
+      item.contactRejected = false;
       item.status = 'sending';
       await persistOutboxItem(item);
       setOutboxSending(item.clientId, true);
@@ -457,6 +461,9 @@
         await completeOutboxSend(item, serverMsg);
       } catch (e) {
         item.status = 'failed';
+        item.contactRejected = e.code === 'CONTACT_UNAVAILABLE';
+        item.error = e.message || '';
+        if (item.contactRejected) actions.showToast?.(e.message);
         await persistOutboxItem(item);
       } finally {
         setOutboxSending(item.clientId, false);
@@ -632,7 +639,7 @@
       if (!clientId || !chatId) return;
       const item = row.__outboxItem || await window.messageCache?.getOutboxItem?.(chatId, clientId);
       if (!item) return;
-      await trySendOutboxItem(item);
+      await trySendOutboxItem(item, { manual: true });
     }
 
     return {

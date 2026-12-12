@@ -507,6 +507,7 @@ function setGalleryLoading(direction, value) {
 }
 
 function appendGalleryMedia(direction, media = []) {
+  media = media.filter(msg => !window.messageCache?.isHidden?.(msg.id));
   const existing = new Set(galleryItems.map(galleryItemKey));
   const nextItems = [];
   for (const msg of media.flatMap(galleryMessages)) {
@@ -775,6 +776,14 @@ function openMediaViewer(src, type = 'image', options = {}) {
 }
 // Backward-compat alias used by existing image click handlers
 function openImageViewer(src, options = {}) { openMediaViewer(src, 'image', options); }
+
+window.addEventListener('bananza:messages-hidden',event=>{
+  const ids=new Set((event.detail?.messageIds||[]).map(Number));
+  if(!galleryItems.some(item=>ids.has(Number(item.id))))return;
+  closeMediaViewer(); gallerySessionId+=1;
+  galleryItems=galleryItems.filter(item=>!ids.has(Number(item.id)));
+  ivStrip.replaceChildren(); cleanupGalleryPreloads();
+});
 
 function closeMediaViewer() {
   if (imageViewer.classList.contains('hidden')) return;

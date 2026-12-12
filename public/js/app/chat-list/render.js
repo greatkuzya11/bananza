@@ -259,8 +259,11 @@
         ? `<span class="unread-badge${isActive ? ' unread-badge--active-chat' : ''}" data-unread-count="${unreadCount}">${unreadCount > 99 ? '99+' : unreadCount}</span>`
         : '';
       const pinIndicator = pinned ? `<span class="chat-item-state-indicator chat-item-pin-indicator" aria-hidden="true" title="${esc(t('Pinned'))}">&#128204;</span>` : '';
-      const notifyDisabledIndicator = !localChatPreferenceEnabled(chat && chat.notify_enabled)
-        ? '<span class="chat-item-state-indicator chat-item-muted-indicator" aria-hidden="true" title="Notifications off">&#128277;</span>'
+      const muted = window.BananzaApp.settings?.notifications?.isChatMuted(chat);
+      const muteTitle = chat?.mute_until === 'forever' ? t('Muted forever') : muted
+        ? t('Muted until {time}', { time: new Date(chat.mute_until).toLocaleString() }) : t('Notifications off');
+      const notifyDisabledIndicator = muted || !localChatPreferenceEnabled(chat && chat.notify_enabled)
+        ? `<span class="chat-item-state-indicator chat-item-muted-indicator" role="img" aria-label="${esc(muteTitle)}" title="${esc(muteTitle)}">&#128277;</span>`
         : '';
       const soundDisabledIndicator = !localChatPreferenceEnabled(chat && chat.sounds_enabled)
         ? '<span class="chat-item-state-indicator chat-item-muted-indicator" aria-hidden="true" title="Sound off">&#128263;</span>'
@@ -490,7 +493,11 @@
       };
     }
 
+    let muteExpiryTimer = null;
     function renderChatList(filter = '') {
+      win.clearTimeout(muteExpiryTimer);
+      const deadlines = getChats().map(chat => Date.parse(chat.mute_until || '')).filter(time => time > Date.now());
+      if (deadlines.length) muteExpiryTimer = win.setTimeout(() => renderChatList(filter), Math.min(2147483647, Math.max(1, Math.min(...deadlines) - Date.now() + 1)));
       if (typeof actions.isChatListWaitingForActiveFolder === 'function' && actions.isChatListWaitingForActiveFolder()) {
         actions.renderChatFolderPicker?.();
         return null;

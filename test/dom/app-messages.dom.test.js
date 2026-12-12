@@ -1046,3 +1046,19 @@ test('outbox failure updates the rendered status so retry becomes available', as
   assert.equal(row.__messageData.client_status, 'failed');
   assert.equal(row.__outboxItem.status, 'failed');
 });
+
+
+test('contact rejection persists across reload and cannot be replayed automatically',async t=>{
+  const h=createOutboxUnitHarness({apiHandler:async()=>{const error=new Error('Contact is unavailable');error.code='CONTACT_UNAVAILABLE';throw error;}});
+  t.after(()=>h.window.close());
+  const item=h.outbox.createMessageOutboxItem({text:'Must not replay'});
+  await h.outbox.queueOutboxItem(item);
+  assert.equal(item.contactRejected,true);assert.equal(item.status,'failed');
+  const restored=JSON.parse(JSON.stringify(h.savedItems.at(-1)));
+  assert.equal(restored.contactRejected,true);
+  await h.outbox.trySendOutboxItem(restored);
+  assert.equal(h.apiCalls.length,1);
+  const row=h.messagesEl.querySelector('.msg-row');
+  await h.outbox.retrySend(row);
+  assert.equal(h.apiCalls.length,2,'only an explicit user retry sends again');
+});

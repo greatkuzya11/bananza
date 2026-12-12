@@ -32,6 +32,7 @@
       const chatListSelection = window.BananzaApp.chatList.createSelectionController({
         document, window, store: chatListStore, api: (url, options) => api(url, options), t,
         actions: {
+          openMuteDialog: (ids, done) => notificationSettingsController.openChatMuteDialog(ids, done),
           getActiveFolder: () => getActiveChatFolder(),
           getFolders: () => folderControllers.store.getFolders(),
           getFilter: () => chatSearch.value,
@@ -72,6 +73,7 @@
           hideChatContextMenu: (options = {}) => hideChatContextMenu(options),
           syncChatListInteractions: () => {
             chatListSelection.sync();
+            settingsModalController?.syncContactAvailability?.();
             contextMenusController?.syncChatContextMenu?.();
           },
           isAiBotDirectoryUser: (user) => isAiBotDirectoryUser(user),
@@ -199,6 +201,7 @@
           loadChats: (options = {}) => loadChats(options),
           openChat: (chatId, options = {}) => openChat(chatId, options),
           scheduleMobileViewportRecovery: () => scheduleMobileViewportRecovery(),
+          syncHiddenMessages: () => messageUpdates.syncHiddenMessages?.(),
           syncCurrentChatMessages: (chatId, options = {}) => (
             appContext?.services?.openChat?.controller?.catchUpCurrentChat?.(chatId, options)
             || catchUpCurrentChat(chatId, options)

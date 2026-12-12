@@ -944,7 +944,7 @@ test('chat info renders bot members once inside the members list', async (t) => 
   assert.equal(rows.length, 2);
   assert.equal(botRows.length, 1);
   assert.ok(humanStatus);
-  assert.equal(humanStatus.textContent.trim(), 'offline');
+  assert.equal(humanStatus.textContent.trim(), 'Status hidden');
   assert.equal(botRows[0].querySelector('.user-list-meta').textContent.trim(), '@openai_universal \u2022 gpt-4o-mini');
 });
 

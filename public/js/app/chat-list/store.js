@@ -106,6 +106,7 @@
     const allUsers = Array.isArray(opts.allUsers) ? opts.allUsers : [];
     const onlineUsers = opts.onlineUsers instanceof Set ? opts.onlineUsers : new Set();
 
+    const presence = new Map();
     let chatListLoadedOnce = false;
     let initialChatLoadFinished = false;
     let chatListRequestSeq = 0;
@@ -178,6 +179,16 @@
       setAllUsers(users) {
         return setArrayContents(allUsers, Array.isArray(users) ? users : []);
       },
+      getPresence(userId) {
+        return presence.get(Number(userId)) || { user_id: Number(userId), online: onlineUsers.has(Number(userId)) ? true : null, last_seen_at: null };
+      },
+      setPresenceSnapshot(rows) {
+        presence.clear();
+        (Array.isArray(rows) ? rows : []).forEach(p => {
+          if (Number(p?.user_id) > 0) presence.set(Number(p.user_id), { ...p });
+        });
+      },
+      clearPresence() { presence.clear(); onlineUsers.clear(); },
       getOnlineUsers: () => onlineUsers,
       getMutableOnlineUsers: () => onlineUsers,
       setOnlineUsers(userIds) {

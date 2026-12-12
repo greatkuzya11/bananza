@@ -8,6 +8,10 @@
     return value && typeof value === 'object' ? value : {};
   }
 
+  function isChatMuted(chat, now = Date.now()) {
+    return chat?.mute_until === 'forever' || Date.parse(chat?.mute_until || '') > now;
+  }
+
   function createNotificationSettings(options = {}) {
     const opts = objectOrDefault(options);
     const doc = opts.document || document;
@@ -15,6 +19,54 @@
     const api = typeof opts.api === 'function' ? opts.api : async () => ({});
     const state = objectOrDefault(opts.state);
     const actions = objectOrDefault(opts.actions);
+
+    const t = (key, vars) => win.BananzaI18n?.t?.(key, vars) || key;
+    let muteChatIds = [], onMuteApplied = null;
+    function muteSummary(chat) {
+      if (chat?.mute_until === 'forever') return t('Muted forever');
+      if (isChatMuted(chat)) return t('Muted until {time}', { time: new Date(chat.mute_until).toLocaleString() });
+      return t('Chat timer is off');
+    }
+    function openChatMuteDialog(ids, onApplied) {
+      muteChatIds = [...new Set(ids.map(Number).filter(id => id > 0))];
+      onMuteApplied = onApplied;
+      byId('chatMuteDuration').value = 'hour';
+      byId('chatMuteUntil').value = '';
+      byId('chatMuteUntil').disabled = true;
+      byId('chatMuteZone').value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      byId('chatMuteStatus').textContent = muteChatIds.length === 1
+        ? muteSummary(actions.getChatById?.(muteChatIds[0]))
+        : t('{count} selected', { count: muteChatIds.length });
+      actions.openModal?.('chatMuteModal');
+    }
+    async function applyChatMute() {
+      const button = byId('chatMuteSave');
+      if (button.disabled || !muteChatIds.length) return;
+      const body = { mute_action: byId('chatMuteDuration').value, time_zone: byId('chatMuteZone').value };
+      if (body.mute_action === 'custom') {
+        const value = new Date(byId('chatMuteUntil').value);
+        if (!Number.isFinite(value.getTime()) || value.getTime() <= Date.now()) {
+          byId('chatMuteStatus').textContent = t('Choose a future time');
+          return;
+        }
+        body.until = value.toISOString();
+      }
+      button.disabled = true;
+      const completed = [], failed = [];
+      try {
+        for (const id of muteChatIds) {
+          try {
+            const result = await api(`/api/chats/${id}/preferences`, { method: 'PUT', body });
+            actions.patchChat?.(id, result.preferences);
+            completed.push(id);
+          } catch { failed.push(id); }
+        }
+        onMuteApplied?.(completed);
+        actions.refreshMutedUI?.();
+        byId('chatMuteStatus').textContent = t('Updated chats: {success}. Failed: {failed}.', { success: completed.length, failed: failed.length });
+        if (failed.length) muteChatIds = failed;
+      } finally { button.disabled = false; }
+    }
 
     let notificationSettings = {
       push_enabled: false,
@@ -253,6 +305,10 @@
     }
 
     function bindEvents({ bindAsyncActionButtons } = {}) {
+      byId('chatMuteDuration')?.addEventListener('change', () => {
+        byId('chatMuteUntil').disabled = byId('chatMuteDuration').value !== 'custom';
+      });
+      byId('chatMuteSave')?.addEventListener('click', applyChatMute);
       const bindAsync = typeof bindAsyncActionButtons === 'function'
         ? bindAsyncActionButtons
         : () => {};
@@ -277,6 +333,8 @@
     }
 
     return {
+      openChatMuteDialog,
+      applyChatMute,
       setNotificationStatus,
       notificationPermissionLabel,
       renderNotificationSettingsForm,
@@ -295,6 +353,7 @@
   }
 
   settingsRoot.notifications = {
+    isChatMuted,
     createNotificationSettings,
   };
 })();

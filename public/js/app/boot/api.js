@@ -46,13 +46,14 @@
         }
         const error = new Error(options.tx(data?.error || `HTTP ${res.status}`));
         error.status = res.status;
+        error.code = data?.code || '';
         error.serverError = data?.error || '';
         throw error;
       }
       if (!contentType.includes('application/json')) {
         throw new Error(options.tx(data?.error || 'Unexpected server response'));
       }
-      return data;
+      return window.messageCache?.sanitizePayload ? window.messageCache.sanitizePayload(data) : data;
     }
 
     function configure(nextOptions = {}) {

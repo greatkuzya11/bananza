@@ -176,6 +176,8 @@
           renderReactions: (reactions) => renderReactions(reactions),
           renderPinActionButton: (msg) => renderPinActionButton(msg),
           deleteMessage: (id) => deleteMessage(id),
+          hideMessage: id => messageUpdates.hideMessages([id]),
+          toggleMessageSelection: id => messageUpdates.toggleMessageSelection(id),
           bindTouchSafeButtonActivation: (button, handler) => bindTouchSafeButtonActivation(button, handler),
           setReplyFromRow: (row) => setReplyFromRow(row),
           copyMessageFromRow: (row) => copyMessageFromRow(row),
@@ -235,7 +237,7 @@
         api: (url, opts) => api(url, opts),
         renderer: messageRenderer,
         messageCache: window.messageCache,
-        esc,
+        t, esc,
         state: {
           getCurrentChatId: () => currentChatId,
           getEditMessageId: () => composerStateController.editTo?.id || 0,
@@ -248,6 +250,14 @@
           captureScrollAnchor: () => captureScrollAnchor(),
           restoreScrollAnchor: (anchor, attempts) => restoreScrollAnchor(anchor, attempts),
           saveCurrentScrollAnchor: (chatId, options = {}) => saveCurrentScrollAnchor(chatId, options),
+          forgetDisplayedMessage: id => messageStateController.forgetDisplayedMessage(id),
+          cleanupEmptyMessageGroups: () => cleanupEmptyMessageGroups(),
+          refreshDateSeparators: () => refreshDateSeparators(),
+          clearHiddenReferences: ids => {
+            if(ids.has(Number(composerStateController.replyTo?.id)))clearReply();
+            for(const [chatId,pins] of chatPinsByChat)chatPinsByChat.set(chatId,pins.filter(pin=>!ids.has(Number(pin.message_id))));
+            renderPinnedBar();
+          },
           hideDeletedMessageSurfaces: (msgId) => {
             if (
               String(getActiveMessageActionsRow()?.dataset?.msgId || '') === String(msgId)

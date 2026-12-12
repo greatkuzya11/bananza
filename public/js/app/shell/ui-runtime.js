@@ -431,7 +431,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         if (isAiBotDirectoryUser(user)) {
           return ['AI bot', botMentionText(user), botModelText(user)].filter(Boolean).join(' \u2022 ');
         }
-        return userProfileLineText(user) || (showPresence ? (user?.online ? 'online' : 'offline') : '');
+        return userProfileLineText(user) || (showPresence ? window.BananzaApp.chatList.presence.describePresence(chatListStore.getPresence(user?.id)) : '');
       }
     
       function userSearchHaystack(user) {
@@ -460,7 +460,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         const isBot = isAiBotDirectoryUser(user);
         const isOnline = onlineUsers.has(user?.id);
         const status = profileStatusLabel(user);
-        const presenceText = isOnline ? 'online' : 'offline';
+        const presenceText = window.BananzaApp.chatList.presence.describePresence(chatListStore.getPresence(user?.id));
         return `
           <div class="user-list-item${isOwner ? ' chat-owner' : ''}${isBot ? ' is-ai-bot' : ''}" data-uid="${user.id}" data-bot="${isBot ? 1 : 0}">
             <div class="member-avatar-wrap${isOwner ? ' is-owner' : ''}" title="${isOwner ? esc(t('Group owner')) : ''}">
@@ -1698,7 +1698,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
     
       function isChatNotificationEnabled(chatId) {
         const chat = getChatById(chatId);
-        return chat ? localChatPreferenceEnabled(chat.notify_enabled) : true;
+        return !window.BananzaApp.settings.notifications.isChatMuted(chat) && (chat ? localChatPreferenceEnabled(chat.notify_enabled) : true);
       }
     
       function isChatIncomingSoundEnabled(chatId) {
@@ -1714,8 +1714,8 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         return soundSettingsController.isPinSoundEnabled(chatId);
       }
     
-      function isMentionSoundEnabled() {
-        return soundSettingsController.isMentionSoundEnabled();
+      function isMentionSoundEnabled(chatId) {
+        return soundSettingsController.isMentionSoundEnabled(chatId);
       }
     
       function isMessageMentioningCurrentUser(message) {
@@ -1733,6 +1733,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
       }
     
       function renderChatPreferencesForm(chat) {
+        $('#chatPersonalBlockBtn')?.classList.toggle('hidden', !chat?.private_user || Number(chat?.is_notes || 0) === 1);
         const notifyToggle = $('#chatNotifyToggle');
         const soundToggle = $('#chatSoundToggle');
         if (!notifyToggle || !soundToggle) return;
@@ -2104,6 +2105,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
       }
     
       function handlePinnedMessageUpdate(data = {}) {
+        if (data.suppress_alerts) return;
         const chatId = Number(data.chatId || data.chat_id || 0);
         if (!chatId) return;
         if (Number(data.actorId || 0) === Number(currentUser?.id || 0)) return;
@@ -2113,10 +2115,10 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
         if (!pin) return;
     
         if (!document.hidden) {
-          if (isPinNotificationEnabled(chatId)) {
+          if (!data.suppress_notifications && isPinNotificationEnabled(chatId)) {
             showCenterToast(getPinToastText(pin));
           }
-          if (isPinSoundEnabled(chatId)) {
+          if (!data.suppress_sound && isPinSoundEnabled(chatId)) {
             playAppSound('pin');
           }
           return;
@@ -2126,12 +2128,13 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
           'Notification' in window &&
           Notification.permission === 'granted' &&
           notificationSettingsController.getSettings().push_enabled &&
-          isPinNotificationEnabled(chatId) &&
+          !data.suppress_notifications && isPinNotificationEnabled(chatId) &&
           !notificationSettingsController.isPushDeviceSubscribed()
         ) {
           const content = buildPinBrowserNotification(pin, chatId);
           new Notification(content.title, {
             body: content.body.substring(0, 100),
+            silent: Boolean(data.suppress_sound || !isPinSoundEnabled(chatId)),
             icon: '/favicon.ico',
           });
         }

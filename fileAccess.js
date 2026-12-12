@@ -39,16 +39,18 @@ function createFileAccess({ db, sessionService, mode = DEFAULT_ACCESS_MODE, log 
   // Prepared lazily: feature schemas (voice, calls) are created after db.js loads.
   function statements() {
     if (memberFileStmt) return;
+    const visibleMessage = tableExists(db, 'user_hidden_messages')
+      ? ' AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=@userId AND uh.message_id=m.id)' : '';
     const clauses = [
       `EXISTS (SELECT 1 FROM messages m
         JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=@userId
-        WHERE m.file_id=@fileId AND COALESCE(m.is_deleted,0)=0)`,
+        WHERE m.file_id=@fileId AND COALESCE(m.is_deleted,0)=0${visibleMessage})`,
     ];
     if (tableExists(db, 'message_attachments')) {
       clauses.push(`EXISTS (SELECT 1 FROM message_attachments a
         JOIN messages m ON m.id=a.message_id
         JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=@userId
-        WHERE a.file_id=@fileId AND COALESCE(m.is_deleted,0)=0)`);
+        WHERE a.file_id=@fileId AND COALESCE(m.is_deleted,0)=0${visibleMessage})`);
     }
     if (tableExists(db, 'document_assets')) {
       clauses.push(`EXISTS (SELECT 1 FROM document_assets da
@@ -59,7 +61,7 @@ function createFileAccess({ db, sessionService, mode = DEFAULT_ACCESS_MODE, log 
       clauses.push(`EXISTS (SELECT 1 FROM voice_messages vm
         JOIN messages m ON m.id=vm.message_id
         JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=@userId
-        WHERE vm.transcription_file_id=@fileId AND COALESCE(m.is_deleted,0)=0)`);
+        WHERE vm.transcription_file_id=@fileId AND COALESCE(m.is_deleted,0)=0${visibleMessage})`);
     }
     if (tableExists(db, 'call_artifact_runs') && tableExists(db, 'call_sessions')) {
       clauses.push(`EXISTS (SELECT 1 FROM call_artifact_runs r

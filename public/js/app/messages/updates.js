@@ -25,8 +25,85 @@
       return Number(state.getCurrentChatId?.() || 0) || null;
     }
 
+    const t = typeof opts.t === 'function' ? opts.t : value => value;
+    const selected = new Set();
+    let selectionChatId = null, hidingBusy = false;
+    const selectionPanel = doc.getElementById('messageSelectionPanel');
+
+    function renderSelection() {
+      if (selectionChatId !== getCurrentChatId()) { selected.clear(); selectionChatId=getCurrentChatId(); }
+      if(selectionPanel && selectionPanel.classList.contains('hidden')!==!selected.size)selectionPanel.classList.toggle('hidden',!selected.size);
+      const count=doc.getElementById('messageSelectionCount');
+      const label=t('Selected messages: {count}').replace('{count}',selected.size);
+      if(count && count.textContent!==label)count.textContent=label;
+      messagesEl?.querySelectorAll('[data-msg-id]').forEach(row=>{
+        const checked=selected.has(Number(row.dataset.msgId));
+        if(row.classList.contains('message-selected')!==checked)row.classList.toggle('message-selected',checked);
+        const button=row.querySelector('.msg-select-btn');
+        if(button && button.getAttribute('aria-pressed')!==String(checked))button.setAttribute('aria-pressed',String(checked));
+      });
+      const button=doc.getElementById('hideSelectedMessages');if(button)button.disabled=hidingBusy;
+    }
+    function toggleMessageSelection(id) {
+      if(hidingBusy)return;
+      if(selectionChatId!==getCurrentChatId())selected.clear();
+      selectionChatId=getCurrentChatId();id=Number(id);
+      if(selected.has(id))selected.delete(id);else selected.add(id);
+      renderSelection();
+    }
+    function removeHiddenSurfaces(ids) {
+      const set=new Set(ids.map(Number));
+      const anchor=actions.captureScrollAnchor?.();
+      messagesEl?.querySelectorAll('[data-msg-id]').forEach(row=>{
+        const id=Number(row.dataset.msgId), message=row.__messageData;
+        if(set.has(id)) {
+          actions.hideDeletedMessageSurfaces?.(id);
+          row.querySelectorAll('audio,video').forEach(media=>{try{media.pause();media.removeAttribute('src');media.load?.();}catch{}});
+          row.remove(); actions.forgetDisplayedMessage?.(id); selected.delete(id);
+          if(Number(state.getEditMessageId?.())===id)actions.clearEdit?.({clearInput:true});
+        } else if(message && (set.has(Number(message.reply_to_id || message.reply_msg_id)) || set.has(Number(message.forwarded_from_message_id)) || set.has(Number(message.saved_from_message_id)))) {
+          const clean=messageCache.sanitizeMessage(message);
+          if(clean)renderer.replaceRenderedMessage?.(clean);
+        }
+      });
+      messagesEl?.querySelectorAll('[data-pin-message-id]').forEach(row=>{if(set.has(Number(row.dataset.pinMessageId)))row.remove();});
+      doc.querySelectorAll('#searchResults [data-message-id],#searchResults [data-msg-id]').forEach(row=>{if(set.has(Number(row.dataset.messageId||row.dataset.msgId)))row.remove();});
+      actions.clearHiddenReferences?.(set);
+      actions.cleanupEmptyMessageGroups?.(); actions.refreshDateSeparators?.();
+      if(anchor?.messageId && !set.has(Number(anchor.messageId)))actions.restoreScrollAnchor?.(anchor,1);
+      for(const id of ids) {
+        const saved=actions.getScrollAnchor?.(getCurrentChatId());
+        if(Number(saved?.messageId)===Number(id))actions.deleteScrollAnchor?.(getCurrentChatId());
+      }
+      renderSelection();
+    }
+    async function applyHiddenMessages(payload) {
+      const rows=(payload.messageIds||[]).map(id=>({message_id:Number(id),chat_id:Number(payload.chatId)}));
+      if(messageCache?.applyHiddenMessages)await messageCache.applyHiddenMessages(rows);
+      else removeHiddenSurfaces(payload.messageIds||[]);
+    }
+    async function hideMessages(ids) {
+      if(hidingBusy)return false;
+      if(win.navigator?.onLine===false) { await win.BananzaDialogs.alert('Connect to the internet to delete messages for you.');return false; }
+      const chatId=getCurrentChatId(),messageIds=[...new Set(ids.map(Number))];
+      if(!chatId||!messageIds.length)return false;
+      if(!(await win.BananzaDialogs.confirm('Delete these messages only for you? Other participants will keep them.')))return false;
+      hidingBusy=true;renderSelection();
+      try {
+        const result=await api(`/api/chats/${chatId}/messages/hide`,{method:'POST',body:{messageIds}});
+        await applyHiddenMessages(result); await actions.loadChats?.();return true;
+      } catch(error) {
+        await win.BananzaDialogs.alert('Could not delete messages for you. Try again.');return false;
+      } finally {hidingBusy=false;renderSelection();}
+    }
+    const syncHiddenMessages=()=>messageCache?.syncHiddenMessages?.(api);
+    win.addEventListener('bananza:messages-hidden',event=>removeHiddenSurfaces(event.detail?.messageIds||[]));
+    doc.getElementById('hideSelectedMessages')?.addEventListener('click',()=>hideMessages([...selected]));
+    doc.getElementById('cancelMessageSelection')?.addEventListener('click',()=>{selected.clear();renderSelection();});
+    if(messagesEl && win.MutationObserver)new win.MutationObserver(renderSelection).observe(messagesEl,{childList:true,subtree:true});
+
     async function deleteMessage(id) {
-      if (!(await win.BananzaDialogs.confirm('Delete this message?'))) return;
+      if (!(await win.BananzaDialogs.confirm('Delete this message for everyone?'))) return;
       try {
         await api(`/api/messages/${id}`, { method: 'DELETE' });
         markMessageDeleted(id);
@@ -170,7 +247,8 @@
     }
 
     function applyMessageUpdate(msg, options = {}) {
-      if (!msg?.id) return;
+      if (!msg?.id || messageCache?.isHidden?.(msg.id)) return;
+      msg = messageCache?.sanitizeMessage?.(msg) || msg;
       updateVisibleReplyQuotesFromMessage(msg);
       actions.applyOwnReadStateToMessage?.(msg, msg.chat_id || getCurrentChatId());
       try { messageCache?.upsertMessage?.(msg).catch(() => {}); } catch (e) {}
@@ -180,6 +258,7 @@
     }
 
     return {
+      hideMessages, toggleMessageSelection, applyHiddenMessages, syncHiddenMessages,
       deleteMessage,
       markMessageDeleted,
       updateVisibleReplyQuotesFromMessage,

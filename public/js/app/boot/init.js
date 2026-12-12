@@ -133,6 +133,7 @@
           applyUiLanguage(currentUser.ui_language || 'ru');
           localStorage.setItem('user', JSON.stringify(currentUser));
           await window.messageCache?.init?.(currentUser.id);
+          try { await messageUpdates.syncHiddenMessages?.(); } catch {}
           hydrateComposerDraftsForCurrentUser({ force: true });
           perf?.mark?.('bananza:auth-restore-end');
           perf?.measure?.('bananza:auth-restore', 'bananza:auth-restore-start', 'bananza:auth-restore-end');

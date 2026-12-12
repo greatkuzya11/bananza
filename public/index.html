@@ -7,7 +7,7 @@
   <title>🍌 BananZa</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍌</text></svg>">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css?v=1.9.4">
-  <link rel="stylesheet" href="/css/style.css?v=20261129-group-roles-ui">
+  <link rel="stylesheet" href="/css/style.css?v=20261206-hide">
   <link rel="stylesheet" href="/css/calls.css?v=20260621-call-mobile-controls">
   <link rel="stylesheet" href="/css/voice.css?v=glass-voice-play-2">
   <link rel="stylesheet" href="/css/telegram-transcription.css?v=20260915-settings-spacing">
@@ -124,6 +124,11 @@
           </div>
         </div>
 
+        <div id="messageSelectionPanel" class="message-selection-panel hidden" role="toolbar" aria-label="Selected messages" data-i18n-aria-label="Selected messages">
+          <span id="messageSelectionCount" role="status"></span>
+          <button id="hideSelectedMessages" class="btn btn-secondary" data-i18n="Delete for me">Delete for me</button>
+          <button id="cancelMessageSelection" class="btn btn-secondary" data-i18n="Cancel selection">Cancel selection</button>
+        </div>
         <div id="pinnedBar" class="pinned-bar hidden" aria-live="polite"></div>
 
         <div id="documentWorkspace" class="document-workspace hidden" aria-hidden="true">
@@ -150,6 +155,7 @@
           </div>
         </div>
 
+        <div id="contactUnavailableNotice" class="settings-hint hidden" role="status" data-i18n="Contact is unavailable">Contact is unavailable</div>
         <div class="input-area">
           <div id="typingBar" class="typing-bar hidden"></div>
           <div id="replyBar" class="reply-bar hidden">
@@ -478,6 +484,8 @@
         <button id="settingsSoundsPanel" class="settings-item">🔊 Звуки</button>
         <button id="settingsLanguagePanel" class="settings-item">🌐 Язык интерфейса: русский</button>
         <button id="settingsChangePassword" class="settings-item">🔑 Change Password</button>
+        <button id="settingsBlockedUsersPanel" class="settings-item">&#128100; <span data-i18n="Blocked users">Blocked users</span></button>
+        <button id="settingsPrivacyPanel" class="settings-item">&#128274; <span data-i18n="Privacy">Privacy</span></button>
         <button id="settingsDevicesPanel" class="settings-item" data-i18n="📱 Devices">📱 Devices</button>
         <button id="settingsApiTokensPanel" class="settings-item" data-i18n="🔑 API tokens">🔑 API tokens</button>
         <button id="settingsAdminPanel" class="settings-item hidden">🛡 Admin Panel</button>
@@ -534,6 +542,57 @@
   </div>
 
   <!-- Devices / Sessions Modal -->
+  <div id="personalContactModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header"><h3 data-i18n="Manage contact">Manage contact</h3><button class="modal-close">&times;</button></div>
+      <div class="modal-body">
+        <p id="personalContactName"></p>
+        <p data-i18n="Blocking stops private messages and calls in both directions and hides presence. Shared group messages remain visible. An active private call will end.">Blocking stops private messages and calls in both directions and hides presence. Shared group messages remain visible. An active private call will end.</p>
+        <button id="personalContactAction" type="button" class="btn-primary" data-i18n="Block user">Block user</button>
+        <div id="personalContactStatus" role="status" class="settings-hint"></div>
+      </div>
+    </div>
+  </div>
+  <div id="blockedUsersModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header"><h3 data-i18n="Blocked users">Blocked users</h3><button class="modal-close">&times;</button></div>
+      <div class="modal-body"><div id="blockedUsersList"></div><div id="blockedUsersStatus" role="status" class="settings-hint"></div></div>
+    </div>
+  </div>
+  <div id="chatMuteModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header"><h2 data-i18n="Mute chat">Mute chat</h2><button class="modal-close" data-close="chatMuteModal">&times;</button></div>
+      <div class="modal-body">
+        <p data-i18n="Mute messages, mentions, reactions and pins. Calls keep their own settings.">Mute messages, mentions, reactions and pins. Calls keep their own settings.</p>
+        <label><span data-i18n="Duration">Duration</span><select id="chatMuteDuration">
+          <option value="hour" data-i18n="For 1 hour">For 1 hour</option><option value="eight_hours" data-i18n="For 8 hours">For 8 hours</option>
+          <option value="tomorrow" data-i18n="Until tomorrow at 09:00">Until tomorrow at 09:00</option><option value="custom" data-i18n="Until a chosen time">Until a chosen time</option>
+          <option value="forever" data-i18n="Forever">Forever</option><option value="off" data-i18n="Remove mute timer">Remove mute timer</option>
+        </select></label>
+        <label><span data-i18n="Time zone for tomorrow">Time zone for tomorrow</span><input id="chatMuteZone" type="text" placeholder="Europe/Kaliningrad"></label>
+        <label><span data-i18n="Local date and time">Local date and time</span><input id="chatMuteUntil" type="datetime-local"></label>
+        <p data-i18n="Removing the timer preserves your notification and sound switches.">Removing the timer preserves your notification and sound switches.</p>
+        <button id="chatMuteSave" type="button" class="btn-primary" data-i18n="Apply">Apply</button>
+        <div id="chatMuteStatus" role="status" class="settings-hint"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="privacySettingsModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header"><h3 data-i18n="Privacy">Privacy</h3><button class="modal-close">✕</button></div>
+      <div class="modal-body">
+        <label class="settings-item"><span data-i18n="Who can see me online">Who can see me online</span>
+          <select id="privacyOnline"><option value="everyone" data-i18n="Everyone">Everyone</option><option value="contacts" data-i18n="Conversation partners">Conversation partners</option><option value="nobody" data-i18n="Nobody">Nobody</option></select></label>
+        <label class="settings-item"><span data-i18n="Who can see my last visit">Who can see my last visit</span>
+          <select id="privacyLastSeen"><option value="everyone" data-i18n="Everyone">Everyone</option><option value="contacts" data-i18n="Conversation partners">Conversation partners</option><option value="nobody" data-i18n="Nobody">Nobody</option></select></label>
+        <p class="settings-hint" data-i18n="Conversation partners share a private chat or a group with you. The general room does not count.">Conversation partners share a private chat or a group with you. The general room does not count.</p>
+        <button id="privacySave" type="button" class="btn-primary" data-i18n="Save">Save</button>
+        <div id="privacyStatus" role="status" class="settings-hint"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="devicesModal" class="modal hidden">
     <div class="modal-content">
       <div class="modal-header">
@@ -2694,6 +2753,7 @@
             <span>Compact view (all messages on one side)</span>
           </label>
         </div>
+        <button id="chatPersonalBlockBtn" type="button" class="settings-item hidden" data-i18n="Manage contact">Manage contact</button>
         <div id="chatPreferencesSection" class="chat-preferences-block">
           <h4>Уведомления и звуки</h4>
           <div class="settings-item settings-toggle-item">
@@ -3062,11 +3122,11 @@
   </div>
   <div id="attachMenuOverlay" class="attach-menu-overlay hidden"></div>
 
-  <script src="/js/ui-icons.js?v=20261107-inline-svg"></script>
+  <script src="/js/ui-icons.js?v=20261206-privacy"></script>
   <script src="/js/sounds.js"></script>
   <script src="/js/messageCache.js"></script>
   <script src="/js/ai-image-risk.js"></script>
-  <script src="/js/i18n.js?v=20261129-group-roles-polish"></script>
+  <script src="/js/i18n.js?v=20261206-hide"></script>
   <script src="/vendor/leaflet/leaflet.js?v=1.9.4"></script>
   <script src="/js/document-editor.bundle.js?v=20260620-doc-image-handles1"></script>
   <script src="/js/qip-infium-original.js?v=20260523-qip-infium-original"></script>
@@ -3089,29 +3149,29 @@
     <script src="/js/app/chat-header-actions.js?v=20261107-capsule-overflow"></script>
     <script src="/js/app/shell/mobile-composer-guard.js?v=20261128-longpress-keyboard"></script>
     <script src="/js/app/shell/events.js?v=20261129-group-roles-polish"></script>
-    <script src="/js/app/shell/ui-runtime.js?v=20261129-group-roles-ui"></script>
-    <script src="/js/app/shell/shell-runtime.js?v=20261129-group-roles-polish"></script>
+    <script src="/js/app/shell/ui-runtime.js?v=20261206-blocks"></script>
+    <script src="/js/app/shell/shell-runtime.js?v=20261206-privacy"></script>
     <script src="/js/app/shell/mobile-runtime-adapters.js?v=20260601-runtime-final"></script>
     <script src="/js/app/modal-manager.js?v=20261107-chat-capsule"></script>
   <script src="/js/app/settings/ui-settings.js?v=20261107-poll-composer"></script>
   <script src="/js/app/settings/weather-settings.js?v=20260531-settings"></script>
   <script src="/js/app/settings/map-settings.js?v=20260702-maps4"></script>
-  <script src="/js/app/settings/notification-settings.js?v=20260531-settings"></script>
-  <script src="/js/app/settings/sound-settings.js?v=20260531-settings"></script>
-  <script src="/js/app/settings/settings-modal.js?v=20260705-api-tokens-glass-spin"></script>
+  <script src="/js/app/settings/notification-settings.js?v=20261206-mute"></script>
+  <script src="/js/app/settings/sound-settings.js?v=20261206-mute"></script>
+  <script src="/js/app/settings/settings-modal.js?v=20261206-blocks"></script>
   <script src="/js/app/folders/store.js?v=20260531-folders"></script>
   <script src="/js/app/folders/ui.js?v=20261106-profile-folder-modals"></script>
   <script src="/js/app/folders/actions.js?v=20260531-folders"></script>
   <script src="/js/app/folders/manage-modal.js?v=20260531-folders"></script>
   <script src="/js/app/folders/new-folder-tab.js?v=20260531-folders"></script>
   <script src="/js/app/folders/mobile-gestures.js?v=20260919-folder-overlay"></script>
-  <script src="/js/app/chat-list/store.js?v=20260531-chat-list"></script>
-  <script src="/js/app/chat-list/selection.js?v=20261031"></script>
-  <script src="/js/app/chat-list/render.js?v=20261001-chat-activity"></script>
+  <script src="/js/app/chat-list/store.js?v=20261206-privacy"></script>
+  <script src="/js/app/chat-list/selection.js?v=20261206-mute"></script>
+  <script src="/js/app/chat-list/render.js?v=20261206-mute"></script>
   <script src="/js/app/chat-list/data.js?v=20260531-chat-list"></script>
-  <script src="/js/app/chat-list/presence.js?v=20261001-chat-activity"></script>
-  <script src="/js/app/chat-list/recovery.js?v=20260531-chat-list"></script>
-  <script src="/js/app/open-chat/pages.js?v=20260531-open-chat"></script>
+  <script src="/js/app/chat-list/presence.js?v=20261206-privacy"></script>
+  <script src="/js/app/chat-list/recovery.js?v=20261206-hide"></script>
+  <script src="/js/app/open-chat/pages.js?v=20261206-hide"></script>
   <script src="/js/app/open-chat/read-receipts.js?v=20260531-open-chat"></script>
   <script src="/js/app/open-chat/scroll.js?v=20261106-preview-scroll"></script>
   <script src="/js/app/open-chat/media-playback.js?v=20260531-open-chat"></script>
@@ -3122,9 +3182,9 @@
   <script src="/js/app/messages/locations.js?v=20260702-maps1"></script>
   <script src="/js/app/messages/polls.js?v=20261129-group-roles-ui"></script>
   <script src="/js/app/messages/call-cards.js?v=20260531-messages"></script>
-  <script src="/js/app/messages/outbox.js?v=20261024-media-reply-edit"></script>
-  <script src="/js/app/messages/updates.js?v=20261024-media-reply-edit"></script>
-  <script src="/js/app/messages/render.js?v=20261129-group-roles"></script>
+  <script src="/js/app/messages/outbox.js?v=20261206-blocks"></script>
+  <script src="/js/app/messages/updates.js?v=20261206-hide"></script>
+  <script src="/js/app/messages/render.js?v=20261206-hide"></script>
   <script src="/js/app/composer/state.js?v=20260531-composer"></script>
   <script src="/js/app/composer/text.js?v=20261024-mobile-text-measure"></script>
   <script src="/js/app/composer/reply-edit.js?v=20261025-compact-media-edit"></script>
@@ -3135,18 +3195,18 @@
   <script src="/js/app/composer/mentions.js?v=20260531-composer"></script>
   <script src="/js/app/composer/typing-dragdrop.js?v=20261128-typing-per-chat"></script>
   <script src="/js/app/composer/poll-composer.js?v=20261107-poll-composer"></script>
-  <script src="/js/app/interactions/search.js?v=20260531-interactions"></script>
-  <script src="/js/app/interactions/reactions.js?v=20261128-longpress-keyboard"></script>
+  <script src="/js/app/interactions/search.js?v=20261206-hide"></script>
+  <script src="/js/app/interactions/reactions.js?v=20261206-privacy"></script>
   <script src="/js/app/interactions/floating-actions.js?v=20261128-longpress-keyboard"></script>
-  <script src="/js/app/interactions/media-viewer.js?v=20261024-swipe-dismiss"></script>
-  <script src="/js/app/interactions/context-menus.js?v=20260614-doc-bugfix1"></script>
+  <script src="/js/app/interactions/media-viewer.js?v=20261206-hide"></script>
+  <script src="/js/app/interactions/context-menus.js?v=20261206-blocks"></script>
   <script src="/js/app/interactions/forwarding.js?v=20260531-interactions"></script>
     <script src="/js/app/boot/state.js?v=20260531-runtime-split"></script>
   <script src="/js/app/boot/runtime-context.js?v=20260531-runtime-split"></script>
-  <script src="/js/app/boot/api.js?v=20260531-runtime-split"></script>
+  <script src="/js/app/boot/api.js?v=20261206-hide"></script>
   <script src="/js/app/boot/auth.js?v=20260531-runtime-split"></script>
   <script src="/js/app/boot/websocket.js?v=20260531-runtime-split"></script>
-  <script src="/js/app/boot/ws-dispatch.js?v=20261129-group-roles-ui"></script>
+  <script src="/js/app/boot/ws-dispatch.js?v=20261206-hide"></script>
   <script src="/js/app/boot/runtime-core.js?v=20260601-runtime-final"></script>
   <script src="/js/app/boot/composition/export-utils.js?v=20260601-feature-composition-final"></script>
   <script src="/js/app/boot/composition/feature-primitives.js?v=20260601-feature-composition-final"></script>
@@ -3154,22 +3214,22 @@
   <script src="/js/app/boot/composition/runtime-proxy-scope.js?v=20260601-feature-composition-final"></script>
   <script src="/js/app/boot/composition/ai-admin-composition.js?v=20260614-doc-ai1"></script>
   <script src="/js/app/boot/composition/ui-shell-adapters.js?v=20260601-feature-composition-final"></script>
-  <script src="/js/app/boot/composition/admin-settings-composition.js?v=20261003-admin-logs"></script>
+  <script src="/js/app/boot/composition/admin-settings-composition.js?v=20261206-blocks"></script>
   <script src="/js/app/boot/composition/folders-composition.js?v=20261106-profile-folder-modals"></script>
-  <script src="/js/app/boot/composition/chat-list-composition.js?v=20261128-typing-per-chat"></script>
+  <script src="/js/app/boot/composition/chat-list-composition.js?v=20261206-hide"></script>
   <script src="/js/app/boot/composition/open-chat-composition.js?v=20261128-typing-per-chat"></script>
-  <script src="/js/app/boot/composition/messages-composition.js?v=20261024-media-reply-edit"></script>
+  <script src="/js/app/boot/composition/messages-composition.js?v=20261206-hide"></script>
   <script src="/js/app/boot/composition/composer-composition.js?v=20261128-typing-per-chat"></script>
   <script src="/js/app/boot/composition/shell-runtime-composition.js?v=20260601-feature-composition-final"></script>
-  <script src="/js/app/boot/composition/interactions-composition.js?v=20260601-feature-composition-final"></script>
+  <script src="/js/app/boot/composition/interactions-composition.js?v=20261206-blocks"></script>
   <script src="/js/app/boot/feature-composition.js?v=20260601-runtime-final"></script>
   <script src="/js/app/boot/events.js?v=20260531-runtime-split"></script>
   <script src="/js/app/boot/public-bridge.js?v=20260821-history-gallery2"></script>
-  <script src="/js/app/boot/chat-list-service.js?v=20260531-runtime-split"></script>
+  <script src="/js/app/boot/chat-list-service.js?v=20261206-privacy"></script>
   <script src="/js/app/boot/open-chat-service.js?v=20260601-open-chat-service"></script>
   <script src="/js/app/boot/messages-service.js?v=20260601-messages-service"></script>
   <script src="/js/app/boot/runtime-assembly.js?v=20260601-runtime-assembly"></script>
-  <script src="/js/app/boot/init.js?v=20260601-runtime-final"></script>
+  <script src="/js/app/boot/init.js?v=20261206-hide"></script>
   <script src="/js/app/runtime.js?v=20260531-runtime-split"></script>
   <script src="/js/app.js?v=20260531-ai-final"></script>
   <script src="/js/bot-image-history.js?v=20261028-admin-only-entry"></script>

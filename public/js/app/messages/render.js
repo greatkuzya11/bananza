@@ -327,6 +327,8 @@
     
     
     function buildTimelineItems(msgs = [], pinEvents = [], systemEvents = []) {
+      msgs = (Array.isArray(msgs) ? msgs : []).map(msg => window.messageCache?.sanitizeMessage ? window.messageCache.sanitizeMessage(msg) : msg).filter(Boolean);
+      pinEvents = pinEvents.filter(event => !window.messageCache?.isHidden?.(event.message_id));
       return [
         ...(Array.isArray(msgs) ? msgs : []).map((message) => ({ kind: 'message', message, created_at: message?.created_at })),
         ...normalizeSystemEvents(systemEvents).map((event) => ({ kind: 'system-event', event, created_at: event.created_at })),
@@ -769,6 +771,8 @@
     
     
     function appendMessage(msg, options = {}) {
+      if (window.messageCache?.isHidden?.(msg?.id)) return null;
+      msg = window.messageCache?.sanitizeMessage?.(msg) || msg;
       if (isMessageDisplayed(msg?.id)) {
         return messagesEl.querySelector(`.msg-row[data-msg-id="${msg.id}"]`);
       }
@@ -830,6 +834,7 @@
     
     
     function createMessageEl(msg, showName = true, options = {}) {
+      msg = window.messageCache?.sanitizeMessage?.(msg) || msg;
       if (String(msg?.ai_bot_kind || '').toLowerCase() === 'chatshot') {
         msg = { ...msg, display_name: 'chatShot', avatar_url: '', avatar_color: msg.avatar_color || '#f4c542' };
       }
@@ -931,6 +936,7 @@
           html += `<div class="msg-forwarded">\u041f\u0435\u0440\u0435\u0441\u043b\u0430\u043d\u043e \u043e\u0442 ${esc(msg.forwarded_from_display_name)}</div>`;
         }
     
+        if (msg.reply_hidden) html += `<div class="msg-reply-hidden">${esc(t('Message unavailable'))}</div>`;
         // Reply reference
         if (msg.reply_to_id && msg.reply_display_name) {
           const replyText = getReplyQuoteText(msg);
@@ -993,7 +999,7 @@
     
         // Delete button (inside bubble)
           if (!isClientMessage && !isCallMessage && !isCallTranscriptMessage && !isCallArtifactMessage && (isOwn || getCurrentUser().is_admin)) {
-            html += `<button class="msg-delete-btn" data-id="${msg.id}" title="Delete">\ud83d\uddd1</button>`;
+            html += `<button class="msg-delete-btn" data-id="${msg.id}" title="${esc(t('Delete for everyone'))}">\ud83d\uddd1</button>`;
           }
       }
     
@@ -1014,6 +1020,8 @@
       // Message action icons are shown on hover/focus and can be pinned by tapping the message.
       if (!msg.is_deleted && !isClientMessage) {
         html += '<div class="msg-actions">';
+        html += `<button class="msg-hide-btn" title="${esc(t('Delete for me'))}" aria-label="${esc(t('Delete for me'))}"><span class="ui-icon-legacy" aria-hidden="true">&#128465;</span><span class="ui-glyph" data-icon="eye-off" aria-hidden="true"></span></button>`;
+        html += `<button class="msg-select-btn" title="${esc(t('Select message'))}" aria-label="${esc(t('Select message'))}" aria-pressed="false"><span class="ui-icon-legacy" aria-hidden="true">&#9745;</span><span class="ui-glyph" data-icon="check" aria-hidden="true"></span></button>`;
         html += '<button class="msg-copy-btn" title="\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c">\u29c9</button>';
         html += '<button class="msg-reply-btn" title="Reply">\u21a9</button>';
         if (canEditMessage(msg)) html += '<button class="msg-edit-btn" title="Edit">\u270f\ufe0f</button>';
@@ -1042,6 +1050,10 @@
       }
     
       // Event listeners
+      for (const [selector,action] of [['.msg-hide-btn','hideMessage'],['.msg-select-btn','toggleMessageSelection']]) {
+        const button=row.querySelector(selector);
+        if(button)bindTouchSafeButtonActivation(button,({event})=>{event?.stopPropagation?.();actions[action]?.(msg.id);});
+      }
       const deleteBtn = row.querySelector('.msg-delete-btn');
       if (deleteBtn) {
         deleteBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteMessage(msg.id); });
@@ -1432,6 +1444,8 @@
           statusEl.className = `msg-status ${isSending ? 'sending' : 'failed'}`;
           statusEl.textContent = isSending ? '\u23f3' : '!';
           retryBtn.disabled = isSending;
+          retryBtn.title = t(d.client_error || 'Retry');
+          statusEl.title = t(d.client_error || '');
           row.classList.toggle('client-failed', !isSending);
           row.classList.toggle('client-sending', isSending);
           actions.scheduleRetryLayout();

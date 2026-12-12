@@ -24,6 +24,16 @@ self.addEventListener('notificationclick', (event) => {
 
 async function handlePush(event) {
   const payload = readPushPayload(event);
+  if (payload.chatId && payload.notification_type && (!payload.forceShow || payload.type === 'call_invite')) {
+    try {
+      const query = new URLSearchParams({ chatId: payload.chatId, type: payload.notification_type, sentAt: payload.sent_at || '', actorId: payload.actorId || 0, messageId: payload.messageId || 0, callId: payload.callId || 0 });
+      const response = await fetch(`/api/push/delivery-policy?${query}`, { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const policy = await response.json();
+      if (!policy.allowed) return;
+      payload.silent = Boolean(payload.silent || policy.silent);
+    } catch { return; }
+  }
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   windows.forEach(client => client.postMessage({ type: 'push_received', payload }));
 

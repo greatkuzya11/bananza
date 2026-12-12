@@ -1,8 +1,12 @@
 // User-scoped IndexedDB message cache and safe image asset cache helpers.
 (function () {
   const DB_NAME = 'bananza-cache-v2';
-  const DB_VERSION = 5;
+  const DB_VERSION = 6;
   const STORE_MESSAGES = 'messages';
+  const STORE_HIDDEN = 'hidden_messages';
+  let hiddenIds = new Set();
+  let hiddenCursor = 0;
+  let hiddenSync = null;
   const STORE_PAGES = 'message_pages';
   const STORE_MEDIA_PAGES = 'media_pages';
   const STORE_OUTBOX = 'outbox';
@@ -53,6 +57,7 @@
       }, DB_OPEN_TIMEOUT_MS);
       req.onupgradeneeded = (event) => {
         const nextDb = event.target.result;
+        if (!nextDb.objectStoreNames.contains(STORE_HIDDEN)) nextDb.createObjectStore(STORE_HIDDEN, { keyPath: ['userId', 'id'] });
         if (!nextDb.objectStoreNames.contains(STORE_MESSAGES)) {
           const store = nextDb.createObjectStore(STORE_MESSAGES, { keyPath: ['userId', 'chatId', 'id'] });
           store.createIndex(INDEX_USER_CHAT_ID, ['userId', 'chatId', 'id']);
@@ -117,8 +122,8 @@
   function normalizeMessage(chatId, msg) {
     const id = normalizeId(msg?.id);
     const cid = normalizeId(chatId || msg?.chat_id || msg?.chatId);
-    if (!id || !cid || !currentUserId) return null;
-    return { ...msg, userId: currentUserId, chatId: cid };
+    if (!id || !cid || !currentUserId || isHidden(id)) return null;
+    return { ...sanitizeMessage(msg), userId: currentUserId, chatId: cid };
   }
 
   function normalizeClientId(value) {
@@ -185,7 +190,7 @@
 
   function sortMessagesAsc(rows = []) {
     return rows
-      .filter(Boolean)
+      .map(sanitizeMessage).filter(Boolean)
       .sort((a, b) => normalizeId(a.id) - normalizeId(b.id));
   }
 
@@ -354,10 +359,16 @@
 
   async function init(userId) {
     currentUserId = normalizeId(userId);
+    hiddenIds = new Set(); hiddenCursor = 0; hiddenSync = null;
     if (!currentUserId) return false;
     try {
       const database = await openDB();
       if (!database) return true;
+      await new Promise(resolve => {
+        const req = database.transaction(STORE_HIDDEN, 'readonly').objectStore(STORE_HIDDEN).getAll(IDBKeyRange.bound([currentUserId,0],[currentUserId,Number.MAX_SAFE_INTEGER]));
+        req.onsuccess = () => { for (const row of req.result || []) { if (row.id) hiddenIds.add(row.id); else hiddenCursor = row.cursor || 0; } resolve(); };
+        req.onerror = () => resolve();
+      });
       if (!oldDbCleanupStarted && 'indexedDB' in window) {
         oldDbCleanupStarted = true;
         OLD_DB_NAMES.forEach((name) => {
@@ -677,7 +688,7 @@
       if (!media.length && Array.isArray(page.messageIds) && page.messageIds.length) {
         media = await readMessagesByIds(cid, page.messageIds);
       }
-      media = media
+      media = media.map(sanitizeMessage).filter(Boolean)
         .filter((msg) => msg && (msg.file_type === 'image' || msg.file_type === 'video' || msg.attachments?.some(file => file.file_type === 'image' || file.file_type === 'video')))
         .sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
       return {
@@ -724,20 +735,20 @@
   async function patchMessage(chatId, id, patch = {}) {
     const cid = normalizeId(chatId);
     const mid = normalizeId(id);
-    if (!cid || !mid || !currentUserId || !patch || typeof patch !== 'object') return false;
+    if (!cid || !mid || !currentUserId || isHidden(mid) || !patch || typeof patch !== 'object') return false;
     const memoryMap = memoryMessageMap(cid);
     let patchedMemory = false;
     if (memoryMap?.has(mid)) {
       const row = memoryMap.get(mid);
-      memoryMap.set(mid, { ...row, ...patch, userId: currentUserId, chatId: cid, id: mid });
+      memoryMap.set(mid, sanitizeMessage({ ...row, ...patch, userId: currentUserId, chatId: cid, id: mid }));
       patchedMemory = true;
     }
     const patchedDB = !!(await withStore('readwrite', (store) => {
       const req = store.get([currentUserId, cid, mid]);
       req.onsuccess = () => {
         const row = req.result;
-        if (!row) return;
-        store.put({ ...row, ...patch, userId: currentUserId, chatId: cid, id: mid });
+        if (!row || isHidden(mid)) return;
+        store.put(sanitizeMessage({ ...row, ...patch, userId: currentUserId, chatId: cid, id: mid }));
       };
       return true;
     }));
@@ -1147,7 +1158,81 @@
     }
   }
 
+  function isHidden(id) { return hiddenIds.has(normalizeId(id)); }
+
+  function sanitizeMessage(message) {
+    if (!message || isHidden(message.id)) return null;
+    const row = { ...message };
+    if (isHidden(row.reply_to_id || row.reply_msg_id)) {
+      for (const key of Object.keys(row)) if (key.startsWith('reply_')) delete row[key];
+      row.reply_hidden = true;
+    }
+    for (const key of ['forwarded_from_message_id','saved_from_message_id']) if (isHidden(row[key])) row[key] = null;
+    return row;
+  }
+
+  async function applyHiddenMessages(rows = [], cursor = null) {
+    const uid = currentUserId;
+    if (!uid) return false;
+    const ids = rows.map(row => normalizeId(row.message_id || row.id)).filter(Boolean);
+    // Gate all reads and late writes synchronously, before IndexedDB work yields.
+    ids.forEach(id => hiddenIds.add(id));
+    const nextCursor = cursor == null ? hiddenCursor : Math.max(hiddenCursor, Number(cursor) || 0);
+    await withObjectStore(STORE_HIDDEN, 'readwrite', store => {
+      ids.forEach(id => store.put({userId:uid,id}));
+      store.put({userId:uid,id:0,cursor:nextCursor});
+      return true;
+    });
+    if (uid !== currentUserId) return false;
+    hiddenCursor = nextCursor;
+    for (const [key,map] of memoryMessages) if (key.startsWith(`${uid}:`)) {
+      for (const [id,row] of map) { const clean=sanitizeMessage(row); if(clean) map.set(id,clean); else map.delete(id); }
+    }
+    // Purge content and stale page copies, retaining outbox and independent forwarded messages.
+    await withStore('readwrite', store => {
+      const req=store.openCursor(IDBKeyRange.bound([uid,0,0],[uid,Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER]));
+      req.onsuccess=()=>{const c=req.result;if(!c)return;const clean=sanitizeMessage(c.value);if(clean)c.update(clean);else c.delete();c.continue();};
+      return true;
+    });
+    if (ids.length) {
+      for (const name of [STORE_PAGES,STORE_MEDIA_PAGES]) await withObjectStore(name,'readwrite',store=>{
+        const req=store.openCursor(IDBKeyRange.bound([uid,0,'',0],[uid,Number.MAX_SAFE_INTEGER,'\uffff',Number.MAX_SAFE_INTEGER]));
+        req.onsuccess=()=>{const c=req.result;if(!c)return;c.delete();c.continue();};return true;
+      });
+      await clearAssetCache();
+      window.dispatchEvent(new CustomEvent('bananza:messages-hidden',{detail:{messageIds:ids,rows}}));
+    }
+    return true;
+  }
+
+  async function syncHiddenMessages(api) {
+    if (hiddenSync) return hiddenSync;
+    const uid=currentUserId;
+    hiddenSync=(async()=>{
+      let more=true;
+      while(more && uid===currentUserId) {
+        const page=await api(`/api/messages/hidden?after=${hiddenCursor}`);
+        if(uid!==currentUserId)return;
+        await applyHiddenMessages(page.hidden || [],page.cursor);
+        more=page.has_more===true;
+      }
+    })();
+    try { await hiddenSync; } finally { if(uid===currentUserId)hiddenSync=null; }
+  }
+
+  function sanitizePayload(value) {
+    if(!value || typeof value!=='object')return value;
+    if(Array.isArray(value))return value.map(sanitizePayload).filter(v=>v!==null);
+    if(isHidden(value.messageId || value.message_id))return null;
+    if(value.id && value.chat_id && ('text' in value || 'file_id' in value))return sanitizeMessage(value);
+    const result={...value};
+    if(value.message){result.message=sanitizeMessage(value.message);if(!result.message)return null;}
+    for(const key of ['messages','media','pins','pin_events','pinEvent'])if(value[key])result[key]=sanitizePayload(value[key]);
+    return result;
+  }
   window.messageCache = {
+    sanitizePayload,
+    isHidden, sanitizeMessage, applyHiddenMessages, syncHiddenMessages,
     init,
     readLatest,
     readAround,

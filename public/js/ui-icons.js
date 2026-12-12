@@ -9,7 +9,7 @@
     composerContextConvertBtn: 'banana',
   };
   // Labelled actions can share a legacy emoji but need distinct semantic icons.
-  const leadingById = { settingsChangePassword: 'lock' };
+  const leadingById = { settingsChangePassword: 'lock', settingsPrivacyPanel: 'eye-off', settingsMobileFontPanel: 'type' };
   const symbols = {
     '\u260e': 'phone',
     '\u2699': 'settings', '\u2715': 'x', '\u00d7': 'x', '\u2716': 'x', '\u2713': 'check',

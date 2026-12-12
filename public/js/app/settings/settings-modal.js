@@ -206,6 +206,32 @@
       win.BananzaCallHooks?.onSettingsOpened?.({ currentUser });
     }
 
+    function showPrivacyPreferences(data) {
+      if (byId('privacyOnline')) byId('privacyOnline').value = data.online_visibility;
+      if (byId('privacyLastSeen')) byId('privacyLastSeen').value = data.last_seen_visibility;
+    }
+    async function openPrivacyModal() {
+      openModal('privacySettingsModal');
+      byId('privacySave').disabled = true;
+      byId('privacyStatus').textContent = tx('Loading...');
+      try {
+        showPrivacyPreferences(await api('/api/privacy'));
+        byId('privacyStatus').textContent = '';
+        byId('privacySave').disabled = false;
+      } catch (e) { byId('privacyStatus').textContent = tx('Could not load privacy settings'); }
+    }
+    async function savePrivacy() {
+      byId('privacySave').disabled = true;
+      try {
+        const data = await api('/api/privacy', { method: 'PUT', body: {
+          online_visibility: byId('privacyOnline').value, last_seen_visibility: byId('privacyLastSeen').value,
+        } });
+        showPrivacyPreferences(data);
+        byId('privacyStatus').textContent = tx('Saved');
+      } catch (e) { byId('privacyStatus').textContent = tx('Could not save privacy settings'); }
+      finally { byId('privacySave').disabled = false; }
+    }
+
     function openApiTokensModal() {
       openModal('apiTokensModal', { replaceStack: getTopModal()?.id !== 'settingsModal' });
       clearApiTokenResult();
@@ -447,6 +473,68 @@
       });
     }
 
+    let contactUser = null, contactBlocked = false;
+    function syncContactAvailability() {
+      const chat = actions.getCurrentChat?.();
+      const unavailable = Boolean(chat?.contact_unavailable);
+      byId('contactUnavailableNotice')?.classList.toggle('hidden', !unavailable);
+      const inputArea = doc.querySelector('.input-area');
+      if (inputArea) inputArea.inert = unavailable;
+    }
+    async function openPersonalContact(user) {
+      if (!user?.id || Number(user.id) === Number(getCurrentUser()?.id)) return;
+      contactUser = user;
+      byId('personalContactName').textContent = user.display_name || user.username || '';
+      byId('personalContactAction').disabled = true;
+      byId('personalContactStatus').textContent = '';
+      modals.open?.('personalContactModal');
+      try {
+        const result = await api(`/api/blocks/${user.id}`);
+        if (contactUser !== user) return;
+        contactBlocked = result.blocked_by_me;
+        byId('personalContactAction').textContent = tx(contactBlocked ? 'Unblock user' : 'Block user');
+        byId('personalContactAction').disabled = false;
+      } catch (error) { byId('personalContactStatus').textContent = tx(error.message || 'Action failed'); }
+    }
+    async function changePersonalContact() {
+      if (!contactUser || byId('personalContactAction').disabled) return;
+      byId('personalContactAction').disabled = true;
+      try {
+        const result = await api(`/api/blocks/${contactUser.id}`, { method: contactBlocked ? 'DELETE' : 'PUT' });
+        contactBlocked = result.blocked_by_me;
+        byId('personalContactAction').textContent = tx(contactBlocked ? 'Unblock user' : 'Block user');
+        byId('personalContactStatus').textContent = tx(contactBlocked ? 'User blocked' : 'User unblocked');
+        await actions.refreshChats?.();
+        syncContactAvailability();
+      } catch (error) { byId('personalContactStatus').textContent = tx(error.message || 'Action failed'); }
+      finally { byId('personalContactAction').disabled = false; }
+    }
+    async function loadBlockedUsers() {
+      const list = byId('blockedUsersList');
+      try {
+        const result = await api('/api/blocks');
+        list.replaceChildren();
+        for (const user of result.users || []) {
+          const row = doc.createElement('div');row.className = 'settings-item';
+          const name = doc.createElement('span');name.textContent = user.display_name || user.username;
+          const button = doc.createElement('button');button.type = 'button';button.textContent = tx('Unblock user');
+          button.dataset.blockedUserId = user.id;
+          button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+              await api(`/api/blocks/${user.id}`, { method: 'DELETE' });
+              await loadBlockedUsers();await actions.refreshChats?.();syncContactAvailability();
+            } catch (error) { byId('blockedUsersStatus').textContent = tx(error.message || 'Action failed');button.disabled = false; }
+          });
+          row.append(name,button);list.append(row);
+        }
+        byId('blockedUsersStatus').textContent = result.users?.length ? '' : tx('No blocked users');
+      } catch (error) { byId('blockedUsersStatus').textContent = tx(error.message || 'Action failed'); }
+    }
+    async function openBlockedUsers() {
+      modals.open?.('blockedUsersModal');await loadBlockedUsers();
+    }
+
     function bindEvents({ bindTouchSafeButtonActivation, animateChatHeaderActionButton } = {}) {
       const bindTouchSafe = typeof bindTouchSafeButtonActivation === 'function'
         ? bindTouchSafeButtonActivation
@@ -466,6 +554,16 @@
       byId('settingsSoundsPanel')?.addEventListener('click', openSoundSettingsModal);
       byId('settingsLanguagePanel')?.addEventListener('click', openLanguageSettingsModal);
       byId('settingsApiTokensPanel')?.addEventListener('click', openApiTokensModal);
+      byId('settingsBlockedUsersPanel')?.addEventListener('click', openBlockedUsers);
+      byId('personalContactAction')?.addEventListener('click', changePersonalContact);
+      byId('chatPersonalBlockBtn')?.addEventListener('click', () => openPersonalContact(actions.getCurrentChat?.()?.private_user));
+      win.addEventListener('bananza:blocks-updated', () => {
+        if (!byId('blockedUsersModal')?.classList.contains('hidden')) loadBlockedUsers();
+        if (contactUser && !byId('personalContactModal')?.classList.contains('hidden')) openPersonalContact(contactUser);
+      });
+      byId('settingsPrivacyPanel')?.addEventListener('click', openPrivacyModal);
+      byId('privacySave')?.addEventListener('click', savePrivacy);
+      win.addEventListener('bananza:privacy-updated', e => { if (!byId('privacySettingsModal')?.classList.contains('hidden')) showPrivacyPreferences(e.detail); });
       byId('settingsDevicesPanel')?.addEventListener('click', openDevicesModal);
       byId('devicesRevokeOthersBtn')?.addEventListener('click', revokeOtherSessions);
       ['devicesSessionList', 'devicesApiTokenList'].forEach((id) => {
@@ -559,6 +657,8 @@
       openMobileFontSettingsModal,
       openApiTokensModal,
       openDevicesModal,
+      openPrivacyModal,
+      openPersonalContact, changePersonalContact, openBlockedUsers, syncContactAvailability,
       openWeatherSettingsModal,
       openMapSettingsModal,
       openNotificationSettingsModal,

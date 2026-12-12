@@ -34,6 +34,8 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     const { admin, bob } = scenario;
     const liveDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
     liveDb.prepare("UPDATE users SET ui_theme='pearl', ui_visual_mode='glass'").run();
+    liveDb.prepare("INSERT INTO user_privacy_settings(user_id,online_visibility,last_seen_visibility) VALUES(?,'nobody','contacts')").run(bob.user.id);
+    liveDb.prepare("UPDATE chat_members SET mute_until='forever',notification_cutoff_at='2026-12-06T12:00:00.000Z' WHERE user_id=?").run(bob.user.id);
     let initiativeRuleId;
     let telegramBotId;
     const telegramImageUpdateId = 987654;
@@ -116,6 +118,9 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
         INSERT INTO app_settings(key, value, updated_at) VALUES(?, ?, datetime('now'))
         ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
       `).run('voice_settings', JSON.stringify({ whisper_models_dir: modelsDir, vosk_model_path: modelsDir }));
+      const hiddenSource = liveDb.prepare('INSERT INTO messages(chat_id,user_id,text) VALUES(?,?,?)').run(scenario.groupChat.id, admin.user.id, 'Hidden backup fixture');
+      liveDb.prepare('INSERT INTO user_hidden_messages(user_id,message_id,chat_id) VALUES(?,?,?)').run(bob.user.id, hiddenSource.lastInsertRowid, scenario.groupChat.id);
+      liveDb.prepare('INSERT INTO user_blocks(user_id,blocked_user_id) VALUES(?,?)').run(bob.user.id, admin.user.id);
     } finally {
       liveDb.close();
     }
@@ -310,6 +315,10 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
       const appearance = restoredDb.prepare("SELECT ui_theme,ui_visual_mode FROM users WHERE ui_visual_mode='glass' LIMIT 1").get();
       assert.deepEqual(appearance, { ui_theme: 'pearl', ui_visual_mode: 'glass' });
       assert.ok(restoredDb.prepare('SELECT 1 FROM schema_migrations WHERE name=?').get('2026-10-04-glass-interface'));
+      assert.deepEqual(restoredDb.prepare('SELECT online_visibility,last_seen_visibility FROM user_privacy_settings WHERE user_id=?').get(bob.user.id), { online_visibility: 'nobody', last_seen_visibility: 'contacts' });
+      assert.equal(restoredDb.prepare('SELECT mute_until FROM chat_members WHERE user_id=? LIMIT 1').get(bob.user.id).mute_until, 'forever');
+      assert.equal(restoredDb.prepare('SELECT COUNT(*) AS n FROM user_hidden_messages WHERE user_id=?').get(bob.user.id).n, 1);
+      assert.ok(restoredDb.prepare('SELECT 1 FROM user_blocks WHERE user_id=? AND blocked_user_id=?').get(bob.user.id, admin.user.id));
       assert.equal(restoredDb.pragma('integrity_check', { simple: true }), 'ok');
     } finally {
       restoredDb.close();
@@ -348,6 +357,12 @@ test('restoring a backup made before group roles migrates owners and member perm
     const oldDb = new Database(path.join(extractDir, 'bananza.db'));
     try {
       oldDb.exec(`
+        ALTER TABLE chat_members DROP COLUMN mute_until;
+        ALTER TABLE chat_members DROP COLUMN notification_cutoff_at;
+        DROP TABLE user_privacy_settings;
+        DROP TABLE user_presence;
+        DROP TABLE user_blocks;
+        DROP TABLE user_hidden_messages;
         DROP INDEX IF EXISTS idx_chat_members_chat_role;
         ALTER TABLE chat_members DROP COLUMN role;
         ALTER TABLE chats DROP COLUMN members_can_edit_info;
@@ -391,6 +406,8 @@ test('restoring a backup made before group roles migrates owners and member perm
       const payload = {
         roles: db.prepare('SELECT user_id, role FROM chat_members WHERE chat_id=? ORDER BY user_id').all(${groupId}),
         perms: db.prepare('SELECT members_can_edit_info, members_can_add_members, members_can_pin FROM chats WHERE id=?').get(${groupId}),
+        muteColumns: db.prepare('PRAGMA table_info(chat_members)').all().filter(row => ['mute_until','notification_cutoff_at'].includes(row.name)).length,
+        privacyTables: db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('user_privacy_settings','user_presence','user_blocks','user_hidden_messages')").get().n,
         nonGroupRoles: db.prepare("SELECT DISTINCT cm.role FROM chat_members cm JOIN chats c ON c.id=cm.chat_id WHERE c.type!='group'").all().map((row) => row.role),
         recoveryAdmin: db.prepare('SELECT is_admin FROM users WHERE username=?').get('roles_restore_admin'),
         integrity: db.pragma('integrity_check', { simple: true }),
@@ -410,6 +427,8 @@ test('restoring a backup made before group roles migrates owners and member perm
     // Groups from old backups keep the old behavior: every member permission is on.
     assert.deepEqual(result.perms, { members_can_edit_info: 1, members_can_add_members: 1, members_can_pin: 1 });
     assert.deepEqual(result.nonGroupRoles, ['member']);
+    assert.equal(result.privacyTables, 4);
+    assert.equal(result.muteColumns, 2);
     assert.equal(result.recoveryAdmin.is_admin, 1);
     assert.equal(result.integrity, 'ok');
   } finally {

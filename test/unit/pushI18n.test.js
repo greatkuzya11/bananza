@@ -77,7 +77,8 @@ function createPushDb() {
     CREATE TABLE chat_members (
       chat_id INTEGER NOT NULL,
       user_id INTEGER NOT NULL,
-      notify_enabled INTEGER DEFAULT 1
+      notify_enabled INTEGER DEFAULT 1,
+      sounds_enabled INTEGER DEFAULT 1, mute_until TEXT, notification_cutoff_at TEXT
     );
     CREATE TABLE messages (
       id INTEGER PRIMARY KEY,

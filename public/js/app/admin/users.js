@@ -26,6 +26,7 @@
     const api = options.api;
     const openModal = typeof options.openModal === 'function' ? options.openModal : () => {};
     const getTopModal = typeof options.getTopModal === 'function' ? options.getTopModal : () => null;
+    const presenceText = options.presenceText || (id => getOnlineUsers().has(id) ? 'online' : 'offline');
     const getOnlineUsers = typeof options.getOnlineUsers === 'function' ? options.getOnlineUsers : () => new Set();
     const avatarHtml = typeof options.avatarHtml === 'function'
       ? options.avatarHtml
@@ -96,7 +97,7 @@
             <div class="name">${esc(u.display_name)} <span style="color:var(--text-secondary)">@${esc(u.username)}</span></div>
             <div class="meta">
               <div class="admin-user-status ${isOnline ? 'online' : 'offline'}">
-                <span class="status-dot"></span>${isOnline ? 'online' : 'offline'}
+                <span class="status-dot"></span>${esc(presenceText(u.id))}
               </div>
               <div class="admin-user-joined">Joined: ${new Date(u.created_at + 'Z').toLocaleDateString()}</div>
               <div class="admin-user-last">Last: ${u.last_activity ? formatDate(u.last_activity) + ' ' + formatTime(u.last_activity) : '\u2014'}</div>
@@ -218,7 +219,7 @@
         const isOnline = onlineUsers.has(uid);
         statusEl.classList.toggle('online', isOnline);
         statusEl.classList.toggle('offline', !isOnline);
-        statusEl.innerHTML = `<span class="status-dot"></span>${isOnline ? 'online' : 'offline'}`;
+        statusEl.innerHTML = `<span class="status-dot"></span>${esc(presenceText(uid))}`;
       });
     }
 

@@ -1148,4 +1148,12 @@ db.exec("CREATE INDEX IF NOT EXISTS idx_chat_members_chat_role ON chat_members(c
   })();
 })();
 
+for (const column of ['mute_until', 'notification_cutoff_at']) {
+  if (!db.prepare('PRAGMA table_info(chat_members)').all().some(row => row.name === column)) {
+    db.exec(`ALTER TABLE chat_members ADD COLUMN ${column} TEXT`);
+  }
+}
+require('./privacy').initPrivacySchema(db);
+require('./hiddenMessages').initHiddenMessagesSchema(db);
+
 module.exports = db;

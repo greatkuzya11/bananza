@@ -86,6 +86,7 @@
       pendingRecoveryChatIds.clear();
 
       recoverySyncPromise = (async () => {
+        await actions.syncHiddenMessages?.();
         await Promise.resolve(actions.loadChats?.({ silent: true })).catch(() => store?.getChats?.() || []);
 
         const activeChatId = Number(getCurrentChatId() || 0);

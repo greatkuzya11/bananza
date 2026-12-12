@@ -480,6 +480,10 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
       }
 
       try {
+        if (req.enforceCommunication && !req.enforceCommunication()) {
+          if (req.file?.path) fs.unlink(req.file.path, () => {});
+          return;
+        }
         const chatId = Number(req.params.chatId);
         const durationMs = Math.max(0, Math.round(Number(req.body.durationMs || 0)));
         const sampleRate = Math.max(8_000, Math.round(Number(req.body.sampleRate || 16_000)));

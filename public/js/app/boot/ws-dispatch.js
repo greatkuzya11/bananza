@@ -1,7 +1,6 @@
 (function () {
   const root = window.BananzaApp = window.BananzaApp || {};
   const bootRoot = root.boot = root.boot || {};
-
   function createRuntimeWsDispatch(scope = {}) {
     with (scope) {
       // WEBSOCKET
@@ -21,7 +20,7 @@
         },
         onStateChange: () => {
           syncCoreStateFromRuntime();
-          if (!websocketService.getSocket?.()) chatListControllers.activity.clear();
+          if (!websocketService.getSocket?.()) { chatListControllers.activity.clear(); chatListService.clearPresence?.(); }
         },
       });
       connectWS = (options = {}) => {
@@ -30,9 +29,13 @@
         syncCoreStateFromRuntime();
         return socket;
       };
-    
       async function handleWSMessage(msg) {
+        if (window.messageCache?.isHidden?.(msg.message?.id || msg.messageId || msg.message_id)) return;
+        if (msg.message && window.messageCache?.sanitizeMessage) msg = {...msg, message: window.messageCache.sanitizeMessage(msg.message)};
         switch (msg.type) {
+          case 'messages_hidden': {
+            await messageUpdates.applyHiddenMessages(msg); await loadChats(); break;
+          }
           case 'session_revoked': {
             logout({ notifyServer: false });
             break;
@@ -42,8 +45,8 @@
             const isMentionForMe = isMessageMentioningCurrentUser(msg.message);
             const isVisibleCurrentChat = isCurrentChatActivelyVisible(msg.message.chat_id);
             applyOwnReadStateToMessage(msg.message, msg.message.chat_id);
-            if (!isOwnIncomingMessage && !document.hidden) {
-              if (isMentionForMe && isMentionSoundEnabled()) {
+            if (!isOwnIncomingMessage && !document.hidden && !msg.suppress_alerts && !msg.suppress_sound) {
+              if (isMentionForMe && isMentionSoundEnabled(msg.message.chat_id)) {
                 playAppSound('mention');
               } else if (isChatIncomingSoundEnabled(msg.message.chat_id)) {
                 playAppSound(isVisibleCurrentChat ? 'incoming' : 'notification');
@@ -110,18 +113,18 @@
             }
             // Fallback notification for old/no-push browsers while this page is still running.
             if (
-              document.hidden &&
+              document.hidden && !msg.suppress_alerts && !msg.suppress_notifications &&
               msg.message.user_id !== currentUser.id &&
               'Notification' in window &&
               Notification.permission === 'granted' &&
-              notificationSettingsController.getSettings().push_enabled &&
+              notificationSettingsController.getSettings().push_enabled && isChatNotificationEnabled(msg.message.chat_id) &&
               ((isMentionForMe && notificationSettingsController.getSettings().notify_mentions !== false) ||
                 (notificationSettingsController.getSettings().notify_messages && isChatNotificationEnabled(msg.message.chat_id))) &&
               !notificationSettingsController.isPushDeviceSubscribed()
             ) {
               const title = isMentionForMe ? `${msg.message.display_name} \u0443\u043f\u043e\u043c\u044f\u043d\u0443\u043b(\u0430) \u0432\u0430\u0441` : msg.message.display_name;
               const body = msg.message.text || (msg.message.is_voice_note ? msg.message.transcription_text : '') || '\ud83d\udcce File';
-              new Notification(title, { body: body.substring(0, 100), icon: '/favicon.ico' });
+              new Notification(title, { body: body.substring(0, 100), icon: '/favicon.ico', silent: Boolean(msg.suppress_sound || !isChatIncomingSoundEnabled(msg.message.chat_id)) });
             }
             break;
           }
@@ -163,7 +166,16 @@
             applyPollUpdate(msg.chatId || msg.chat_id, msg.messageId || msg.message_id, msg.poll);
             break;
           }
+          case 'personal_blocks_updated': {
+            window.dispatchEvent(new CustomEvent('bananza:blocks-updated'));
+            break;
+          }
+          case 'privacy_updated': {
+            window.dispatchEvent(new CustomEvent('bananza:privacy-updated', { detail: msg.preferences }));
+            break;
+          }
           case 'online': {
+            chatListService.setPresenceSnapshot?.(msg.presence);
             chatListService.setOnlineUsers(msg.userIds);
             refreshChatListReferences();
             break;
@@ -178,6 +190,11 @@
               playAppSound('invite');
             }
             loadChats();
+            break;
+          }
+          case 'chat_preferences_updated': {
+            chatListStore.patchChat(msg.chatId, msg.preferences);
+            renderChatList(chatSearch.value);
             break;
           }
           case 'chat_list_updated': {
@@ -213,7 +230,7 @@
           case 'reaction': {
             updateReactionBar(msg.messageId, msg.reactions);
             if (
-              msg.action === 'added' &&
+              msg.action === 'added' && !msg.suppress_alerts && !msg.suppress_sound &&
               msg.targetUserId === currentUser.id &&
               msg.actorId !== currentUser.id &&
               !document.hidden &&
@@ -310,68 +327,52 @@
           }
         }
       }
-    
       function sendTyping(...args) { return composerTypingDragDropController?.sendTyping?.(...args); }
-    
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       // CHAT LIST
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       function scheduleMessageBackgroundSync(delayMs = 450) {
         return openChatController.scheduleMessageBackgroundSync(delayMs);
       }
-    
       function shouldBackgroundSyncMessages() {
         return openChatController.shouldBackgroundSyncMessages();
       }
-    
       async function syncChatMessagesInBackground(chat, { allowColdPrewarm = false } = {}) {
         return openChatController.syncChatMessagesInBackground(chat, { allowColdPrewarm });
       }
-    
       async function runMessageBackgroundSync() {
         return openChatController.runMessageBackgroundSync();
       }
-    
       function updateScrollBottomButton() {
         return scrollController.updateScrollBottomButton();
       }
-    
       function normalizeMemberLastReads(value) {
         return readReceiptController.normalizeMemberLastReads(value);
       }
-    
       function getChatMemberLastReads(chatId) {
         return readReceiptController.getChatMemberLastReads(chatId);
       }
-    
       function storeChatMemberLastReads(chatId, incomingReads, { replace = false } = {}) {
         return readReceiptController.storeChatMemberLastReads(chatId, incomingReads, { replace });
       }
-    
       function getChatReadReceiptThreshold(chatId) {
         return readReceiptController.getChatReadReceiptThreshold(chatId);
       }
-    
       function applyOwnReadStateToMessage(msg, chatId = msg?.chat_id || msg?.chatId || currentChatId) {
         return readReceiptController.applyOwnReadStateToMessage(msg, chatId);
       }
-    
       function applyOwnReadStateToMessages(chatId, messages = []) {
         return readReceiptController.applyOwnReadStateToMessages(chatId, messages);
       }
-    
 function updateVisibleOwnReadState(chatId = currentChatId) {
         return readReceiptController.updateVisibleOwnReadState(chatId);
       }
-    
       function updateLocalChatReadProgress(chatId, lastReadId) {
         return readReceiptController.updateLocalChatReadProgress(chatId, lastReadId);
       }
-    
       async function reconcileChatReadState(chatId, incomingReads, { replace = false, updateVisible = false } = {}) {
         return readReceiptController.reconcileChatReadState(chatId, incomingReads, { replace, updateVisible });
       }
-    
       function normalizePinEvent(raw = {}) {
         const id = Number(raw.id || raw.event_id || 0);
         const chatId = Number(raw.chat_id || raw.chatId || currentChatId || 0);
@@ -390,7 +391,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
           created_at: raw.created_at || raw.createdAt || new Date().toISOString(),
         };
       }
-    
       function normalizePinEvents(events = []) {
         const seen = new Set();
         return (Array.isArray(events) ? events : [])
@@ -401,26 +401,20 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
             return true;
           });
       }
-
       function normalizeSystemEvent(raw = {}) {
         const event = raw && typeof raw === 'object' ? raw : {};
         return messageStateController?.normalizeSystemEvent?.({ ...event, chatId: event.chat_id || event.chatId || currentChatId });
       }
-
       function normalizeSystemEvents(events = []) { return messageStateController?.normalizeSystemEvents?.(events) || []; }
-    
       function rememberDisplayedMessage(id) {
         return messageStateController?.rememberDisplayedMessage?.(id);
       }
-    
       function forgetDisplayedMessage(id) {
         return messageStateController?.forgetDisplayedMessage?.(id);
       }
-    
       function isMessageDisplayed(id) {
         return Boolean(messageStateController?.isMessageDisplayed?.(id));
       }
-    
       function revealActiveMobileChatRoute({ suppressHistoryPush = false, chatId = currentChatId } = {}) {
         if (!isMobileLayoutViewport() || !sidebar) return;
         cancelPendingSidebarReveal();
@@ -443,11 +437,9 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
         }
         beginMobileRouteTransition(transitionMs + 90);
       }
-    
       function isDeletedMessageRow(row) {
         return Boolean(row?.__messageData?.is_deleted);
       }
-    
       function isCurrentChatActivelyVisible(chatId = currentChatId) {
         const targetChatId = Number(chatId || currentChatId || 0);
         if (!targetChatId || Number(currentChatId || 0) !== targetChatId) return false;
@@ -457,16 +449,12 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
         if (chatArea.hasAttribute('inert') || chatArea.classList.contains('mobile-scene-hidden')) return false;
         return getResolvedMobileBaseScene() === 'chat';
       }
-    
-
       function renderAdminUserRow(u) {
         return adminUsersController.renderAdminUserRow(u);
       }
-    
       function refreshAdminUserStatuses() {
         return adminUsersController.refreshAdminUserStatuses();
       }
-    
       function refreshChatMemberStatuses() {
         if (chatInfoModal.classList.contains('hidden')) return;
         const list = $('#chatMemberList');
@@ -481,11 +469,10 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
           const status = profileStatusLabel(membersById.get(uid));
           statusEl.classList.toggle('online', isOnline);
           statusEl.classList.toggle('offline', !isOnline);
-          statusEl.innerHTML = `<span class="status-dot"></span><span class="admin-user-status-label">${isOnline ? 'online' : 'offline'}${status ? ` <span class="user-profile-status-inline">\u2022 ${esc(status)}</span>` : ''}</span>`;
+          statusEl.innerHTML = `<span class="status-dot"></span><span class="admin-user-status-label">${esc(chatListService.presenceText(uid))}${status ? ` <span class="user-profile-status-inline">\u2022 ${esc(status)}</span>` : ''}</span>`;
           item.querySelector('.user-profile-status-line')?.remove();
         });
       }
-    
       function refreshChatInfoStatus() {
         const el = $('#chatInfoStatus');
         if (!el) return;
@@ -514,7 +501,7 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
             const isOnline = onlineUsers.has(+humanItems[0].dataset.uid);
             el.classList.toggle('online', isOnline);
             el.classList.toggle('offline', !isOnline);
-            el.innerHTML = `<span class="status-dot"></span>${isOnline ? 'online' : 'offline'}`;
+            el.innerHTML = `<span class="status-dot"></span>${esc(chatListService.presenceText(+humanItems[0].dataset.uid))}`;
           } else if (botItems.length === 1 && items.length === 1) {
             // single bot participant
             el.classList.remove('online','offline');
@@ -525,28 +512,21 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
           }
         } else {
           el.classList.remove('online','offline');
-          el.innerHTML = `${onlineCount}/${total} online`;
+          el.innerHTML = `${onlineCount}/${total} ${t('visible online')}`;
         }
       }
-    
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       // CHAT SHELL AND COMPOSER DRAFTS
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       function normalizeComposerDraftChatId(...args) { return composerStateController.normalizeComposerDraftChatId(...args); }
-    
       function getComposerDraftStorageKey(...args) { return composerStateController.getComposerDraftStorageKey(...args); }
-    
       function persistComposerDrafts(...args) { return composerStateController.persistComposerDrafts(...args); }
-    
       function hydrateComposerDraftsForCurrentUser(...args) { return composerStateController.hydrateComposerDraftsForCurrentUser(...args); }
-    
       function saveComposerDraft(chatId = currentChatId) {
         if (!normalizeComposerDraftChatId(chatId) || composerStateController.editTo || !msgInput) return;
         composerStateController.saveComposerDraftValue(chatId, getComposerTextValue());
       }
-    
       function clearComposerDraft(chatId = currentChatId) { return composerStateController.clearComposerDraft(chatId); }
-    
       function restoreComposerDraft(chatId = currentChatId) {
         if (!normalizeComposerDraftChatId(chatId) || !msgInput) return;
         setComposerTextValue(composerStateController.getComposerDraft(chatId) || '');
@@ -555,7 +535,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
         window.BananzaVoiceHooks?.refreshComposerState?.();
         updateComposerAiOverrideState().catch(() => {});
       }
-    
       function updateChatStatus() {
         const chat = chats.find(c => c.id === currentChatId);
         if (!chat) return;
@@ -576,7 +555,7 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
           const status = profileStatusLabel(chat.private_user);
           chatStatus.classList.toggle('online', isOnline);
           chatStatus.classList.toggle('offline', !isOnline);
-          chatStatus.innerHTML = `<span class="chat-status-presence ${isOnline ? 'online' : 'offline'}">${isOnline ? 'online' : 'offline'}</span>${status ? ` <span class="user-profile-status-inline">\u2022 ${esc(status)}</span>` : ''}`;
+          chatStatus.innerHTML = `<span class="chat-status-presence ${isOnline ? 'online' : 'offline'}">${esc(chatListService.presenceText(chat.private_user.id))}</span>${status ? ` <span class="user-profile-status-inline">\u2022 ${esc(status)}</span>` : ''}`;
           chatStatus.style.color = '';
         } else {
           // Prefer counting only members of this chat if we have them cached
@@ -584,28 +563,15 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
           if (Array.isArray(members)) {
               const humanMembers = members.filter(m => !m.is_ai_bot);
               const total = humanMembers.length;
-              let onlineCount = 0;
-              for (const m of humanMembers) if (onlineUsers.has(m.id)) onlineCount++;
-            if (total <= 1) {
-              const isOnline = total === 1 && onlineUsers.has(humanMembers[0].id);
-              chatStatus.classList.toggle('online', isOnline);
-              chatStatus.classList.toggle('offline', !isOnline);
-              chatStatus.textContent = isOnline ? 'online' : 'offline';
-              chatStatus.style.color = isOnline ? 'var(--success)' : '';
-            } else {
-              chatStatus.classList.remove('online','offline');
-              if (onlineCount === total && total > 0) {
-                chatStatus.innerHTML = `<span class="admin-user-status online"><span class="status-dot"></span><span class="admin-user-status-label">\u0412\u0441\u0435 \u0432 \u0441\u0431\u043e\u0440\u0435</span></span>`;
-                chatStatus.style.color = '';
-              } else {
-                chatStatus.textContent = `${onlineCount}/${total} online`;
-                chatStatus.style.color = '';
-              }
-            }
+              const count = humanMembers.filter(m => onlineUsers.has(m.id)).length;
+              chatStatus.classList.remove('online', 'offline');
+              chatStatus.textContent = total === 1 ? chatListService.presenceText(humanMembers[0].id)
+                : `${count}/${total} ${t('visible online')}`;
+              chatStatus.style.color = '';
           } else {
             // Fallback: show global online count, then asynchronously prime the cache
             const onlineCount = [...onlineUsers].length;
-            chatStatus.textContent = `${onlineCount} online`;
+            chatStatus.textContent = t('Loading presence...');
             chatStatus.style.color = '';
             (async () => {
               try {
@@ -619,7 +585,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
           }
         }
       }
-    
       function applyBackgroundStyleToElement(el, style) {
         switch (style) {
           case 'cover':
@@ -636,7 +601,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
             el.style.backgroundSize = 'cover'; el.style.backgroundRepeat = 'no-repeat'; el.style.backgroundPosition = 'center center';
         }
       }
-    
       function applyChatBackground(chat) {
         const layer = document.getElementById('chatBackgroundLayer');
         const targetChatView = chatView || document.getElementById('chatView');
@@ -653,91 +617,70 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
         layer.style.backgroundImage = `url(${chat.background_url})`;
         applyBackgroundStyleToElement(layer, chat.background_style || 'cover');
       }
-    
       function resolveMediaPlaybackChatId(message = {}) {
         return mediaPlaybackController.resolveMediaPlaybackChatId(message);
       }
-    
       function resolveMediaPlaybackKey(message = {}, role = '') {
         return mediaPlaybackController.resolveMediaPlaybackKey(message, role);
       }
-    
       function normalizeMediaPlaybackCompletedEntries(source = null) {
         return mediaPlaybackController.normalizeMediaPlaybackCompletedEntries(source);
       }
-    
       function getMediaPlaybackCompletedBucket(chatId, { create = false } = {}) {
         return mediaPlaybackController.getMediaPlaybackCompletedBucket(chatId, { create });
       }
-    
       function applyMediaPlaybackCompletedMeta(chatId, source = null) {
         return mediaPlaybackController.applyMediaPlaybackCompletedMeta(chatId, source);
       }
-    
       function exportMediaPlaybackCompletedMeta(chatId) {
         return mediaPlaybackController.exportMediaPlaybackCompletedMeta(chatId);
       }
-    
       function primeMediaPlaybackCompletedCache(chatId, meta = null) {
         return mediaPlaybackController.primeMediaPlaybackCompletedCache(chatId, meta);
       }
-    
       function isMediaPlaybackCompleted(message = {}, role = '') {
         return mediaPlaybackController.isMediaPlaybackCompleted(message, role);
       }
-    
       function setMediaPlaybackCompleted(message = {}, role = '', completed) {
         return mediaPlaybackController.setMediaPlaybackCompleted(message, role, completed);
       }
-    
       function isMediaPlaybackNearEnd(mediaEl, epsilon = 0.08) {
         return mediaPlaybackController.isMediaPlaybackNearEnd(mediaEl, epsilon);
       }
-    
       function getMediaPlaybackBucket(chatId, { create = false } = {}) {
         return mediaPlaybackController.getMediaPlaybackBucket(chatId, { create });
       }
-    
       function readMediaPlaybackState(message = {}, role = '') {
         return mediaPlaybackController.readMediaPlaybackState(message, role);
       }
-    
       function writeMediaPlaybackState(message = {}, role = '', snapshot = null) {
         return mediaPlaybackController.writeMediaPlaybackState(message, role, snapshot);
       }
-    
       function clearMediaPlaybackState(message = {}, role = '') {
         return mediaPlaybackController.clearMediaPlaybackState(message, role);
       }
-    
       function captureBoundMediaPlaybackState(mediaEl) {
         return mediaPlaybackController.captureBoundMediaPlaybackState(mediaEl);
       }
-    
       function bindMediaPlaybackState(mediaEl, message = {}, role = '') {
         return mediaPlaybackController.bindMediaPlaybackState(mediaEl, message, role);
       }
-    
       function pauseCurrentChatMediaPlayback() {
         return mediaPlaybackController.pauseCurrentChatMediaPlayback();
       }
-    
       function getMediaNoteFallbackLabel(msg, { voiceLabel = '\u0413\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0435 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435', videoLabel = '\u0412\u0438\u0434\u0435\u043e-\u0437\u0430\u043c\u0435\u0442\u043a\u0430' } = {}) {
         if (!msg?.is_voice_note) return '';
         return msg?.is_video_note ? videoLabel : voiceLabel;
       }
-    
       function suppressScrollBottomFollowupClick(ms = 520) {
         scrollBottomFollowupClickSuppressUntil = Math.max(scrollBottomFollowupClickSuppressUntil, Date.now() + ms);
       }
-    
       function activateScrollBottomButton() {
         if (!scrollBottomBtn) return false;
         scrollBottomBtn.blur();
         scrollToBottom(false, true);
         return true;
       }
-    
       function shouldPreserveKeyboardForScrollBottomGesture(e) {
         if (!scrollBottomBtn || !isMobileLayoutViewport()) return false;
         if (!isMobileComposerKeyboardOpen()) return false;
@@ -747,70 +690,44 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
         }
         return true;
       }
-    
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       function getReplySnapshot(...args) { return composerReplyEditController?.getReplySnapshot?.(...args) || null; }
-    
       // COMPOSER SEND
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       async function saveEditedMessage(...args) { return composerSendController?.saveEditedMessage?.(...args); }
-    
       async function sendMessage(...args) { return composerSendController?.sendMessage?.(...args); }
-    
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       // FILE UPLOAD
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       async function uploadFiles(...args) { return composerFilesController?.uploadFiles?.(...args); }
-    
       function renderPendingFiles(...args) { return composerFilesController?.renderPendingFiles?.(...args); }
-    
       function clearPendingFile(...args) { return composerFilesController?.clearPendingFile?.(...args); }
-    
       function hideAttachMenu(...args) { return composerFilesController?.hideAttachMenu?.(...args); }
-    
       // REPLY
       // \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550
       function getReplyPreviewText(...args) { return composerReplyEditController?.getReplyPreviewText?.(...args) || 'Attachment'; }
-    
       function getReplyQuoteText(...args) { return composerReplyEditController?.getReplyQuoteText?.(...args) || 'Attachment'; }
-    
       function canEditMessage(...args) { return Boolean(composerReplyEditController?.canEditMessage?.(...args)); }
-    
       function canForwardMessage(...args) { return Boolean(composerReplyEditController?.canForwardMessage?.(...args)); }
-    
       function canSaveMessageToNotes(...args) { return Boolean(composerReplyEditController?.canSaveMessageToNotes?.(...args)); }
-    
       function getEditableText(...args) { return composerReplyEditController?.getEditableText?.(...args) || ''; }
-    
       function getSelectedMessageFragment(...args) { return composerReplyEditController?.getSelectedMessageFragment?.(...args) || ''; }
-    
       function isSelectableMessageTextTarget(...args) { return Boolean(composerReplyEditController?.isSelectableMessageTextTarget?.(...args)); }
-    
       function getMessageCopyTextData(...args) { return composerReplyEditController?.getMessageCopyTextData?.(...args) || { text: '', hasMeaningfulContent: false }; }
-    
       function getMessageCopyText(...args) { return composerReplyEditController?.getMessageCopyText?.(...args) || ''; }
-    
       async function copyMessageFromRow(...args) { return composerReplyEditController?.copyMessageFromRow?.(...args); }
-    
       function setReplyFromRow(...args) { return composerReplyEditController?.setReplyFromRow?.(...args); }
-    
       function setReply(...args) { return composerReplyEditController?.setReply?.(...args); }
-    
       function clearReply(...args) { return composerReplyEditController?.clearReply?.(...args); }
-    
       function setEditFromRow(...args) { return composerReplyEditController?.setEditFromRow?.(...args); }
-    
       function clearEdit(...args) { return composerReplyEditController?.clearEdit?.(...args); }
-    
       function setupMessageSwipeGestures(...args) { return composerReplyEditController?.setupMessageSwipeGestures?.(...args); }
-    
       // INTERACTIONS
       function getReactionPickerMsgId() { return reactionController?.getReactionPickerMsgId?.() || null; }
       function getReactionPickerKeepKeyboard() { return Boolean(reactionController?.getReactionPickerKeepKeyboard?.()); }
       function getActiveMessageActionsRow() { return floatingMessageActionsController?.getActiveMessageActionsRow?.() || null; }
       function getActiveMessageActionsEl() { return floatingMessageActionsController?.getActiveMessageActionsEl?.() || null; }
       function getFloatingMessageActionsState() { return floatingMessageActionsController?.getFloatingMessageActionsState?.() || null; }
-    
       function isSearchPanelOpen() { return Boolean(searchController?.isSearchPanelOpen?.()); }
       function clearSearchResults() { return searchController?.clearSearchResults?.(); }
       function updateSearchTriggerState(active) { return searchController?.updateSearchTriggerState?.(active); }
@@ -839,7 +756,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       async function animateSearchResultChatSwitch(targetChatId) { return searchController?.animateSearchResultChatSwitch?.(targetChatId); }
       function formatSearchResultTimestamp(value) { return searchController?.formatSearchResultTimestamp?.(value) || ''; }
       function suppressSearchPanelFollowupClick(ms) { return searchController?.suppressSearchPanelFollowupClick?.(ms); }
-    
       function isFloatingSurfaceVisible(el) { return floatingMessageActionsController?.isFloatingSurfaceVisible?.(el) ?? Boolean(el && !el.classList.contains('hidden')); }
       function getFloatingViewportRect() { return floatingMessageActionsController?.getFloatingViewportRect?.() || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight, right: window.innerWidth, bottom: window.innerHeight }; }
       function clamp(value, min, max) { return floatingMessageActionsController?.clamp?.(value, min, max) ?? Math.max(min, Math.min(value, max)); }
@@ -865,7 +781,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       function hideActiveMessageActions() { return floatingMessageActionsController?.hideActiveMessageActions?.(); }
       function hideFloatingMessageActions(options = {}) { return floatingMessageActionsController?.hideFloatingMessageActions?.(options); }
       function showMessageActions(row, options = {}) { return Boolean(floatingMessageActionsController?.showMessageActions?.(row, options)); }
-    
       function renderReactions(reactions) { return reactionController?.renderReactions?.(reactions) || ''; }
       function updateReactionBar(msgId, reactions) { return reactionController?.updateReactionBar?.(msgId, reactions); }
       function renderQuickReactionButtonsHtml(options = {}) { return reactionController?.renderQuickReactionButtonsHtml?.(options) || ''; }
@@ -874,7 +789,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       function hideReactionPicker(options = {}) { return reactionController?.hideReactionPicker?.(options); }
       function hideReactionUi(options = {}) { return reactionController?.hideReactionUi?.(options); }
       async function toggleReaction(msgId, emoji, options = {}) { return reactionController?.toggleReaction?.(msgId, emoji, options); }
-    
       function openMediaViewer(src, type = 'image', options = {}) { return mediaViewerController?.openMediaViewer?.(src, type, options); }
       function openImageViewer(src, options = {}) { return mediaViewerController?.openImageViewer?.(src, options); }
       function closeMediaViewer() { return mediaViewerController?.closeMediaViewer?.(); }
@@ -882,7 +796,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       function updateGalleryArrows() { return mediaViewerController?.updateGalleryArrows?.(); }
       async function galleryNav(dir) { return mediaViewerController?.galleryNav?.(dir); }
       function suppressMediaViewerFollowupClick(ms) { return mediaViewerController?.suppressMediaViewerFollowupClick?.(ms); }
-    
       function clearChatContextLongPress() { return contextMenusController?.clearChatContextLongPress?.(); }
       function clearMediaContextLongPress() { return contextMenusController?.clearMediaContextLongPress?.(); }
       function getMessageMediaContextTarget(target) { return contextMenusController?.getMessageMediaContextTarget?.(target) || null; }
@@ -906,7 +819,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       function showChatContextMenuForRow(row, options = {}) { return contextMenusController?.showChatContextMenuForRow?.(row, options); }
       async function updateChatContextPreference(chatId, changes) { return contextMenusController?.updateChatContextPreference?.(chatId, changes); }
       async function handleChatContextMenuAction(action, chatId) { return contextMenusController?.handleChatContextMenuAction?.(action, chatId); }
-    
       function setForwardMessageStatus(message = '', type = '') { return forwardingController?.setForwardMessageStatus?.(message, type); }
       function resetForwardMessageModal() { return forwardingController?.resetForwardMessageModal?.(); }
       function closeForwardMessageModal(options = {}) { return forwardingController?.closeForwardMessageModal?.(options); }
@@ -914,8 +826,6 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       function openForwardMessageModal(message) { return forwardingController?.openForwardMessageModal?.(message); }
       async function forwardMessageToChat(targetChatId) { return forwardingController?.forwardMessageToChat?.(targetChatId); }
       async function saveMessageToNotes(message, button = null) { return forwardingController?.saveMessageToNotes?.(message, button); }
-    
-
       return {
         handleWSMessage, sendTyping, scheduleMessageBackgroundSync, shouldBackgroundSyncMessages, syncChatMessagesInBackground, runMessageBackgroundSync, updateScrollBottomButton, normalizeMemberLastReads,
         getChatMemberLastReads, storeChatMemberLastReads, getChatReadReceiptThreshold, applyOwnReadStateToMessage, applyOwnReadStateToMessages, updateLocalChatReadProgress, reconcileChatReadState, normalizePinEvent,
@@ -944,6 +854,5 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       };
     }
   }
-
   bootRoot.wsDispatch = { createRuntimeWsDispatch };
 })();

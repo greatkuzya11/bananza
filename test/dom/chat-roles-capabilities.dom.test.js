@@ -11,6 +11,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 // Loads the real ui-runtime adapter with only the state the role checks read.
 function createUiRuntime({ currentUser, chats = [], currentChatId = 0, pins = {} } = {}) {
   const dom = createAppDom();
+  loadBrowserScript(dom, 'public/js/app/chat-list/presence.js');
   loadBrowserScript(dom, 'public/js/app/shell/ui-runtime.js');
   const byId = new Map(chats.map((chat) => [Number(chat.id), chat]));
   const chatPinsByChat = new Map(Object.entries(pins).map(([chatId, list]) => [Number(chatId), list]));

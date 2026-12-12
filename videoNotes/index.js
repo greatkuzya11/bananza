@@ -190,6 +190,10 @@ function createVideoNoteFeature({
       }
 
       try {
+        if (req.enforceCommunication && !req.enforceCommunication()) {
+          cleanupUploadedFiles(req.files || {});
+          return;
+        }
         const chatId = Number(req.params.chatId);
         const durationMs = Math.max(0, Math.min(
           settings.video_note_max_duration_ms,

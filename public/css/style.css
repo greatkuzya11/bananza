@@ -2436,7 +2436,7 @@ html[data-modal-animation="none"] .scroll-date-indicator {
   pointer-events: none;
   transform: translateY(6px) scale(.96);
 }
-.msg-copy-btn, .msg-reply-btn, .msg-edit-btn, .msg-context-convert-btn, .msg-save-note-btn, .msg-forward-btn, .msg-pin-btn, .msg-react-btn {
+.msg-hide-btn, .msg-select-btn, .msg-copy-btn, .msg-reply-btn, .msg-edit-btn, .msg-context-convert-btn, .msg-save-note-btn, .msg-forward-btn, .msg-pin-btn, .msg-react-btn {
   width: 28px;
   height: 28px;
   display: inline-flex;
@@ -10723,8 +10723,8 @@ html[data-visual-mode="glass"] .messages.has-bg {
   --glass-message-own: color-mix(in srgb, color-mix(in srgb, var(--bg-own-msg) 50%, var(--bg-dark)) 78%, transparent);
 }
 html[data-color-scheme="dark"][data-visual-mode="glass"] .messages.has-bg {
-  --glass-message-other: color-mix(in srgb, var(--bg-other-msg) 62%, transparent);
-  --glass-message-own: color-mix(in srgb, color-mix(in srgb, var(--bg-own-msg) 50%, #000) 62%, transparent);
+  --glass-message-other: color-mix(in srgb, var(--bg-other-msg) 78%, transparent);
+  --glass-message-own: color-mix(in srgb, color-mix(in srgb, var(--bg-own-msg) 50%, #000) 78%, transparent);
   --text-primary: #f1f5f9; --text-time: #eaf0f6;
   color: var(--text-primary);
 }
@@ -11356,3 +11356,9 @@ html[data-visual-mode="glass"] #sidebar:has(.chat-selection-actions) {
 }
 #chatList .chat-item { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #chatList .chat-item img { -webkit-user-drag: none; }
+
+.message-selection-panel { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; z-index:2; background:var(--bg-secondary); }
+.message-selection-panel.hidden { display:none; }
+.message-selection-panel .btn { width:auto; padding:6px 10px; }
+.message-selected .msg-bubble { outline:2px solid var(--accent); outline-offset:2px; }
+.msg-reply-hidden { opacity:.7; font-size:12px; padding:4px 0; }
