@@ -7,6 +7,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node scripts/run-node-tests.js",
+    "build:billiards": "npm --prefix billiards/source run build",
     "test:all": "npm test && npm run test:e2e",
     "test:coverage": "c8 --config .c8rc.json node scripts/run-node-tests.js",
     "test:e2e": "playwright test",

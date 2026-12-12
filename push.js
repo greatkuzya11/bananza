@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   notify_mentions: true,
 };
 const TYPE_FLAGS = {
+  billiards: 'notify_messages',
   messages: 'notify_messages',
   chat_invites: 'notify_chat_invites',
   calls: 'notify_calls',
@@ -23,6 +24,7 @@ const TYPE_FLAGS = {
   mentions: 'notify_mentions',
 };
 const SOUND_TYPE_FLAGS = {
+  billiards: 'play_notifications',
   messages: 'play_notifications',
   chat_invites: 'play_invites',
   reactions: 'play_reactions',
@@ -33,6 +35,17 @@ const MAX_BODY_LENGTH = 120;
 const PUSH_LANGUAGES = new Set(['ru', 'en']);
 const PUSH_TEXT = {
   ru: {
+    billiards: '🎱 Бильярд',
+    pool_invited: '{name} приглашает сыграть в бильярд',
+    pool_accepted: '{name} принимает приглашение',
+    pool_declined: '{name} отклоняет приглашение',
+    pool_expired: 'Время приглашения истекло',
+    pool_cancelled: 'Приглашение отменено',
+    pool_busy: 'Собеседник сейчас играет в бильярд',
+    pool_turn: 'Ваш ход',
+    pool_finished: 'Партия завершена',
+    pool_ended: '{name} завершает партию без результата',
+    pool_unavailable: 'Партия больше недоступна',
     voiceMessage: 'Голосовое сообщение',
     photo: 'Фото',
     video: 'Видео',
@@ -55,6 +68,17 @@ const PUSH_TEXT = {
     testWorks: 'Тестовое уведомление работает',
   },
   en: {
+    billiards: '🎱 Pool',
+    pool_invited: '{name} invites you to play pool',
+    pool_accepted: '{name} accepted your invitation',
+    pool_declined: '{name} declined your invitation',
+    pool_expired: 'Invitation expired',
+    pool_cancelled: 'Invitation cancelled',
+    pool_busy: 'Opponent is busy',
+    pool_turn: 'Your turn',
+    pool_finished: 'Game finished',
+    pool_ended: '{name} ended the game without a result',
+    pool_unavailable: 'Game unavailable',
     voiceMessage: 'Voice message',
     photo: 'Photo',
     video: 'Video',
@@ -465,6 +489,16 @@ function createPushFeature({ app, db, auth, rateLimit, isBlocked = () => false, 
     });
   }
 
+  function notifyBilliards(userId, {event, chatId, actorId, name, gameId}) {
+    const language = getUserLanguage(userId);
+    queueUserNotification(userId, 'billiards', {
+      type:'billiards', event, chatId, actorId, gameId,
+      title: pushText(language,'billiards'),
+      body: pushText(language,'pool_'+event,{name}),
+      tag:'billiards:'+gameId, url:currentChatUrl(chatId),
+    }, {chatId,actorId});
+  }
+
   function notifyCallInvite(userId, { call, chat, actorName } = {}) {
     const chatId = Number(call?.chat_id || call?.chatId || chat?.id || 0);
     if (!userId || !chatId) return;
@@ -608,6 +642,7 @@ function createPushFeature({ app, db, auth, rateLimit, isBlocked = () => false, 
     notifyMessageCreated,
     notifyChatInvite,
     notifyCallInvite,
+    notifyBilliards,
     notifyReaction,
     notifyPinCreated,
     sendUserNotification,

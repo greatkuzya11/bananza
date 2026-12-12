@@ -10977,6 +10977,7 @@ html[data-visual-mode="glass"] :is(.icon-btn, .modal-close) .ui-glyph { width: 2
 .ui-glyph[data-icon="copy"] { --ui-icon: url("/vendor/lucide/copy.svg"); }
 .ui-glyph[data-icon="download"] { --ui-icon: url("/vendor/lucide/download.svg"); }
 .ui-glyph[data-icon="ellipsis"] { --ui-icon: url("/vendor/lucide/ellipsis.svg"); }
+.ui-glyph[data-icon="pool"] { --ui-icon: url("/icons/pool.svg"); }
 .ui-glyph[data-icon="wrench"] { --ui-icon: url("/vendor/lucide/wrench.svg"); }
 .ui-glyph[data-icon="expand"] { --ui-icon: url("/vendor/lucide/expand.svg"); }
 .ui-glyph[data-icon="external-link"] { --ui-icon: url("/vendor/lucide/external-link.svg"); }
@@ -11362,3 +11363,60 @@ html[data-visual-mode="glass"] #sidebar:has(.chat-selection-actions) {
 .message-selection-panel .btn { width:auto; padding:6px 10px; }
 .message-selected .msg-bubble { outline:2px solid var(--accent); outline-offset:2px; }
 .msg-reply-hidden { opacity:.7; font-size:12px; padding:4px 0; }
+
+/* The game has its own layer. Do not mix its lifetime with message pins. */
+.pool-screen { position:fixed; inset:0; z-index:20000; background:#0d2928; overflow:hidden; }
+.pool-loading { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:#184640; border:1px solid #5b807d; color:#fff; font:inherit; border-radius:14px; padding:14px; }
+.pool-frame { display:block; width:100%; height:100%; border:0; }
+#poolBar { flex:none; position:relative; display:flex; align-items:center; gap:10px; padding:6px 12px; background:var(--bg-sidebar); border-bottom:1px solid var(--border-light); color:var(--text-primary); }
+#poolBar.hidden,.pool-screen.hidden { display:none; }
+.pool-copy { flex:1; min-width:0; border-left:3px solid #22b790; padding-left:10px; font-size:13px; }
+.pool-copy>* { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pool-copy span { color:var(--text-secondary); font-size:12px; }
+#poolBar .pool-icon { font-size:23px; }
+.chat-item-state-indicator.pool-icon { position:relative; font-size:16px; }
+html[data-visual-mode="glass"] .chat-item-state-indicator .ui-glyph[data-icon="pool"] { width:18px; height:18px; flex-basis:18px; }
+.pool-icon[data-pool-status="incoming"]::after {
+  content:""; position:absolute; top:-2px; right:-2px; width:6px; height:6px;
+  border-radius:50%; background:#26d9a8; box-shadow:0 0 0 1px var(--bg-sidebar);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .pool-icon[data-pool-status="incoming"] { animation:poolInvitePulse 1.4s ease-in-out infinite; }
+}
+@keyframes poolInvitePulse { 50% { opacity:.38; } }
+html[data-visual-mode="glass"] .pool-caption .ui-glyph { color:inherit; }
+.pool-caption strong { flex:1; }
+.pool-invites { position:fixed; z-index:21000; top:max(12px,env(safe-area-inset-top)); right:12px; display:grid; gap:10px; max-height:80dvh; overflow:auto; max-width:calc(100vw - 24px); }
+.pool-invites:empty { display:none; }
+.pool-card { display:grid; gap:10px; padding:18px; width:min(340px,calc(100vw - 24px)); border:1px solid #527f76; border-radius:18px; background:linear-gradient(130deg,#184640,#102629); color:#f4fff8; box-shadow:0 10px 40px #0006; overflow-wrap:anywhere; }
+.pool-caption { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.pool-dismiss { flex:none; color:inherit; border:0; border-radius:50%; width:32px; height:32px; cursor:pointer; font:22px/1 sans-serif; background:#fff1; }
+.pool-timer { font-variant-numeric:tabular-nums; }
+.pool-card>span { font-size:13px; color:#b5dacf; }
+.pool-choices { display:flex; gap:8px; }
+#poolBar .btn,.pool-choices .btn { width:auto; margin:0; padding:9px 14px; border-radius:10px; white-space:nowrap; font-size:14px; }
+#poolBar .btn { flex:none; }
+#poolBar .pool-resume {
+  position:relative; flex:none; display:inline-flex; align-items:center; gap:7px;
+  min-height:34px; padding:0 14px; border-radius:999px;
+  color:#76ebc7; background:rgba(34,183,144,.14); border:1px solid rgba(34,183,144,.4);
+  font-size:13px; font-weight:600; line-height:1.2;
+}
+html[data-color-scheme="light"] #poolBar .pool-resume {
+  color:#00634e; background:rgba(34,183,144,.1); border-color:rgba(0,116,88,.28);
+}
+#poolBar .pool-resume::before {
+  content:""; width:9px; height:11px; background:currentColor;
+  clip-path:polygon(0 0,100% 50%,0 100%);
+}
+/* Keep a 44px touch target inside the chat bar. */
+#poolBar .pool-resume::after { content:""; position:absolute; inset:-6px 0; }
+#poolBar .pool-resume:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+@media (hover:hover) {
+  #poolBar button.pool-resume:hover { background:rgba(34,183,144,.23); border-color:currentColor; }
+}
+#poolBar button.pool-resume:active { background:rgba(34,183,144,.32); }
+.pool-choices .btn { flex:1; }
+.pool-card .btn-secondary,#poolBar .btn-secondary { background:var(--bg-input); color:var(--text-primary); border:1px solid var(--border-light); cursor:pointer; }
+.pool-card .btn-primary { background:#ffd052; color:#312400; }
+.pool-special { padding:10px; border:1px solid #508079; color:#fff; background:#17343a; border-radius:9px; font:inherit; }

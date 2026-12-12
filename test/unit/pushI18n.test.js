@@ -169,6 +169,14 @@ test('message push payload is localized per recipient and keeps routing ids', as
       assert.equal(payload.title, 'Team');
       assert.equal(payload.url, '/?chatId=10');
     }
+    captured.length=0;
+    db.prepare('UPDATE chat_members SET notify_enabled=0 WHERE chat_id=10 AND user_id=2').run();
+    for(const uid of [2,3])pushFeature.notifyBilliards(uid,{event:'invited',chatId:10,actorId:1,name:'Alice',gameId:'pool-1'});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(captured.length,1);
+    assert.equal(captured[0].payload.body,'Alice invites you to play pool');
+    assert.equal(captured[0].payload.notification_type,'billiards');
+    assert.equal(captured[0].payload.gameId,'pool-1');
   } finally {
     webpush.sendNotification = originalSendNotification;
     db.close();

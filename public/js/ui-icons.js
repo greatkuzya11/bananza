@@ -3,7 +3,7 @@
   'use strict';
   const byId = {
     settingsBtn: 'settings', newChatBtn: 'pencil', chatSearchToggle: 'search', searchBtn: 'search',
-    chatSearchClear: 'x', backBtn: 'arrow-left', chatShotBtn: 'camera', chatSettingsActionBtn: 'wrench',
+    chatSearchClear: 'x', backBtn: 'arrow-left', chatShotBtn: 'camera', poolAction: 'pool', chatSettingsActionBtn: 'wrench',
     chatFoldersBtn: 'folder', chatHeaderActionsToggle: 'ellipsis', chatInfoBtn: 'settings', attachBtn: 'paperclip', sendBtn: 'send',
     pollBtn: 'bar-chart-3', emojiBtn: 'smile', scrollBottomBtn: 'chevron-down', searchClose: 'x',
     composerContextConvertBtn: 'banana',
@@ -46,7 +46,7 @@
     '\u2191': 'arrow-up', '\u2193': 'arrow-down', '\u2796': 'minus',
     '\u29c9': 'copy', '\u2705': 'check', '\u274c': 'x', '\u26a0': 'info',
   };
-  const selector = 'button, .settings-toggle-item > span:first-child, .attach-menu-icon, .chat-context-menu-icon, .media-context-menu-icon, .chat-back-btn-icon, .chat-folder-picker-emoji, .pinned-bar-icon, .sidebar-header h2, .login-body .logo h1, .empty-icon';
+  const selector = 'button, .settings-toggle-item > span:first-child, .attach-menu-icon, .chat-context-menu-icon, .media-context-menu-icon, .chat-back-btn-icon, .chat-folder-picker-emoji, .pinned-bar-icon, .pool-icon, .sidebar-header h2, .login-body .logo h1, .empty-icon';
   const excluded = '.emoji-picker, .reaction-emoji-popover, .msg-reactions, [data-reaction], [data-emoji], .document-editor, .msg-text';
 
   function glyph(name) {
@@ -58,7 +58,7 @@
   }
   function decorate(el) {
     if (el.closest(excluded) || el.querySelector(':scope > .ui-glyph, :scope > svg')) return;
-    const fixed = byId[el.id] || (el.classList.contains('modal-close') ? 'x' : null);
+    const fixed = byId[el.id] || (el.classList.contains('pool-icon') ? 'pool' : null) || (el.classList.contains('modal-close') ? 'x' : null);
     if (fixed) {
       if (el.classList.contains('modal-close') && !el.hasAttribute('aria-label')) {
         el.setAttribute('data-i18n-aria-label', 'Close');

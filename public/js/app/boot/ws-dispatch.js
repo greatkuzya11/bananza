@@ -9,6 +9,7 @@
         getToken: () => token || authService.getToken?.() || localStorage.getItem('token'),
         handleMessage: (payload) => handleWSMessage(payload),
         onOpen: () => {
+          window.BananzaBilliards?.sync();
           if (chatListStore.isInitialChatLoadFinished()) scheduleRecoverySync('ws-open');
         },
         onBlocked: async () => {
@@ -44,6 +45,7 @@
             const isOwnIncomingMessage = msg.message.user_id === currentUser.id;
             const isMentionForMe = isMessageMentioningCurrentUser(msg.message);
             const isVisibleCurrentChat = isCurrentChatActivelyVisible(msg.message.chat_id);
+            const behindTable = window.BananzaBilliards?.covers(msg.message.chat_id);
             applyOwnReadStateToMessage(msg.message, msg.message.chat_id);
             if (!isOwnIncomingMessage && !document.hidden && !msg.suppress_alerts && !msg.suppress_sound) {
               if (isMentionForMe && isMentionSoundEnabled(msg.message.chat_id)) {
@@ -74,6 +76,10 @@
               chatListService.incrementUnread(msg.message.chat_id, msg.message.id);
             }
             // Only render if we're in the relevant chat
+            if (behindTable) window.BananzaBilliards.unread();
+            if (behindTable && !isMessageDisplayed(msg.message.id)) {
+              appendMessage(msg.message, {mediaAutoScrollToBottom:false});
+            }
             if (isVisibleCurrentChat && !isMessageDisplayed(msg.message.id)) {
               const wasNearBottom = isNearBottom();
               const isAiBotResponse = msg.message.ai_generated || msg.message.ai_bot_id;
@@ -248,6 +254,9 @@
             window.BananzaVideoNoteAdminHooks?.handleWSMessage?.(msg);
             break;
           }
+          case 'billiards_update':
+            window.BananzaBilliards?.update(msg);
+            break;
           case 'call_invite':
           case 'call_updated':
           case 'call_participant_updated':
@@ -322,6 +331,7 @@
             break;
           }
           case 'chat_removed': {
+            window.BananzaBilliards?.removed(msg.chatId);
             await removeChatLocally(msg.chatId, { clearCache: true });
             break;
           }
@@ -443,6 +453,7 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
       function isCurrentChatActivelyVisible(chatId = currentChatId) {
         const targetChatId = Number(chatId || currentChatId || 0);
         if (!targetChatId || Number(currentChatId || 0) !== targetChatId) return false;
+        if (window.BananzaBilliards?.covers(targetChatId)) return false;
         if (!(chatView instanceof HTMLElement) || chatView.classList.contains('hidden')) return false;
         if (!isMobileLayoutViewport()) return true;
         if (!(chatArea instanceof HTMLElement)) return true;

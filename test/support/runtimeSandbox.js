@@ -41,6 +41,7 @@ const ROOT_FILES = [
 const ROOT_DIRS = [
   'ai',
   'calls',
+  'billiards',
   'public',
   'telegramTranscription',
   'videoNotes',
@@ -59,7 +60,8 @@ function runId(prefix = 'sandbox') {
 function shouldSkipRelative(relativePath) {
   const normalized = relativePath.replace(/\\/g, '/');
   return (
-    normalized.startsWith('voice/models/')
+    normalized.startsWith('billiards/source')
+    || normalized.startsWith('voice/models/')
     || normalized.startsWith('test/')
     || normalized.startsWith('.git/')
     || normalized.startsWith('node_modules/')

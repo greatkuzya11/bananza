@@ -80,6 +80,8 @@ test('db startup migrates legacy document_assets rows into file-backed assets', 
     writeSchemaStub(appDir, path.join('voice', 'schema.js'), 'initVoiceSchema');
     writeSchemaStub(appDir, path.join('videoNotes', 'schema.js'), 'initVideoNoteSchema');
     writeSchemaStub(appDir, path.join('calls', 'schema.js'), 'initCallSchema');
+    fs.mkdirSync(path.join(appDir, 'billiards'), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, 'billiards', 'schema.js'), path.join(appDir, 'billiards', 'schema.js'));
     writeSchemaStub(appDir, path.join('ai', 'schema.js'), 'initAiSchema');
     writeSchemaStub(appDir, path.join('telegramTranscription', 'schema.js'), 'initTelegramTranscriptionSchema');
     seedLegacyDocumentAssetsDatabase(path.join(appDir, 'bananza.db'));

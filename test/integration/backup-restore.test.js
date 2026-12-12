@@ -32,6 +32,10 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
   try {
     const scenario = await createBasicChatScenario(sandbox.baseUrl);
     const { admin, bob } = scenario;
+    const poolNotes = (await bob.request('/api/chats')).data.find(row => row.is_notes);
+    const pool = (await bob.request('/api/billiards/solo', {method:'POST',
+      json:{chatId:poolNotes.id,bot:'max',rules:'classic',theme:'emerald',level:'pro'}})).data;
+    await bob.request('/api/billiards/profile',{method:'POST',json:{action:'prefs',prefs:{music:false,swipeSensitivity:65}}});
     const liveDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
     liveDb.prepare("UPDATE users SET ui_theme='pearl', ui_visual_mode='glass'").run();
     liveDb.prepare("INSERT INTO user_privacy_settings(user_id,online_visibility,last_seen_visibility) VALUES(?,'nobody','contacts')").run(bob.user.id);
@@ -178,6 +182,7 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     });
     assert.match(preview.data.restore_id, /^[a-f0-9]{32}$/);
     assert.equal(preview.data.manifest.included.database, 'bananza.db');
+    assert.ok(preview.data.manifest.notes.some(line=>line.includes('Billiards')));
     assert.equal(preview.data.includes.database, true);
     assert.equal(preview.data.includes.uploads, true);
     assert.equal(preview.data.database.users >= 2, true);
@@ -240,6 +245,11 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
 
     const restoredDb = new Database(path.join(sandbox.appDir, 'bananza.db'), { readonly: true });
     try {
+      assert.equal(restoredDb.prepare('SELECT game_id FROM billiards_seats WHERE user_id=?').get(bob.user.id).game_id,pool.code);
+      assert.deepEqual(JSON.parse(restoredDb.prepare('SELECT board FROM billiards_games WHERE id=?').get(pool.code).board),pool.board);
+      const poolPrefs=JSON.parse(restoredDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data).prefs;
+      assert.equal(poolPrefs.music,false);
+      assert.equal(poolPrefs.swipeSensitivity,65);
       const recovery = restoredDb.prepare('SELECT password,is_admin,is_blocked FROM users WHERE username=?').get('restore_admin');
       assert.ok(recovery);
       assert.equal(recovery.is_admin, 1);
@@ -359,6 +369,10 @@ test('restoring a backup made before group roles migrates owners and member perm
       oldDb.exec(`
         ALTER TABLE chat_members DROP COLUMN mute_until;
         ALTER TABLE chat_members DROP COLUMN notification_cutoff_at;
+        DROP TABLE billiards_seats;
+        DROP TABLE billiards_games;
+        DROP TABLE billiards_results;
+        DROP TABLE billiards_profiles;
         DROP TABLE user_privacy_settings;
         DROP TABLE user_presence;
         DROP TABLE user_blocks;
@@ -407,6 +421,7 @@ test('restoring a backup made before group roles migrates owners and member perm
         roles: db.prepare('SELECT user_id, role FROM chat_members WHERE chat_id=? ORDER BY user_id').all(${groupId}),
         perms: db.prepare('SELECT members_can_edit_info, members_can_add_members, members_can_pin FROM chats WHERE id=?').get(${groupId}),
         muteColumns: db.prepare('PRAGMA table_info(chat_members)').all().filter(row => ['mute_until','notification_cutoff_at'].includes(row.name)).length,
+        billiardsTables: db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name LIKE 'billiards_%'").get().n,
         privacyTables: db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('user_privacy_settings','user_presence','user_blocks','user_hidden_messages')").get().n,
         nonGroupRoles: db.prepare("SELECT DISTINCT cm.role FROM chat_members cm JOIN chats c ON c.id=cm.chat_id WHERE c.type!='group'").all().map((row) => row.role),
         recoveryAdmin: db.prepare('SELECT is_admin FROM users WHERE username=?').get('roles_restore_admin'),
@@ -427,6 +442,7 @@ test('restoring a backup made before group roles migrates owners and member perm
     // Groups from old backups keep the old behavior: every member permission is on.
     assert.deepEqual(result.perms, { members_can_edit_info: 1, members_can_add_members: 1, members_can_pin: 1 });
     assert.deepEqual(result.nonGroupRoles, ['member']);
+    assert.equal(result.billiardsTables, 4);
     assert.equal(result.privacyTables, 4);
     assert.equal(result.muteColumns, 2);
     assert.equal(result.recoveryAdmin.is_admin, 1);

@@ -26,7 +26,7 @@ async function handlePush(event) {
   const payload = readPushPayload(event);
   if (payload.chatId && payload.notification_type && (!payload.forceShow || payload.type === 'call_invite')) {
     try {
-      const query = new URLSearchParams({ chatId: payload.chatId, type: payload.notification_type, sentAt: payload.sent_at || '', actorId: payload.actorId || 0, messageId: payload.messageId || 0, callId: payload.callId || 0 });
+      const query = new URLSearchParams({ chatId: payload.chatId, type: payload.notification_type, sentAt: payload.sent_at || '', actorId: payload.actorId || 0, messageId: payload.messageId || 0, callId: payload.callId || 0, gameId: payload.gameId || '', event: payload.event || '' });
       const response = await fetch(`/api/push/delivery-policy?${query}`, { credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) return;
       const policy = await response.json();

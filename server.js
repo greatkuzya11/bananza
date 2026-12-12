@@ -414,7 +414,7 @@ function realtimeUser(u) {
 const personalBlocks = createPersonalBlocksService(db, {
   privacy: privacyService,
   changed: (userId, targetId, blocked) => {
-    if (blocked) callFeature?.endPrivateCallsBetween(userId, targetId);
+    if (blocked) { callFeature?.endPrivateCallsBetween(userId, targetId); billiards.reconcile(); }
     sendToUser(userId, { type: 'personal_blocks_updated' });
     for (const id of [userId, targetId]) sendChatListUpdated(id, { reason: 'contact_policy' });
     broadcastOnlineUsers();
@@ -507,6 +507,9 @@ app.get('/api/push/delivery-policy', (req, res) => {
     || sessionService.verifyAccessToken(sessionService.bearerToken(req), { req });
   if (!verified) return res.status(401).json({ allowed: false });
   res.setHeader('Cache-Control', 'no-store');
+  if (req.query.type === 'billiards' && !billiards.deliver(verified.userId, String(req.query.gameId || ''), req.query.event)) {
+    return res.json({allowed:false,silent:true});
+  }
   if (req.query.type === 'calls' && Number(req.query.callId) > 0) {
     const call = db.prepare(`SELECT cs.id FROM call_sessions cs JOIN call_participants cp ON cp.call_id=cs.id
       WHERE cs.id=? AND cs.status='active' AND cp.user_id=?`).get(Number(req.query.callId), verified.userId);
@@ -841,7 +844,7 @@ const privatePeerStmt = db.prepare(`
   JOIN chat_members cm ON cm.user_id=u.id
   LEFT JOIN ai_bots ab ON ab.user_id=u.id
   WHERE cm.chat_id=? AND u.id!=?
-  ORDER BY u.id ASC
+  ORDER BY COALESCE(u.is_ai_bot,0), u.id ASC
   LIMIT 1
 `);
 const deleteMentionsStmt = db.prepare('DELETE FROM message_mentions WHERE message_id=?');
@@ -1555,6 +1558,7 @@ const CHAT_SYSTEM_EVENT_TYPES = new Set([
   'member_role_changed',
   'chat_owner_changed',
   'chat_permissions_updated',
+  'billiards_result',
 ]);
 
 function systemActorPayload(actor) {
@@ -4838,6 +4842,7 @@ app.post('/api/admin/users/:id/block', auth, adminOnly, (req, res) => {
   const next = u.is_blocked ? 0 : 1;
   db.prepare('UPDATE users SET is_blocked=? WHERE id=?').run(next, uid);
   if (next) {
+    billiards.reconcile();
     const c = clients.get(uid);
     if (c) c.forEach(ws => ws.close(4003, 'Blocked'));
     sessionService.revokeAllForUser(uid, { reason: 'admin_block' });
@@ -5117,6 +5122,12 @@ app.post('/api/messages/:id/reactions', auth, (req, res) => {
 });
 
 // SPA fallback
+const billiards = require('./billiards')({
+  app, db, auth, sendToUser, recordChatSystemEvent, broadcastChatSystemEvent,
+  canContact: (chatId, userId) => !personalBlocks.privateChatUnavailable(chatId, userId),
+  notify: pushFeature.notifyBilliards,
+});
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
 });

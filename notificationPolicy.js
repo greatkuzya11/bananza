@@ -1,7 +1,7 @@
 'use strict';
 const { DateTime } = require('luxon');
 
-const CHAT_NOTIFICATION_TYPES = new Set(['messages', 'mentions', 'reactions', 'pins']);
+const CHAT_NOTIFICATION_TYPES = new Set(['messages', 'mentions', 'reactions', 'pins', 'billiards']);
 function isMuted(row, now = Date.now()) {
   return row?.mute_until === 'forever' || Date.parse(row?.mute_until || '') > now;
 }

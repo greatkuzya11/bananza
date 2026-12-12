@@ -63,6 +63,10 @@
         tx: (text, params) => tx(text, params),
         onLanguageChange: (listener) => i18n?.onChange?.(listener) || (() => {}),
         applyLocalizedDom: (root) => i18n?.applyStaticDom?.(root || document),
+        refreshPoolChat: (returning = true) => {
+          renderChatList(chatSearch?.value || '');
+          if (returning && !window.BananzaBilliards?.covers(currentChatId)) markCurrentChatReadIfAtBottom(false);
+        },
         refreshCallIndicators: () => {
           if (chatList) renderChatList(chatSearch?.value || '');
         },

@@ -274,6 +274,12 @@
       const chatShotIndicator = Number(chat && chat.chatshot_enabled || 0) !== 0
         ? `<span class="chat-item-state-indicator chat-item-tool-indicator chat-item-chatshot-indicator" role="img" aria-label="${esc(t('ChatShot enabled'))}" title="${esc(t('ChatShot enabled'))}">&#128248;</span>`
         : '';
+      const poolStatus = win.BananzaBilliards?.chatStatus?.(chat.id);
+      const poolLabel = poolStatus && esc(t(poolStatus === 'incoming' ? 'Game invitation'
+        : poolStatus === 'pending' ? 'Waiting for reply' : 'Pool game in progress'));
+      const poolIndicator = poolStatus
+        ? `<span class="chat-item-state-indicator pool-icon" data-pool-status="${esc(poolStatus)}" role="img" aria-label="${poolLabel}" title="${poolLabel}">&#127921;</span>`
+        : '';
       const documentIndicator = isDocumentChat(chat)
         ? `<span class="chat-item-state-indicator chat-item-document-indicator" role="img" aria-label="${esc(t('Document'))}" title="${esc(t('Document'))}">&#128196;</span>`
         : '';
@@ -301,6 +307,7 @@
             ${documentIndicator}
             ${contextConvertIndicator}
             ${chatShotIndicator}
+            ${poolIndicator}
             <span class="chat-item-time">${lastTime}</span>
           </span>
         </div>
