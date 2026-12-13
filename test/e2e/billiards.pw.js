@@ -118,6 +118,11 @@ test('pool follows chat icon style and only expands on demand',async({page,isMob
   await action.click();
   const expand=club(page).locator('.quick-fullscreen');
   await expect(club(page).locator('.lobby-main')).toBeVisible();
+  const header=club(page).locator('.lobby-nav');
+  await expect(header.locator('.wordmark')).toBeVisible();
+  await expect(header.locator('.lobby-profile')).toBeInViewport();
+  expect(await header.evaluate(el=>el.querySelector('.wordmark').getBoundingClientRect().right <
+    el.querySelector('.lobby-wallet').getBoundingClientRect().left)).toBe(true);
   expect(await fullscreen(page)).toBe(false);
   if(isMobile){
     await expect(expand).toBeHidden();

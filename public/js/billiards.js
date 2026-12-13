@@ -148,7 +148,7 @@
       if(session===active){close();toast(t('Connection interrupted'));}
     },20000);
     history.pushState({...history.state,pool:true},'',location.href);
-    frame.src='/billiards/index.html?v=10';
+    frame.src='/billiards/index.html?v=11';
     frame.focus();
     active.context=Promise.all([api('profile'),api('stats'),room?api('games/'+room.code):null]).catch(e=>{
       if(session===active){close();report(e);}

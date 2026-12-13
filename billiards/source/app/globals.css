@@ -404,7 +404,18 @@ button:not(:disabled):where(.round,.menu-button,.spin-button,.line-btn,.context-
 .career-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:15px 0 8px}.career-stats div{display:flex;flex-direction:column-reverse;align-items:center;background:#1b3731;border:1px solid #4b6b59;border-radius:9px;padding:9px 3px}.career-stats dd{margin:0;color:#ffda64;font:900 28px var(--display)}.career-stats dt{font-size:12px;color:#d3e1ca;text-align:center}.profile-link{margin-top:12px}
 @media(min-width:651px) and (max-width:850px){.hero-copy{padding:28px;max-width:68%}.lobby-play button{padding-inline:13px}.activity-copy{padding-left:11px}.activity-copy small{font-size:12px}.activity-arrow{width:24px;height:24px;margin-right:7px}}
 @media(max-width:650px){
- .lobby-content{padding:0 12px 22px}.lobby-nav{height:58px}.lobby-nav nav{gap:5px}.lobby-nav nav button{height:39px}.lobby-profile{padding:0 8px}.lobby-profile span{font-size:12px}.lobby-profile img{width:24px;height:24px}.lobby-wallet{padding:0 8px}.lobby-gear{width:38px}
+ .lobby-content{padding:0 12px 22px}
+ .lobby-nav{height:58px;gap:7px}.lobby-nav .brand{gap:3px}
+ .lobby-nav .emblem{width:clamp(28px,7.5vw,36px)}
+ .lobby-nav .wordmark{font-size:clamp(11px,3vw,15px)}
+ .lobby-nav nav{flex:1;min-width:0;justify-content:flex-end;gap:4px}
+ .lobby-nav nav button{height:39px;gap:5px}
+ .lobby-nav .return-chat{width:39px}.lobby-gear{width:38px;flex:none}
+ .lobby-wallet{padding:0 6px}
+ .lobby-profile{container:lobby-profile / inline-size;flex:0 1 124px;min-width:40px;padding:0 5px}
+ .lobby-profile img{width:24px;height:24px}.lobby-profile .pool-initial{flex:none}
+ .lobby-profile span:last-child{font-size:12px;white-space:nowrap}
+ @container lobby-profile (max-width:105px){.lobby-profile span:last-child{display:none}}
  .lobby-hero{min-height:0;height:clamp(342px,89vw,407px);align-items:flex-end;border-radius:15px}
  .lobby-illustration{height:75%;object-position:73% 42%}
  .lobby-hero:after{background:linear-gradient(0deg,#102b24 4%,#102b24fa 21%,#102b24df 34%,#0f272398 44%,#0c232013 63%,transparent 76%)}
@@ -413,7 +424,13 @@ button:not(:disabled):where(.round,.menu-button,.spin-button,.line-btn,.context-
  .lobby-activities{margin-top:22px}.lobby-activities h2{font-size:20px;margin:0 0 10px}.activity-grid{grid-template-columns:1fr;gap:8px}
  .activity-card{grid-template-columns:78px minmax(0,1fr) auto;min-height:64px;border-radius:10px}.activity-art{grid-column:1;height:100%;min-height:62px;border-bottom:0;border-right:1px solid #587354}.activity-copy{padding:8px 6px 8px 12px;gap:3px}.activity-copy strong{font-size:17px}.activity-copy small{font-size:12px}.activity-arrow{width:25px;height:25px;margin-right:10px}
 }
-@media(max-width:365px){.lobby-profile span{display:none}.lobby-profile{min-width:39px}.hero-copy{padding:15px}.lobby-hero{height:335px}.lobby-nav{height:54px}}
+@media(max-width:372px){.lobby-profile{flex-basis:40px}}
+@media(max-width:345px){
+ .lobby-nav nav .lobby-wallet{padding:0 3px;gap:2px;font-size:12px;min-width:0}
+ .lobby-wallet svg{width:16px;flex:none}
+ .lobby-wallet b{overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:365px){.hero-copy{padding:15px}.lobby-hero{height:335px}.lobby-nav{height:54px}}
 @media(orientation:landscape) and (max-height:560px){
  .lobby-nav{height:48px}.lobby-nav .emblem{width:29px}.lobby-nav .wordmark{font-size:12px}.lobby-nav nav button{height:34px}
  .lobby-hero{min-height:190px;height:auto}.lobby-illustration{height:100%;object-position:65% 53%}.hero-copy{padding:19px 26px;width:auto;max-width:65%}.hero-copy h1{font-size:clamp(33px,5vw,48px)}.hero-copy h1 span,.hero-copy h1 strong{display:block}.hero-copy h1 strong:before{content:none}
@@ -621,7 +638,6 @@ button:not(:disabled):where(.round,.menu-button,.spin-button,.line-btn,.context-
   .pool-moves{gap:4px}.pool-moves button{font-size:12px}
   .pool-stats{padding:9px}.pool-stats .mode-tabs button{font-size:13px;padding:6px}
   .pool-stats .career-stats dt{font-size:11px}
-  .lobby-nav .wordmark{display:none}
 }
 @media(max-height:390px) and (orientation:landscape) and (min-width:500px){
   .match-hud .hud-actions{gap:2px}.match-hud .hud-actions button{width:32px;min-width:32px;padding:0}
