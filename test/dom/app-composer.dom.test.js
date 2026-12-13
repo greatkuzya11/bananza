@@ -409,6 +409,24 @@ test('composer text reads, writes, inserts, serializes custom emoji, and resizes
   assert.equal(h.appDom.sendBtn.classList.contains('send-fly'), true);
 });
 
+test('tall QIP previews stay on one line and delete as a single character', (t) => {
+  const h = createComposerHarness();
+  t.after(() => h.window.close());
+  const { msgInput, inputRow, composerRichPreview } = h.appDom;
+  for (const token of [':qip-infium-001:', ':qip-infium-270:', ':qip-hd-qippda-cx:']) {
+    h.text.setComposerTextValue('AB');
+    msgInput.setSelectionRange(1, 1);
+    h.text.insertComposerTextAtSelection(token);
+    h.text.autoResize();
+    assert.equal(h.text.getComposerTextValue(), `A${token}B`);
+    assert.ok(composerRichPreview.querySelector('img.composer-rich-emoji'));
+    assert.equal(inputRow.classList.contains('is-multiline'), false, token);
+    assert.equal(h.text.handleComposerCustomEmojiKeydown(composerKey(h.window, 'Backspace')), true);
+    assert.equal(msgInput.value, 'AB');
+    assert.equal(msgInput.selectionStart, 1);
+  }
+});
+
 test('reply/edit controller updates bars and copies selected message text', async (t) => {
   const h = createComposerHarness();
   t.after(() => h.window.close());

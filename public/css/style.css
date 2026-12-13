@@ -3874,6 +3874,9 @@ html.is-mobile-keyboard-open #messages .msg-row {
 .composer-rich-preview .composer-rich-emoji {
   display: inline-block;
   max-width: none;
+  /* Keep the width reserved by the textarea's emoji marker. */
+  max-height: 1.35em;
+  max-height: 1lh;
   object-fit: contain;
   vertical-align: middle;
 }

@@ -353,17 +353,7 @@
       composerRichPreview.innerHTML = rendered.hasEmoji ? rendered.html : '';
       wrap?.classList?.toggle('has-rich-preview', rendered.hasEmoji);
       dom.inputRow?.classList?.toggle('has-rich-emoji-preview', rendered.hasEmoji);
-      if (!rendered.hasEmoji) {
-        wrap?.classList?.remove('rich-preview-two-line');
-        dom.inputRow?.classList?.remove('is-rich-emoji-multiline');
-        return 0;
-      }
-
-      const needsTwoLines = rendered.maxEmojiHeight > metrics.lineHeight + 2;
-      wrap?.classList?.toggle('rich-preview-two-line', needsTwoLines);
-      dom.inputRow?.classList?.toggle('is-rich-emoji-multiline', needsTwoLines);
-      if (!needsTwoLines) return metrics.singleLineHeight;
-      return Math.max(metrics.twoLineHeight, rendered.maxEmojiHeight + metrics.paddingY + metrics.borderY + 2);
+      return rendered.hasEmoji ? metrics.singleLineHeight : 0;
     }
 
     function autoResize() {
@@ -379,8 +369,8 @@
       const richPreviewHeight = syncComposerRichPreview(metrics);
       const normalInputWidth = getNormalComposerInputWidth();
       const normalScrollHeight = measureMsgInputScrollHeight(normalInputWidth);
-      const normalHeight = Math.min(Math.max(normalScrollHeight, richPreviewHeight), 150);
-      const isMultiline = normalHeight > metrics.singleLineHeight + 2;
+      // Only wrapping in the textarea should stack the toolbar buttons.
+      const isMultiline = normalScrollHeight > metrics.singleLineHeight + 2;
       dom.inputRow?.classList.toggle('is-multiline', isMultiline);
       const finalInputWidth = getComposerInputWidthForMode(isMultiline);
       const finalScrollHeight = measureMsgInputScrollHeight(finalInputWidth);

@@ -27,7 +27,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
 
   assert.deepEqual(styles, [
     '/vendor/leaflet/leaflet.css?v=1.9.4',
-    '/css/style.css?v=20261213-pool-status',
+    '/css/style.css?v=20261213-qip-composer',
     '/css/calls.css?v=20260621-call-mobile-controls',
     '/css/voice.css?v=glass-voice-play-2',
     '/css/telegram-transcription.css?v=20260915-settings-spacing',
@@ -101,7 +101,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/app/messages/updates.js?v=20261206-hide',
     '/js/app/messages/render.js?v=20261212-pool',
     '/js/app/composer/state.js?v=20260531-composer',
-    '/js/app/composer/text.js?v=20261024-mobile-text-measure',
+    '/js/app/composer/text.js?v=20261213-qip-composer',
     '/js/app/composer/reply-edit.js?v=20261025-compact-media-edit',
     '/js/app/composer/files.js?v=20261028-clipboard-attachments',
     '/js/app/composer/location.js?v=20260702-maps1',

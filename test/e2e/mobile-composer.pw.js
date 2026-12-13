@@ -1,9 +1,11 @@
 const { test, expect } = require('./fixtures');
 
 const {
+  clickMessageAction,
   getContext,
   installMediaMocks,
   makeUser,
+  messageRowByText,
   openPrivateChat,
   registerViaUi,
 } = require('./helpers');
@@ -387,6 +389,64 @@ async function expectIosKeyboardListAnchored(page) {
     Math.round(layout.messagesBottom - layout.messagesPaddingBottom) - 2
   );
   return layout;
+}
+
+for (const mode of ['classic', 'glass']) {
+  test(`QIP previews keep the reply composer on one line (${mode})`, async ({ page }, testInfo) => {
+    await installMediaMocks(page);
+    await registerViaUi(page, makeUser('pwqip'));
+    await openPrivateChat(page, getContext().bobUser.displayName);
+    await page.evaluate(mode => window.BananzaAppearance.apply(document, { theme: 'bananza', mode }), mode);
+    await appendSyntheticKeyboardMessages(page, 'text');
+    const row = messageRowByText(page, 'Keyboard anchor final plain text message.');
+    await clickMessageAction(page, row, '.msg-reply-btn', testInfo);
+    await expect(page.locator('#replyBar')).toBeVisible();
+    const input = page.locator('#msgInput');
+    const toolbar = page.locator('.input-row');
+    const images = page.locator('#composerRichPreview img');
+    await input.fill('AB');
+    await expect(toolbar).not.toHaveClass(/is-multiline/);
+    const initial = await readComposerLayout(page);
+
+    for (const [value, count] of [
+      ['A😀B', 0],
+      ['A:qip-infium-004:B', 1],
+      ['A:qip-infium-001:B', 1],
+      ['A:qip-infium-270::qip-hd-qippda-cx:B', 2],
+    ]) {
+      await input.fill(value);
+      await expect(images).toHaveCount(count);
+      await expect(toolbar).not.toHaveClass(/is-multiline/);
+      const current = await readComposerLayout(page);
+      expect(Math.abs(current.inputHeight - initial.inputHeight)).toBeLessThanOrEqual(2);
+      expect(Math.abs(current.messagesBottomGap - initial.messagesBottomGap)).toBeLessThanOrEqual(2);
+      for (const image of await images.all()) {
+        const fits = await image.evaluate(img => {
+          const box = img.getBoundingClientRect();
+          return box.height <= parseFloat(getComputedStyle(img).lineHeight) + 0.1
+            && box.width === Number(img.getAttribute('width'));
+        });
+        expect(fits).toBe(true);
+      }
+    }
+
+    await input.press('ArrowLeft');
+    await input.press('Backspace');
+    await expect(images).toHaveCount(1);
+    await input.press('Backspace');
+    await expect(input).toHaveValue('AB');
+    await input.fill('A:qip-infium-270:\nB');
+    await expect(toolbar).toHaveClass(/is-multiline/);
+    const multiline = await readComposerLayout(page);
+    expect(multiline.inputHeight).toBeGreaterThan(initial.inputHeight);
+    expect(Math.abs(multiline.messagesBottomGap - initial.messagesBottomGap)).toBeLessThanOrEqual(2);
+    await input.fill('A:qip-infium-270:B');
+    await expect(toolbar).not.toHaveClass(/is-multiline/);
+    await expect(page.locator('#replyBar')).toBeVisible();
+    const restored = await readComposerLayout(page);
+    expect(Math.abs(restored.inputHeight - initial.inputHeight)).toBeLessThanOrEqual(2);
+    expect(Math.abs(restored.messagesBottomGap - initial.messagesBottomGap)).toBeLessThanOrEqual(2);
+  });
 }
 
 for (const mode of ['desktop', 'mobile-closed', 'android', 'android-glass', 'ios']) {
