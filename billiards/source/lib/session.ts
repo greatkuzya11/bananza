@@ -18,9 +18,11 @@ import { HEROES, isHero, nextHero, type Hero } from './heroes';
 import { SWIPE, isSwipeSensitivity } from './swipe';
 import { fineAimTurn } from './fine-aim';
 import { AIM_REFERENCE } from './aim-ray';
-import { LESSONS, lessonBoard, lessonOutcome } from './pool-school';
+import { TABLES,solutionShot } from './school-tables';
+import { advanceSchool,firstLocked,schoolAction,startTable,type Attempt,type SchoolAction } from './school';
+import { LESSONS } from './pool-school';
 
-export type Dialog = '' | 'rules' | 'settings' | 'online' | 'leave' | 'restart' | 'spin' | 'arcade' | 'special' | 'shop' | 'setup' | 'options' | 'profile' | 'school' | 'supers';
+export type Dialog = '' | 'rules' | 'settings' | 'online' | 'leave' | 'restart' | 'spin' | 'arcade' | 'special' | 'shop' | 'setup' | 'options' | 'profile' | 'school' | 'intro' | 'tutor' | 'supers';
 export type Prefs = {theme:Theme;level:Level;sound:boolean;music:boolean;guide:boolean;effects:boolean;holdPower:boolean;swipeSensitivity:number;name:string;hero:Hero|null;rules:'classic'|'arcade'};
 const defaults:Prefs={theme:'emerald',level:'club',sound:true,music:true,guide:true,effects:true,holdPower:false,swipeSensitivity:SWIPE.defaultValue,name:'',hero:null,rules:'arcade'};
 type Run = {
@@ -48,7 +50,8 @@ const randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 export class ClubGame {
   profile=freshProfile();
   home=true;
-  school:{index:number;hint:boolean;outcome:ReturnType<typeof lessonOutcome>|null}|null=null;
+  school:Attempt|null=null;
+  demo:{saved:{board:Match;angle:number;power:number;spin:Point;called:number|null};waiting:boolean}|null=null;
   drill:{id:SuperId;task:string;outcome:{passed:boolean;text:string}|null}|null=null;
   draft:{id:SuperId;setup:SuperSetup;slot:number}|null=null;
   private draggedMarkSlot=0;
@@ -107,9 +110,12 @@ export class ClubGame {
   }
   get musicScene():MusicScene {return this.home ? 'menu' : this.theme;}
   get seat():Seat{return this.room?.seat??0;}
-  get theme():Theme{return this.room?.theme??this.prefs.theme;}
+  get theme():Theme{
+    if(host&&this.school)return (['emerald','midnight','midnight','garnet','garnet','garnet'] as Theme[])[Math.floor(this.school.index/6)];
+    return this.room?.theme??this.prefs.theme;
+  }
   get mine(){return this.board.turn===this.seat && (!this.room || this.room.paired && this.room.departed===null);}
-  get canAct(){return !this.home && !this.school?.outcome && !this.drill?.outcome && this.mine && this.board.winner===null && !this.run && !this.pending;}
+  get canAct(){return !this.home && !this.demo && !this.school?.outcome && !this.drill?.outcome && this.mine && this.board.winner===null && !this.run && !this.pending;}
   get charging(){return this.charge!==null;}
   get shotPower(){return this.prefs.holdPower ? this.charge?.power??this.lastChargePower??this.power : this.power;}
   private get canCharge(){
@@ -164,7 +170,14 @@ export class ClubGame {
         this.receive(host.room);
         if(this.canAct&&host.aim)Object.assign(this,host.aim);
       }
-      else if(p?.lesson!==undefined)this.startLesson(p.lesson);
+      else if(p?.lesson!==undefined&&p.lesson===this.profile.attempt?.index){
+        this.enterSchool(this.profile.attempt);
+        if(p.version===this.profile.schoolVersion&&p.aim){
+          const {power,angle,spin,called,draft}=p.aim;
+          Object.assign(this,{power,angle,spin,called,draft});
+          if(this.board.arcade&&p.intent)this.board={...this.board,arcade:{...this.board.arcade,intent:p.intent}};
+        }
+      }
       else if(isSuper(p?.drill))this.startDrill(p!.drill as SuperId);
       else if(p?.kind==='goalie'||p?.kind==='lilac')this.startChallenge(p.kind,dayKey(),undefined,true);
       this.refresh();return;
@@ -352,6 +365,11 @@ export class ClubGame {
     this.releaseTurn();
     if(this.draft){
       const {id,setup}=this.draft;
+      // Only a tap near a visible setup marker snaps. The player still places
+      // each marker, chooses the rotation, spin, power and takes the shot.
+      const target=this.school?.hint===2&&this.objective?.move===id?this.objective.setup:undefined;
+      const marker=target?.points?.[firstTouch?this.draft.slot:this.draggedMarkSlot]??target;
+      if(marker?.y!=null&&Math.hypot((marker.x??p.x)-p.x,marker.y-p.y)<18)p={x:marker.x??p.x,y:marker.y};
       if(id==='prapor'||id==='sausage'){
         if(!firstTouch)return;
         const closest=this.markBalls.reduce<Ball|undefined>((best,b)=>
@@ -395,7 +413,12 @@ export class ClubGame {
       const along=dx*ux+dy*uy,across=dy*ux-dx*uy,padding=Math.max(R*1.6,12/this.tableScale);
       if(along>=-AIMING_REACH-padding && along<=R && Math.abs(across)<=padding && !this.touchesObjectBall(p))return;
     }
-    if(Math.hypot(p.x-cue.x,p.y-cue.y)>3){this.angle=Math.atan2(p.y-cue.y,p.x-cue.x);this.refresh();}
+    if(Math.hypot(p.x-cue.x,p.y-cue.y)>3){this.angle=Math.atan2(p.y-cue.y,p.x-cue.x);
+      if(this.school?.hint===2){
+        const guide=solutionShot(this.school.index,this.board);
+        if(Math.cos(guide.angle-this.angle)>Math.cos(.015))this.angle=guide.angle;
+      }
+      this.refresh();}
   }
   private nudge(direction: -1 | 1, precise: boolean, heldSteps=0) {
     const sign = direction < 0 ? HANDLE_TURN.left : HANDLE_TURN.right;
@@ -528,7 +551,8 @@ export class ClubGame {
     const shot=this.selectedShot();
     const issue=shotProblem(this.board,shot);
     if(issue){this.tell(issue);return;}
-    if(this.room) void this.action('shoot',{shot});
+    if(this.school)void this.schoolCommand('shot',this.school.index,shot);
+    else if(this.room) void this.action('shoot',{shot});
     else if(host&&this.board.challenge){
       const before=this.board, {kind,day}=before.challenge!;
       this.pending=true;this.refresh();
@@ -549,6 +573,7 @@ export class ClubGame {
       if(before.challenge)this.saveChallenge(result);
       else try{save(before.arcade?'bh.pool.solo.arcade.1':'luza.solo.2',result,localStorage);}catch{}
     }
+    if(!this.room&&this.mine)shot={...shot,cue:this.profile.cue};
     this.voiceCall(before,shot.bonusPocket??null);
     this.run = {impacts:[], before, shot, stroke, impactAt: now - time, sinceImpact: time, sim: null, result, id};
     this.angle=shot.angle;this.called=shot.called??null;
@@ -641,16 +666,17 @@ export class ClubGame {
       this.refresh();return;
     }
     if(this.school){
-      const sim=run.sim??startShot(run.before,run.shot);
-      while(!sim.done)step(sim);
-      const school=this.school;
-      this.board={...run.before,balls:sim.balls};this.run=null;
-      school.outcome=lessonOutcome(school.index,run.shot,sim);
-      if(school.outcome.passed){
-        this.updateProfile(p=>{if(!p.lessons.includes(school.index))p.lessons.push(school.index);});
+      this.run=null;
+      if(this.demo){
+        this.school=advanceSchool(this.school,run.shot,run.sim??undefined);
+        this.board=this.school.board;
+        if(this.school.outcome)this.endExample();
+        else this.showDemoShot();
+      }else{
+        this.enterSchool(this.profile.attempt!);
+        if(!quiet&&this.school.outcome)this.audio.finish(this.school.outcome.passed);
       }
-      if(!quiet)this.audio.finish(school.outcome.passed);
-      this.refresh();return;
+      return;
     }
     if(run.result) this.board=run.result;
     else {
@@ -724,7 +750,11 @@ export class ClubGame {
     if(this.draft)cuePose=null;
     return {balls,motion:this.run?.motion,impacts:this.run?.impacts,visuals:this.prefs.effects,
       charge:this.charging?this.shotPower:undefined,super:superVisual(preview,cue,sim,balls),shot:sim??undefined,cue:cuePose,theme:this.theme,ballInHand:this.placing,guide,
-      calledPocket:this.school?LESSONS[this.school.index].pocket:this.board.challenge?.kind==='goalie'?GOAL_POCKET:this.called??this.run?.shot.bonusPocket??this.botPlan?.bonusPocket??this.intent.pocket,
+      bottle:this.run?this.run.shot.cue==='bottle':this.profile.cue==='bottle'&&this.mine,
+      foam:this.run&&this.run.shot.power>.58?this.run.sinceImpact:undefined,
+      course:this.school?{index:this.school.index,stage:this.board.shots,open:sim?.school?.open??this.board.school!.open,
+        hint:!this.run&&!this.school.outcome&&this.school.hint>=2?solutionShot(this.school.index,this.board):undefined}:undefined,
+      calledPocket:this.school?this.objective?.pots[0]?.[1]:this.board.challenge?.kind==='goalie'?GOAL_POCKET:this.called??this.run?.shot.bonusPocket??this.botPlan?.bonusPocket??this.intent.pocket,
       special:this.displayedSpecial,effects:sim?.arc?renderEffects(sim):undefined,trail:sim?.arc?.trail,trailStyle:sim?.arc?.trailStyle,
       challenge:this.board.challenge?.kind,keeper:this.board.challenge?.kind==='goalie'?{...goalieAt(phase),time:phase}:undefined};
 
@@ -737,7 +767,7 @@ export class ClubGame {
       return;
     }
     if(this.training && this.beforeSchool){
-      this.run=null;this.school=null;this.drill=null;this.draft=null;
+      this.run=null;this.demo=null;this.school=null;this.drill=null;this.draft=null;
       const saved=this.beforeSchool;this.beforeSchool=null;
       Object.assign(this,saved);
     }else{
@@ -776,12 +806,72 @@ export class ClubGame {
     this.home=false;this.dialog='';this.notice='';this.prepareTurn();
     this.angle=shot.angle;this.power=shot.power;this.refresh();
   }
-  startLesson(index:number){
-    if(this.room||!LESSONS[index]||(!this.school&&!this.home))return;
+  get objective(){
+    if(!this.school)return;
+    const steps=TABLES[this.school.index].steps;
+    return steps[Math.min(this.board.shots,steps.length-1)];
+  }
+  startLesson(index:number,resume=false){
+    if(this.pending||this.room||!TABLES[index]||(!this.school&&!this.home)||index>=firstLocked(this.profile))return;
+    if(resume&&this.profile.attempt?.index===index&&!this.profile.attempt.outcome?.passed)this.enterSchool(this.profile.attempt);
+    else void this.schoolCommand('start',index);
+  }
+  private enterSchool(a:Attempt,intro=false){
     if(!this.school)this.beforeSchool={board:this.board,power:this.power,angle:this.angle,called:this.called,spin:this.spin,placing:this.placing,placement:this.placement};
-    const keepHint=this.school?.index===index && this.school.hint;
-    this.run=null;this.school={index,hint:!!keepHint,outcome:null};this.home=false;this.dialog='';this.notice='';
-    this.board=lessonBoard(index);this.power=LESSONS[index].power;this.prepareTurn();this.refresh();
+    this.school=a;this.board=a.board;this.home=false;this.dialog=intro?'intro':'';this.notice='';
+    this.run=null;this.demo=null;this.power=LESSONS[a.index]?.power??.4;
+    this.prepareTurn();this.refresh();
+  }
+  async schoolCommand(op:SchoolAction['op'],index=this.school!.index,shot?:Shot){
+    if(this.pending||this.demo||this.run)return;
+    this.pending=true;this.refresh();
+    try{
+      const cmd={op,index,shot};
+      if(host)await saveProgress(this,'school',{...cmd,version:this.profile.schoolVersion});
+      else {
+        schoolAction(this.profile,cmd);
+        try{save(PROFILE_KEY,this.profile,localStorage);}catch{}
+      }
+      const a=this.profile.attempt!;
+      if(op==='shot')this.begin(this.board,shot!);
+      else if(op==='hint')this.school=a;
+      else if(op==='demo'){
+        this.demo={saved:{angle:this.angle,power:this.power,spin:this.spin,called:this.called,board:this.board},waiting:true};
+        this.school=startTable(index);this.board=this.school.board;
+        this.dialog='';this.showDemoShot();
+      }else this.enterSchool(a,op==='start'&&this.school?.index!==a.index);
+    }catch(e){
+      this.linkError=(e as Error).message;this.tell(this.linkError);
+      if(host)try{
+        const p=await rpc<typeof host.profile>('refreshProfile',{});
+        this.profile=host.profile=p;
+        if(this.school&&p.attempt)this.enterSchool(p.attempt);
+      }catch{}
+    }finally{this.pending=false;this.refresh();}
+  }
+  private showDemoShot(){
+    const s=solutionShot(this.school!.index,this.board);
+    this.angle=s.angle;this.power=s.power;this.called=s.called??null;this.spin={x:s.spinX,y:s.spinY};
+    if(this.board.arcade)this.board={...this.board,arcade:{...this.board.arcade,intent:{special:s.special??null,setup:s.setup,pocket:null}}};
+    this.demo!.waiting=true;this.refresh();
+  }
+  playExample(){
+    if(this.demo?.waiting){
+      this.demo.waiting=false;
+      this.begin(this.board,solutionShot(this.school!.index,this.board));
+    }
+  }
+  endExample(){
+    if(!this.demo)return;
+    Object.assign(this,this.demo.saved);
+    this.run=null;this.demo=null;this.school=this.profile.attempt!;this.refresh();
+  }
+  async chooseCue(item:ArcadeProfile['cue']){
+    if(this.pending||item==='bottle'&&this.profile.lessons.length!==TABLES.length)return;
+    this.pending=true;
+    try{if(host)await saveProgress(this,'cue',{item});else this.updateProfile(p=>p.cue=item);}
+    catch(e){this.linkError=(e as Error).message;this.tell(this.linkError);}
+    finally{this.pending=false;this.refresh();}
   }
   newSolo() {
     if(this.room||this.training)return;
@@ -827,9 +917,7 @@ export class ClubGame {
   }
   private updateProfile(change:(p:ArcadeProfile)=>void){
     if(host){
-      const prior=this.profile.lessons.length;
       change(this.profile);
-      if(this.profile.lessons.length>prior)void saveProgress(this,'lesson',{index:this.profile.lessons.at(-1)}).catch(e=>this.tell(e.message));
       return;
     }
     const write=()=>{

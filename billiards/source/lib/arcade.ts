@@ -31,8 +31,9 @@ export function charges(a:ArcadeRack,seat:Seat){
   return Number(!a.spent[seat])+Number((a.rackSlices?.[seat]??0)>=BONUS_COST&&!a.extraSpent?.[seat]);
 }
 export const canSpecial=(s:Match) => activeArcade(s) && charges(s.arcade!,s.turn)>0;
-export const canCatch=(s:Match) => activeArcade(s) && !s.challenge;
+export const canCatch=(s:Match) => !s.school && activeArcade(s) && !s.challenge;
 export function canUseMove(s:Match,id:Special,hero?:Hero){
+  if(s.school&&!s.school.moves.some(m=>m===id))return false;
   if((id==='sausage'||id==='domino')&&(!canSpecial(s)||!pairAvailable(s)))return false;
   if(id==='flush')return activeArcade(s)&&!s.challenge&&(s.arcade?.books?.[s.turn]??0)>=FLUSH_COST&&!s.arcade?.flushed?.[s.turn];
   return canSpecial(s)&&(!isHero(id)||hero===undefined||hero===id);

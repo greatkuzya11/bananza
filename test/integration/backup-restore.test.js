@@ -37,6 +37,12 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
       json:{chatId:poolNotes.id,bot:'max',rules:'classic',theme:'emerald',level:'pro'}})).data;
     await bob.request('/api/billiards/profile',{method:'POST',json:{action:'prefs',prefs:{music:false,swipeSensitivity:65}}});
     const liveDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
+    const profile=JSON.parse(liveDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data);
+    profile.lessons=Array.from({length:36},(_,i)=>i);
+    profile.stars=Object.fromEntries(profile.lessons.map(i=>[i,i%3+1]));
+    profile.cue='bottle';
+    liveDb.prepare('UPDATE billiards_profiles SET data=? WHERE user_id=?').run(JSON.stringify(profile),bob.user.id);
+    const savedSchool=(await bob.request('/api/billiards/profile',{method:'POST',json:{action:'school',version:0,index:35,op:'start'}})).data;
     liveDb.prepare("UPDATE users SET ui_theme='pearl', ui_visual_mode='glass'").run();
     liveDb.prepare("INSERT INTO user_privacy_settings(user_id,online_visibility,last_seen_visibility) VALUES(?,'nobody','contacts')").run(bob.user.id);
     liveDb.prepare("UPDATE chat_members SET mute_until='forever',notification_cutoff_at='2026-12-06T12:00:00.000Z' WHERE user_id=?").run(bob.user.id);
@@ -247,7 +253,11 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     try {
       assert.equal(restoredDb.prepare('SELECT game_id FROM billiards_seats WHERE user_id=?').get(bob.user.id).game_id,pool.code);
       assert.deepEqual(JSON.parse(restoredDb.prepare('SELECT board FROM billiards_games WHERE id=?').get(pool.code).board),pool.board);
-      const poolPrefs=JSON.parse(restoredDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data).prefs;
+      const restoredSchool=JSON.parse(restoredDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data);
+      assert.deepEqual(restoredSchool,savedSchool);
+      assert.equal(restoredSchool.cue,'bottle');
+      assert.equal(restoredSchool.attempt.index,35);
+      const poolPrefs=restoredSchool.prefs;
       assert.equal(poolPrefs.music,false);
       assert.equal(poolPrefs.swipeSensitivity,65);
       const recovery = restoredDb.prepare('SELECT password,is_admin,is_blocked FROM users WHERE username=?').get('restore_admin');

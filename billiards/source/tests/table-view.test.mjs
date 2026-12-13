@@ -87,7 +87,7 @@ test('after a pocket is called the same area can be used to aim, or explicitly c
 test('picking, changing and cancelling pockets keep the same shot and camera scale',()=>{
   for(const mode of ['eight','bonus','save','magnet']){
     const g=new ClubGame();
-    if(mode==='eight')g.startLesson(2);
+    if(mode==='eight'){g.profile.lessons=[0,1];g.startLesson(2);g.setDialog('');}
     else {
       g.startDrill(mode==='bonus'?'ice':mode);
       if(mode==='bonus'){g.drill=null;g.selectBonus();}

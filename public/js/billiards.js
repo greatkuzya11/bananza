@@ -148,7 +148,7 @@
       if(session===active){close();toast(t('Connection interrupted'));}
     },20000);
     history.pushState({...history.state,pool:true},'',location.href);
-    frame.src='/billiards/index.html?v=11';
+    frame.src='/billiards/index.html?v=14';
     frame.focus();
     active.context=Promise.all([api('profile'),api('stats'),room?api('games/'+room.code):null]).catch(e=>{
       if(session===active){close();report(e);}
@@ -223,6 +223,7 @@
   }
   async function rpc(s,kind,body) {
     let room;
+    if(kind==='refreshProfile')return api('profile');
     if(kind==='profile')return api('profile',body);
     if(kind==='start'){
       const solo=s.chat.type==='notes'||Number(s.chat.is_notes)===1;

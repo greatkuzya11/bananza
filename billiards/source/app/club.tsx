@@ -13,9 +13,11 @@ import { soundtrack } from '@/lib/soundtrack';
 import { ArcadeHub, ArcadeShop, ChallengeResult, ChallengeScore, RulesPicker, challengeStatus } from './arcade-menu';
 import { canCatch, canSpecial, SPECIALS } from '@/lib/arcade';
 import { Icon } from './glyphs';
-import { arenas, levels, ArenaPicker, HeroPicker, Clubhouse, ClubProfile, SoloSetup, SchoolMenu, SchoolResult } from './clubhouse';
+import { arenas, levels, ArenaPicker, HeroPicker, Clubhouse, ClubProfile, SoloSetup } from './clubhouse';
 import { SuperMenu, DrillResult, MarkPanel } from './super-menu';
 import { needsSetup } from '@/lib/super-shots';
+import { courseText } from '@/lib/school-text';
+import { LessonIntro,SchoolMenu,SchoolResult,Tutor,Example,stageLabel } from './school';
 import { LESSONS, lessonContact } from '@/lib/pool-school';
 
 const palette=['','#ffd332','#368aff','#ef4c45','#ab63ee','#ff922b','#22b478','#a73b51'];
@@ -66,8 +68,7 @@ function CanvasBoard({g}:{g:ClubGame}){
     onLostPointerCapture={e=>g.cancelGesture(e.pointerId)}
     onPointerCancel={e=>g.cancelGesture(e.pointerId)}>Для игры нужен браузер с поддержкой Canvas.</canvas>
     {view && lesson && !g.run && !g.school?.outcome && <>
-      {g.school?.hint&&contact&&<i aria-hidden="true" className="school-ghost" style={{left:contact.x,top:contact.y,width:2*R*view.scale,height:2*R*view.scale}}/>}
-      {g.school?.hint&&<p className="school-tip" role="status">{lesson.hint}</p>}
+      {g.school&&g.school.hint>=2&&contact&&<i aria-hidden="true" className="school-ghost" style={{left:contact.x,top:contact.y,width:2*R*view.scale,height:2*R*view.scale}}/>}
     </>}
     {view && (g.draft?.id==='sausage'||g.draft?.id==='prapor')&&<div className="ball-mark-targets" role="group" aria-label="Выбор цветного шара">
       {g.markBalls.map(b=>{
@@ -80,7 +81,7 @@ function CanvasBoard({g}:{g:ClubGame}){
         {POCKETS.map((p,i)=>{
           const target=pocketTarget(view,p);
           const label=pocketName(i,view.upright);
-          return <button key={i} className={'pocket-target'+(lesson?.pocket===i?' lesson-pocket':'')} style={{left:target.left,top:target.top,width:target.size,height:target.size}} aria-label={label} title={label}
+          return <button key={i} className={'pocket-target'+(g.objective?.pots.some(([,at])=>at===i)?' lesson-pocket':'')} style={{left:target.left,top:target.top,width:target.size,height:target.size}} aria-label={label} title={label}
             onClick={()=>{g.callPocket(i);el.current?.focus({preventScroll:true});}}><i style={{left:target.markerX,top:target.markerY}}/></button>;
         })}
       </div>}
@@ -109,7 +110,8 @@ function Player({g,seat,away=false}:{g:ClubGame;seat:Seat;away?:boolean}){
 }
 function status(g:ClubGame){
   if(g.drill)return [g.run?'Шары в движении':g.drill.outcome?'Удар завершён':'Ваш удар',g.drill.task];
-  if(g.school){const lesson=LESSONS[g.school.index];return [g.school.outcome?'Удар завершён':g.run?'Шары в движении':g.needsPocket&&g.called===null?'Выберите лузу':'Ваш удар',lesson.task];}
+  if(g.school)return [stageLabel(g),courseText[g.school.index].task];
+
   if(g.board.challenge)return challengeStatus(g);
   if(g.pickingBonus)return ['Лови!', 'Коснитесь выбранной лузы'];
   if(g.displayedSpecial)return [SPECIALS[g.displayedSpecial].name,g.run?(g.run.sim?'Шары в движении':'Замах'):(g.mine?'Ваш спецудар':'Соперник объявил спецудар')];
@@ -151,11 +153,11 @@ function TurnButtons({g,disabled}:{g:ClubGame;disabled:boolean}) {
 function ShotPanel({g}:{g:ClubGame}){
   if(g.draft)return <MarkPanel g={g}/>;
   const amount=Math.round(g.shotPower*100),able=g.canAct&&!g.placing;
-  const timed=g.prefs.holdPower&&!g.placing;
+  const timed=g.prefs.holdPower&&!g.school&&!g.placing;
   const shootLabel=g.placing?'Поставить':timed?(g.charging?'Отпустить':'Зажать'):'Ударить';
   const [turn,note]=status(g);
   const needsCall=g.needsPocket&&g.called===null&&!g.placing;
-  const arc=!g.drill&&!!g.board.arcade&&g.board.challenge?.kind!=='goalie';
+  const arc=!g.drill&&(!g.school||!!g.board.school?.moves.length)&&!!g.board.arcade&&g.board.challenge?.kind!=='goalie';
   const drillSetup=g.drill && needsSetup(g.drill.id);
   const canPlaceAgain=able&&g.board.inHand, canChangePocket=able&&g.needsPocket&&g.called!==null;
   return <section className="shot-panel" aria-label="Управление ударом">
@@ -274,8 +276,13 @@ function GameMenu({g,focus,fullscreen}:MenuProps){
 }
 function DialogBox({g,focus,fullscreen}:MenuProps){
   const box=useRef<HTMLDivElement>(null), type=g.dialog;
-  const titles={supers:'Лаборатория суперударов',setup:host?.peer?'Вызвать на партию':'Партия с компьютером',options:'Настройки клуба',profile:'Мой профиль',school:'Школа бильярда',arcade:'Банановая аркада',special:'Спецудар и бонусы',shop:'За золотые дольки',settings:'Бильярд',online:g.room?(g.room.paired?'Ваша комната':'Пригласите друга'):'Партия с другом',rules:'Правила восьмёрки',spin:'Вращение битка',leave:'Завершить партию?',restart:'Начать заново?','':''};
-  useEffect(()=>{const previous=document.activeElement as HTMLElement|null;box.current?.focus();return()=>{previous?.focus?.({preventScroll:true});};},[type]);
+  const titles={tutor:'Задание и подсказки',supers:'Лаборатория суперударов',setup:host?.peer?'Вызвать на партию':'Партия с компьютером',options:'Настройки клуба',profile:'Мой профиль',school:'Школа бильярда',arcade:'Банановая аркада',special:'Спецудар и бонусы',shop:'За золотые дольки',settings:'Бильярд',online:g.room?(g.room.paired?'Ваша комната':'Пригласите друга'):'Партия с другом',rules:'Правила восьмёрки',spin:'Вращение битка',leave:'Завершить партию?',restart:'Начать заново?','':''};
+  useEffect(()=>{
+    const previous=document.activeElement as HTMLElement|null;
+    const target=type==='intro'?box.current?.querySelector<HTMLButtonElement>('[data-confirm]'):box.current;
+    target?.focus({preventScroll:true});
+    return()=>{previous?.focus?.({preventScroll:true});};
+  },[type]);
   const close=()=>{if(!g.pending)g.setDialog('');};
   function spin(e:ReactPointer<HTMLDivElement>){
     const r=e.currentTarget.getBoundingClientRect();
@@ -284,11 +291,13 @@ function DialogBox({g,focus,fullscreen}:MenuProps){
   return <div className="overlay" onPointerDown={e=>{if(e.target===e.currentTarget)close();}}>
     <div className={'modal '+(type==='supers'||type==='special'||type==='rules'||type==='settings'||type==='setup'?'wide-modal':'')} data-dialog={type} ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="modal-title"
       onKeyDown={e=>{if(e.key!=='Tab')return; const nodes=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select,summary,a[href],[tabindex="0"]')).filter(n=>n.getClientRects().length);if(!nodes.length)return; if(e.shiftKey && (document.activeElement===nodes[0]||document.activeElement===e.currentTarget)){e.preventDefault();nodes.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0].focus();}}}>
+      {type==='intro'?<LessonIntro g={g}/>:<>
       <header className="dialog-bar"><div>{type==='settings'&&<span className="poster-logo" lang="en">Bananas Heroes</span>}<h2 id="modal-title">{titles[type]}</h2></div>
         <button className="round" type="button" aria-label="Закрыть" onClick={close} disabled={g.pending}><Icon name="close"/></button></header>
       <div className="dialog-body" key={type}>
       {type==='setup'&&<SoloSetup g={g}/>}
       {type==='profile'&&<ClubProfile g={g}/>}
+      {type==='tutor'&&<Tutor g={g}/>}
       {type==='school'&&<SchoolMenu g={g}/>}
       {type==='options'&&<Options g={g} focus={focus} fullscreen={fullscreen}/>}
       {type==='arcade'&&<ArcadeHub g={g}/>}
@@ -305,6 +314,7 @@ function DialogBox({g,focus,fullscreen}:MenuProps){
       {(type==='restart'||type==='leave')&&<><p className="muted">{type==='leave'?(g.room?.paired&&g.board.winner===null?'Партия завершится без результата. Статистика не изменится.':'Вы вернётесь на главный экран клуба.'):'Шары вернутся в пирамиду. Счёт завершённых партий сохранится.'}</p><button className="gold-button" disabled={g.pending} onClick={()=>type==='leave'?void g.action('leave'):g.newSolo()}>{type==='leave'?'Завершить партию':'Начать заново'}</button><button className="line-btn wide" onClick={close}>Продолжить игру</button></>}
       {g.linkError&&<p className="error-text" role="alert">{g.linkError}</p>}
       </div>
+      </>}
     </div>
   </div>;
 }
@@ -346,7 +356,7 @@ export function Club(){
       if(!key || (button && !button.classList.contains('shoot-gold')) || (key==='Enter' && !button))return;
       e.preventDefault();
       if(e.repeat)return;
-      if(g.prefs.holdPower && !g.placing)g.startCharge(key);
+      if(g.prefs.holdPower && !g.school && !g.placing)g.startCharge(key);
       else g.shoot();
     };
     const keyUp=(e:KeyboardEvent)=>{const key=shotKey(e);if(key && g.releaseCharge(key))e.preventDefault();};
@@ -369,7 +379,7 @@ export function Club(){
   const expandLabel=focus?'Обычный экран':'Развернуть игру';
   const expandButton=document.fullscreenEnabled&&<button className="round quick-fullscreen" title={expandLabel} aria-label={expandLabel} onClick={fullscreen}><Icon name={focus?'collapse':'expand'}/></button>;
   const arena=arenas.find(a=>a.id===g.theme)??arenas[0];
-  return <div className={'app'+(focus?' focus-mode':'')} ref={root} data-theme={g.theme} data-effects={g.prefs.effects}
+  return <div className={'app'+(focus?' focus-mode':'')} ref={root} data-theme={g.theme} data-chapter={g.school?1+Math.floor(g.school.index/6):undefined} data-effects={g.prefs.effects}
     onClickCapture={e=>{
       const control=(e.target as Element).closest<HTMLButtonElement>('button,summary');
       if(!control || control.disabled || control.closest('.fine-buttons,.shoot-gold,.pocket-targets'))return;
@@ -382,14 +392,14 @@ export function Club(){
           <div className="brand"><img className="emblem" src={gameAsset('/heroes/mark.webp')} alt=""/><h1 className="wordmark" lang="en"><span>Bananas</span><b>Heroes</b><span className="sr-only" lang="ru"> — Бильярд</span></h1></div>
           {!g.training&&<button className="arena-shortcut" aria-label={'Выбрать арену. Сейчас '+arena.title} onClick={()=>g.setDialog('settings')}><Icon name="place" size={14}/><span>{arena.title}</span></button>}
         </div>
-        {g.drill?<div className="lesson-hud"><span>Лаборатория суперударов</span><strong>{SPECIALS[g.drill.id].name}</strong></div>:g.school?<div className="lesson-hud"><span>Школа бильярда · {g.school.index+1} / {LESSONS.length}</span><strong>{LESSONS[g.school.index].title}</strong></div>:g.board.challenge?<ChallengeScore g={g}/>:<div className="scoreboard" role="group" aria-label="Счёт партии">
+        {g.drill?<div className="lesson-hud"><span>Лаборатория суперударов</span><strong>{SPECIALS[g.drill.id].name}</strong></div>:g.school?<div className="lesson-hud"><span>{g.demo?'Показ решения':'Школа бильярда'} · {g.school.index+1} / 36</span><strong>{courseText[g.school.index].title}</strong></div>:g.board.challenge?<ChallengeScore g={g}/>:<div className="scoreboard" role="group" aria-label="Счёт партии">
           <Player g={g} seat={g.seat}/>
           <div className="match-score"><span>Партия {g.board.rack}</span><strong>{g.board.scores[g.seat]}<i>:</i>{g.board.scores[other(g.seat)]}</strong></div>
           <Player g={g} seat={other(g.seat)} away/>
         </div>}
         <nav className="hud-actions" aria-label="Управление столом">
           <Collapse g={g}/>
-          {g.drill?<><button className="round" aria-label="Другой приём" title="Другой приём" onClick={()=>g.setDialog('supers')}><Icon name="banana"/></button><button className="round" aria-label="В клуб" title="В клуб" onClick={()=>g.goHome()}><Icon name="home"/></button></>:g.school?<><button className="round" aria-label="Подсказка по удару" aria-pressed={g.school.hint} onClick={()=>{if(g.school){g.school.hint=!g.school.hint;g.refresh();}}}><Icon name="hint"/></button><button className="round" aria-label="В клуб" title="В клуб" onClick={()=>g.goHome()}><Icon name="home"/></button></>:<>
+          {g.drill?<><button className="round" aria-label="Другой приём" title="Другой приём" onClick={()=>g.setDialog('supers')}><Icon name="banana"/></button><button className="round" aria-label="В клуб" title="В клуб" onClick={()=>g.goHome()}><Icon name="home"/></button></>:g.school?<>{expandButton}<button className="round tutor-toggle" aria-label="Подсказка по удару" disabled={g.pending||!!g.run||!!g.demo} onClick={()=>g.setDialog('tutor')}><Icon name="hint"/></button><button className="round" aria-label="В клуб" title="В клуб" onClick={()=>g.goHome()}><Icon name="home"/></button></>:<>
           {expandButton}
           <button className="menu-button" onClick={()=>g.setDialog('settings')} aria-label="Меню игры" aria-haspopup="dialog"><Icon name="menu" size={19}/><span>Меню</span></button></>}
         </nav>
@@ -397,7 +407,7 @@ export function Club(){
       <section className="table-stage" aria-label="Игровой стол">
         <CanvasBoard g={g}/>{g.drill?.outcome&&!g.dialog?<DrillResult g={g}/>:g.school?.outcome?<SchoolResult g={g}/>:!g.training&&g.board.winner!==null&&!g.run&&(g.board.challenge?<ChallengeResult g={g}/>:<Result g={g}/>)}
       </section>
-      <ShotPanel g={g}/>
+      {g.demo?<Example g={g}/>:<ShotPanel g={g}/>}
     </main>}
     {!!g.dialog&&<DialogBox g={g} focus={focus} fullscreen={fullscreen}/>}
   </div>;

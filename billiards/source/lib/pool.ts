@@ -1,3 +1,4 @@
+import { checkSwitch,schoolContact,type Geometry,type SchoolFlight } from './school-geometry';
 import { interruptGlide } from './banana-trick-physics';
 import { afterArcade, arcadeRack, arcadeStep, beginFlight, curvature, curveSpan, daySeed, GOAL_POCKET, GOLD_BALL, goalieStart, intentError, keeperBounce, onCapture, onFirstHit, shotLimit, stopCurve, type ArcadeFlight, type ArcadeRack, type Challenge, type Trail } from './arcade';
 import type { Special } from './arcade';
@@ -19,14 +20,14 @@ export type Point = { x: number; y: number };
 export type Ball = Point & { id: number; vx: number; vy: number; pocketed: boolean; orientation?: Orientation };
 type RollingBall = Ball & { orientation: Orientation };
 export type Match = {
-  balls: Ball[]; turn: Seat; groups: [Group | null, Group | null];
+  school?:Geometry; balls: Ball[]; turn: Seat; groups: [Group | null, Group | null];
   opening: boolean; inHand: boolean; winner: Seat | null; note: string;
   shots: number; rack: number; scores: [number, number]; key?:string; arcade?:ArcadeRack; challenge?:Challenge;
 };
-export type Shot = { angle: number; power: number; spinX: number; spinY: number; place?: Point; called?: number | null; special?:Special; setup?:SuperSetup; bonusPocket?:number|null; keeperTime?:number; trail?:Trail };
+export type Shot = { cue?:'banana'|'bottle'; angle: number; power: number; spinX: number; spinY: number; place?: Point; called?: number | null; special?:Special; setup?:SuperSetup; bonusPocket?:number|null; keeperTime?:number; trail?:Trail };
 export type Sound = (kind: 'collide' | 'rail' | 'pocket', strength: number, x: number, ballId?:number) => void;
 export type Simulation = {
-  onImpact?: (kind: 'rail' | 'collide', x: number, y: number, angle: number, strength: number) => void;
+  school?:SchoolFlight; onImpact?: (kind: 'rail' | 'collide', x: number, y: number, angle: number, strength: number) => void;
   balls: RollingBall[]; angular: AngularVelocity[]; first: number | null; rails: Set<number>; afterRail: boolean;
   potted: PocketFall[]; spinX: number; spinY: number;
   elapsed: number; steps: number; done: boolean; arc?:ArcadeFlight; super?:SuperFlight;
@@ -139,7 +140,7 @@ export function startShot(state: Match, shot: Shot): Simulation {
   };
   const arc=beginFlight(state,shot,state.arcade?targets(state).map(b=>b.id):[]);
   const special=beginSuper(shot,cue,arc?.legal??[],balls);
-  return {balls, angular,...(arc?{arc}:{}),...(special?{super:special}:{}), first:null, rails:new Set(), afterRail:false, potted:[], spinX:shot.spinX, spinY:shot.spinY, elapsed:0, steps:0, done:false};
+  return {balls, angular,...(state.school?{school:{...state.school,contacts:[],banks:[],approach:[]}}:{}),...(arc?{arc}:{}),...(special?{super:special}:{}), first:null, rails:new Set(), afterRail:false, potted:[], spinX:shot.spinX, spinY:shot.spinY, elapsed:0, steps:0, done:false};
 }
 function pocketIndex(x:number,y:number) {
   let nearest=0, dist=Infinity;
@@ -186,6 +187,9 @@ function timeToContact(sim:Simulation,dt:number){
 function advanceOnCloth(sim: Simulation, sound?: Sound) {
   let moving=arcadeStep(sim,STEP);
   if(sim.super&&superStep(sim,STEP))moving=true;
+  if(sim.school && sim.super?.kind==='prapor'){
+    for(const b of sim.balls)if(!b.pocketed)checkSwitch(sim.school,b,R);
+  }
   let travelling=false;
   for(const b of sim.balls) {
     if (b.pocketed) continue;
@@ -243,6 +247,7 @@ function moveOnCloth(sim:Simulation,dt:number,checkPairs:boolean,sound?:Sound){
       b.pocketed=true; b.vx=b.vy=0; continue;
     }
     const radius=!b.id&&sim.super?sim.super.radius:R;
+    if(sim.school)schoolContact(sim,b,radius);
     if(b.x>radius+1 && b.x<W-radius-1 && b.y>radius+1 && b.y<H-radius-1) continue;
     for(const s of cushions) {
       const t=Math.max(0,Math.min(1,((b.x-s.ax)*s.dx+(b.y-s.ay)*s.dy)/s.len2));
@@ -261,6 +266,11 @@ function moveOnCloth(sim:Simulation,dt:number,checkPairs:boolean,sound?:Sound){
         spin.z *= .65;
       }
       if(sim.first!==null) { sim.afterRail=true; if(b.id) sim.rails.add(b.id); }
+      if(sim.school && Math.max(Math.abs(nx),Math.abs(ny))>.9999){
+        const side=Math.abs(nx)>.99?(nx>0?0:1):(ny>0?2:3);
+        sim.school.banks.push([b.id,side]);
+        if(!b.id&&sim.first===null)sim.school.approach.push(side);
+      }
       if(sim.super)superRail(sim,b,nx,ny);
       sim.onImpact?.('rail', b.x-radius*nx, b.y-radius*ny, Math.atan2(ny,nx), Math.min(1,-vn/850));
       sound?.('rail',Math.min(1,-vn/850),b.x);
@@ -288,6 +298,7 @@ function moveOnCloth(sim:Simulation,dt:number,checkPairs:boolean,sound?:Sound){
       a.x-=nx*overlap; a.y-=ny*overlap; b.x+=nx*overlap; b.y+=ny*overlap;
       const incoming=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
       if(incoming<=1e-9) continue;
+      sim.school?.contacts.push([a.id,b.id]);
       if(sim.super?.kind==='herring')interruptGlide(sim,a.id,b.id);
       sim.onImpact?.('collide', b.x-R*nx, b.y-R*ny, Math.atan2(ny,nx), Math.min(1,incoming/1000));
       const firstContact=a.id===0 && sim.first===null;
@@ -486,7 +497,7 @@ export function shotGuide(board: Match, shot: Shot, balls = board.balls, cue: Po
 
   let rollEnd: number | undefined;
   const actualEnd = {...path.at(-1)!};
-  if (!ball.pocketed && !sim.preview.blocked && distance < LIGHT_RANGE && !ball.vx && !ball.vy) {
+  if (!board.school && !ball.pocketed && !sim.preview.blocked && distance < LIGHT_RANGE && !ball.vx && !ball.vy) {
     // A very faint continuation still helps to line up a softer shot. A ball
     // beyond the rolling distance must never be announced as an actual contact.
     rollEnd = distance;

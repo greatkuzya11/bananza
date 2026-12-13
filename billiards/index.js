@@ -22,8 +22,8 @@ module.exports = function createBilliards({app,db,auth,sendToUser,notify,canCont
   const humanMembers = db.prepare(`SELECT u.id, u.is_blocked FROM chat_members cm
     JOIN users u ON u.id=cm.user_id WHERE cm.chat_id=? AND COALESCE(u.is_ai_bot,0)=0`);
   const pending = db.prepare("SELECT * FROM billiards_games WHERE guest=? AND status='pending' ORDER BY created");
-  const loadProfile = uid => JSON.parse(db.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(uid)?.data || 'null')
-    || {...engine.freshProfile(),prefs:{},challenges:{}};
+  const loadProfile = uid => engine.schoolProfile(JSON.parse(db.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(uid)?.data || 'null')
+    || {...engine.freshProfile(),prefs:{},challenges:{}});
   const saveProfile = (uid,p) => db.prepare('INSERT INTO billiards_profiles VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data').run(uid,stringify(p));
   function peer(chatId,uid,solo) {
     const chat = db.prepare("SELECT * FROM chats WHERE id=? AND type='private'").get(chatId);
@@ -225,6 +225,7 @@ module.exports = function createBilliards({app,db,auth,sendToUser,notify,canCont
       validateTurn(fresh,uid,body);
       const {state,seconds,shot}=result;
       const start=now()+engine.cueTiming(shot.power,true).windup+(shot.special||shot.bonusPocket!=null?510:0);
+      if(action==='shoot')shot.cue=loadProfile(uid).cue;
       const replay={before:board,shot,start,id:key};
       db.prepare('UPDATE billiards_games SET board=?,replay=?,ready=?,last_action=?,revision=revision+1,updated=? WHERE id=?')
         .run(stringify(state),stringify(replay),start+Math.round(seconds*1000),key,now(),id);
@@ -267,10 +268,22 @@ module.exports = function createBilliards({app,db,auth,sendToUser,notify,canCont
         }
         for(const k of ['music','sound','guide','effects','holdPower'])if(typeof body.prefs?.[k]==='boolean')p.prefs[k]=body.prefs[k];
         break;
-      case 'lesson':
-        check([0,1,2].includes(body.index));
-        if(!p.lessons.includes(body.index))p.lessons.push(body.index);
+      case 'cue':
+        check(body.item==='banana'||(body.item==='bottle'&&engine.firstLocked(p)===36&&p.lessons.includes(35)));
+        p.cue=body.item;
         break;
+      case 'school': {
+        check(body.version===p.schoolVersion,'Table changed',409);
+        const {op,index,shot}=body;
+        const result=await simulate('training.'+uid,{school:{profile:p,cmd:{op,index,shot}}});
+        check(!result.error,'Invalid shot');
+        check(db.open,'Game unavailable',503);
+        const latest=loadProfile(uid);
+        check(latest.schoolVersion===body.version,'Table changed',409);
+        Object.assign(latest,result);
+        saveProfile(uid,latest);
+        return latest;
+      }
       case 'challenge': {
         const {kind,day,reset,revision}=body;
         check(['lilac','goalie'].includes(kind));

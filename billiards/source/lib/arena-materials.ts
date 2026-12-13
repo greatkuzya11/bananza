@@ -474,7 +474,7 @@ function pocketWell(c: Ctx, p: typeof POCKETS[number], theme: Theme) {
   c.restore();
 }
 
-export function paintArena(c: Ctx, theme: Theme, portrait: boolean) {
+export function paintArena(c: Ctx, theme: Theme, portrait: boolean, tint?:string) {
   const metal=palettes[theme].gold;
   c.save();
   c.lineCap=c.lineJoin="round";
@@ -493,6 +493,7 @@ export function paintArena(c: Ctx, theme: Theme, portrait: boolean) {
   outerRail(c,theme,-46.5,546.5,-Math.PI/2,593,7155);
   c.restore();
   playingCloth(c,theme,portrait);
+  if(tint){c.fillStyle=tint;c.fillRect(0,0,1000,500);}
 
   for(const x of [125,250,375,625,750,875]){
     sight(c,x,-31.3,false,theme); sight(c,x,531.3,false,theme);

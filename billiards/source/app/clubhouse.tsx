@@ -6,7 +6,7 @@ import type {ClubGame, Prefs} from '@/lib/session';
 import type {Theme, Level} from '@/lib/pool';
 import {gameAsset} from '@/lib/game-assets';
 import {HEROES, HERO_ORDER, type Hero} from '@/lib/heroes';
-import {LESSONS} from '@/lib/pool-school';
+import {CueShelf} from './school';
 import {dayKey, SPECIALS} from '@/lib/arcade';
 import {RulesPicker} from './arcade-menu';
 import {Icon} from './glyphs';
@@ -99,7 +99,7 @@ export function Clubhouse({g,expandButton}:GameProps & {expandButton:ReactNode})
         <h2 id="activities-title">Тренировки и испытания</h2>
         <div className="activity-grid">
           <button className="activity-card lab-card" onClick={()=>g.setDialog('supers')}><span className="activity-art lab-art"><SuperIcon id="kick"/><SuperIcon id="sausage"/><SuperIcon id="domino"/></span><span className="activity-copy"><strong>Лаборатория суперударов</strong><small>15 приёмов на готовых раскладах</small></span><span className="activity-arrow"><Icon name="arrow" size={17}/></span></button>
-          <Activity image="breakshot" title="Школа бильярда" detail={g.profile.lessons.length?'Освоено ударов: '+g.profile.lessons.length+' / '+LESSONS.length:'Три удара на учебном столе'} onClick={()=>g.setDialog('school')}/>
+          <Activity image="breakshot" title="Школа бильярда" detail={'Пройдено столов · '+g.profile.lessons.length+' / 36'} onClick={()=>g.setDialog('school')}/>
           <Activity image="arcade-lilac" title="Стол дня" detail={best===undefined?'Соберите сирень за три удара':'Ваш рекорд: '+best+' из 18'} onClick={()=>g.startChallenge('lilac',dayKey(),undefined,true)}/>
           <Activity image="arcade-goalie" title="нАсок на воротах" detail="Три гола за пять ударов" onClick={()=>g.startChallenge('goalie',dayKey(),undefined,true)}/>
         </div>
@@ -129,25 +129,9 @@ export function SoloSetup({g}:GameProps){
     <button className="gold-button" data-confirm disabled={g.pending} onClick={()=>void g.start({rules,hero,bot,theme:arena,level})}><Icon name="play" size={17}/>{peer?'Пригласить':'Начать партию'}</button>
   </>;
 }
-export function SchoolMenu({g}:GameProps){
-  return <><p className="muted">Три коротких упражнения. Выберите удар и попробуйте его за столом.</p>
-    <div className="lesson-list">{LESSONS.map((lesson,i)=><button key={lesson.ball} className="lesson-row" onClick={()=>g.startLesson(i)}>
-      <i className={'lesson-ball ball-'+lesson.ball}><b>{lesson.ball}</b></i><span><strong>{lesson.title}</strong><small>{g.profile.lessons.includes(i)?'Пройдено · Можно повторить':lesson.task}</small></span>
-      <Icon name={g.profile.lessons.includes(i)?'check':'arrow'} size={18}/></button>)}</div></>;
-}
-export function SchoolResult({g}:GameProps){
-  const school=g.school!,result=school.outcome!,last=school.index===LESSONS.length-1;
-  return <div className="result-wrap" data-success={result.passed}><div className="result-card school-result" role="status">
-    <i className={'lesson-ball ball-'+LESSONS[school.index].ball}><b>{LESSONS[school.index].ball}</b></i>
-    <h2>{result.passed?'Удар освоен!':'Ещё попытка?'}</h2><p>{result.text}</p>
-    <button className="gold-button" data-confirm onClick={()=>{if(result.passed&&last){g.goHome();g.setDialog('setup');}else g.startLesson(school.index+Number(result.passed));}}>
-      <Icon name={result.passed?'play':'reset'} size={16}/>{result.passed?(last?'Сыграть партию':'Следующий удар'):'Повторить удар'}</button>
-    <button className="link-button" onClick={()=>g.goHome()}>В клуб</button>
-  </div></div>;
-}
 export function ClubProfile({g}:GameProps){
   return <><div className="pool-duel"><Portrait player={host!.player}/><strong>{host!.player.display_name}</strong></div>
-    <h3>Личные встречи</h3><Stats rows={host!.stats.filter(r=>!r.bot)}/>
+    <CueShelf g={g}/><h3>Личные встречи</h3><Stats rows={host!.stats.filter(r=>!r.bot)}/>
     <h3>Игры с компьютером</h3><Stats rows={host!.stats.filter(r=>r.bot)}/>
     <button className="lesson-row profile-link" onClick={()=>g.setDialog('shop')}><Icon name="banana"/><span><strong>Витрина</strong><small>Золотых долек: {g.profile.balance}</small></span><Icon name="arrow"/></button>
   </>;

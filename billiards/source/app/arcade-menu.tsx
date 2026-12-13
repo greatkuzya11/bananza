@@ -38,9 +38,11 @@ export function ArcadeHub({g}:GameProps) {
     <button className="gold-button" onClick={()=>g.setDialog('')}>К столу</button>
   </>;
 }
+import {CueShelf} from './school';
 export function ArcadeShop({g}:GameProps) {
   const p=g.profile;
   return <><div className="wallet-balance"><Icon name="banana"/><strong>{p.balance}</strong> золотых долек</div>
+    <CueShelf g={g}/>
     {(['trail','fanfare'] as const).map(group=><section className="arc-section" key={group}>
       <h3>{group==='trail'?'След битка':'Мелодия победы'}</h3>
       {GOODS.filter(item=>item.group===group).map(item=>{

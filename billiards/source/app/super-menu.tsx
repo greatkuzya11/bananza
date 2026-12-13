@@ -30,16 +30,16 @@ export function SuperMenu({g,practice=false}:{g:ClubGame;practice?:boolean}){
   const detail=useRef<HTMLDivElement>(null);
   const hero=g.heroAt(g.seat);
   const [filter,setFilter]=useState('Все');
-  const [id,select]=useState<Special>(practice?(g.drill?.id??'sausage'):(g.intent.special??(canUseMove(g.board,'flush')?'flush':hero)));
+  const [id,select]=useState<Special>(practice?(g.drill?.id??'sausage'):(g.intent.special??g.board.school?.moves[0]??(canUseMove(g.board,'flush')?'flush':hero)));
   const skill=SPECIALS[id],a=g.board.arcade;
   const library:Special[]=[...BANANA_TRICKS,...SUPER_ORDER.filter(k=>!isBananaTrick(k))];
-  const options:Special[]=practice?library:[hero,...library.filter(k=>k!=='flush'||!g.board.challenge)];
+  const options:Special[]=practice?library:g.board.school?.moves??[hero,...library.filter(k=>k!=='flush'||!g.board.challenge)];
   const count=a?charges(a,g.seat):0, slices=a?.rackSlices?.[g.seat]??0;
   const books=Math.min(FLUSH_COST,a?.books?.[g.seat]??0);
   const tank=a?.flushed?.[g.seat]?'Смыв использован':books===FLUSH_COST?'Смыв готов':'Смыв '+books+'/'+FLUSH_COST;
   const catchable=!practice&&canCatch(g.board);
   const armed=g.intent.special===id&&!practice,available=practice||canUseMove(g.board,id,hero);
-  const charge=id==='flush'?tank:!count?'Зарядов нет':!available?'Нужны два своих шара':'Осталось зарядов — '+count;
+  const charge=id==='flush'?tank:g.school&&available?'Заряд на каждый приём':!count?'Зарядов нет':!available?'Нужны два своих шара':'Осталось зарядов — '+count;
   const button=practice?'Попробовать за столом':!available?charge:isSuper(id)&&needsSetup(id)?(armed?'Изменить разметку':'Настроить на столе'):armed?'Снять спецудар':'Выбрать спецудар';
   return <div className="super-menu">
     {catchable&&<div className="move-meter">
@@ -59,13 +59,13 @@ export function SuperMenu({g,practice=false}:{g:ClubGame;practice?:boolean}){
       <p className="menu-hint">Свой шар в заказанную лузу даёт 1 дольку, два своих в разные лузы за удар дают ещё 2. Засчитываются удары без фола. Две дольки за партию открывают второй заряд.</p>
       <p className="menu-hint">{a?.retryUsed?.[g.seat]?'Возврат заряда уже использован.':'Один раз за партию вернём заряд, если приём с разметкой не сработает и вы не совершите фол.'}</p></details>
     </section>}
-    <div className="move-filters" role="group" aria-label="Задача удара">
+    {!g.school&&<div className="move-filters" role="group" aria-label="Задача удара">
       {['Все','Забить','Обойти','Позиция','Разбить'].map(v=><button type="button" key={v} aria-pressed={filter===v}
         onClick={()=>{setFilter(v);if(v!=='Все'&&purposes[id][0]!==v){
           const group=options.filter(k=>purposes[k][0]===v);
           select(group.find(k=>practice||canUseMove(g.board,k,hero))??group[0]);
         }}}>{v}</button>)}
-    </div>
+    </div>}
     <div className="super-grid" role="group" aria-label={practice?'Тренировочные расклады':'Приёмы аркады'}>
       {options.filter(k=>filter==='Все'||purposes[k][0]===filter).map(k=><button type="button" key={k} className="super-pick" aria-pressed={k===id} data-locked={!practice&&!canUseMove(g.board,k,hero)} onClick={()=>{select(k);detail.current?.scrollIntoView({block:'nearest'});}}><SuperIcon id={k}/><span>{SPECIALS[k].name}<small>{purposes[k][1]}</small></span></button>)}
     </div>

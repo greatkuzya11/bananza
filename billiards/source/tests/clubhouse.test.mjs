@@ -106,7 +106,7 @@ test('tapping the shaft never flips the aim, detached pointers cannot steer, and
   g.startGesture(4,shaft,shaft);g.endGesture(4,target,target);
   assert.deepEqual(g.placement,target);
   g.shoot();assert.equal(g.placing,false);assert.equal(g.run,null);
-  g.goHome();g.startLesson(2);
+  g.goHome();{g.profile.lessons=[0,1];g.startLesson(2);g.setDialog('');}
   g.startGesture(5,POCKETS[3],POCKETS[3]);g.endGesture(5,POCKETS[3],POCKETS[3]);
   assert.equal(g.called,3);
   g.goHome();g.startDrill('kick');g.selectMove('kick');
@@ -136,7 +136,7 @@ test('power hold cycles both ways and releasing between frames shoots exactly on
 });
 
 test('lost input, opening a menu, changing turns and placement cannot release a stray timed shot',t=>{
-  const g=browser(t).open();g.startLesson(2);g.setPref('holdPower',true);
+  const g=browser(t).open();{g.profile.lessons=[0,1];g.startLesson(2);g.setDialog('');}g.setPref('holdPower',true);
   assert.equal(g.startCharge(5,0),false);g.callPocket(3);
   const manual=g.shotPower;
   for(const cancel of [()=>g.cancelCharge(5),()=>g.resetControls(),()=>{g.setDialog('options');g.setDialog('');}]){
@@ -195,7 +195,7 @@ test('music follows the visible club or arena across setup, play, training and a
   g.setDialog('options');g.setDialog('');assert.equal(scene,'midnight');
   g.themePick('garnet');assert.equal(scene,'garnet');
   g.goHome();assert.equal(scene,'menu');
-  g.startLesson(1);assert.equal(scene,'garnet');
+  g.profile.lessons=[0];g.startLesson(1);assert.equal(scene,'garnet');
   g.goHome();g.themePick('emerald');g.startDrill('herring');assert.equal(scene,'emerald');
   g.goHome();assert.equal(scene,'menu');
 });
@@ -216,15 +216,17 @@ test('each lesson can be passed through the normal shot controls and a miss can 
   const {open,data}=browser(t,{saved:{'bh.pool.solo.arcade.1':s}}),g=open();
   const original=data.get('bh.pool.solo.arcade.1');
   const finish=t.mock.method(g.audio,'finish',()=>{});
-  g.startLesson(0);g.point({x:850,y:400});g.shoot();finishShot(g);
+  g.startLesson(0);g.setDialog('');g.point({x:850,y:400});g.shoot();finishShot(g);
   assert.equal(g.school.outcome.passed,false);assert.equal(g.canAct,false);assert.equal(g.profile.lessons.length,0);
   for(const [index,l] of LESSONS.entries()){
     g.startLesson(index);
+    assert.equal(g.dialog,index===0?'':'intro');
+    g.setDialog('');
     if(l.ball===8){g.shoot();assert.equal(g.run,null);g.callPocket(l.pocket);}
     g.point(lessonContact(l));g.shoot();finishShot(g);
     assert.equal(g.school.outcome.passed,true);
   }
-  g.startLesson(0);g.shoot();g.goHome();
+  g.startLesson(0);g.setDialog('');g.shoot();g.goHome();
   assert.deepEqual(finish.mock.calls.map(c=>c.arguments[0]),[false,true,true,true]);
   assert.deepEqual(g.board,s);assert.equal(data.get('bh.pool.solo.arcade.1'),original);
   assert.deepEqual(g.profile.lessons,[0,1,2]);assert.equal(g.profile.balance,0);assert.deepEqual(g.profile.career.results,{});
@@ -361,6 +363,7 @@ test('visual contacts follow the same shot with sound off and effects can be dis
   const g=open();
   g.setPref('sound',false);
   g.startLesson(0);
+  g.setDialog('');
   g.point({x:950,y:345});
   g.setPower(.95);
   g.shoot();
@@ -389,7 +392,7 @@ test('visual contacts follow the same shot with sound off and effects can be dis
   assert.equal(g.school.outcome.passed,true);
   g.setPref('effects',false);
   const quiet=open();
-  quiet.startLesson(0);quiet.shoot();
+  quiet.startLesson(0);quiet.setDialog('');quiet.shoot();
   quiet.frame(quiet.run.impactAt+16);
   assert.deepEqual(quiet.model().impacts,[]);
   assert.equal(quiet.model().motion,undefined);

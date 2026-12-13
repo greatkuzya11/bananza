@@ -8,7 +8,7 @@ export type Player={display_name:string;id?:number;avatar_url?:string;avatar_col
 export type Table=RoomView & {players:Player[];status:string;bot?:Hero};
 export type Summary={peerId:number;name:string;level:Level;bot?:Hero;rules:string;games:number;wins:number;bestStreak:number};
 type Profile=ArcadeProfile & {prefs:Partial<Prefs>; challenges:Record<string,Match>};
-type Init={aim?:Pick<ClubGame,'power'|'angle'|'spin'|'called'|'placing'|'placement'|'draft'>;profile:Profile;player:Player;peer?:Player;room?:Table;stats:Summary[];count:number;practice?:{lesson?:number;drill?:string;kind?:string}};
+type Init={aim?:Pick<ClubGame,'power'|'angle'|'spin'|'called'|'placing'|'placement'|'draft'>;profile:Profile;player:Player;peer?:Player;room?:Table;stats:Summary[];count:number;practice?:{version?:number;aim?:Pick<ClubGame,'power'|'angle'|'spin'|'called'|'draft'>;intent?:ClubGame['intent'];lesson?:number;drill?:string;kind?:string}};
 export let host:Init|undefined;
 let game:ClubGame|null=null;
 let index=0;
@@ -27,7 +27,8 @@ export function rpc<T>(kind:string,body:object):Promise<T>{
 export function minimize(g:ClubGame){
   const {room,power,angle,spin,called,placing,placement,draft}=g;
   const aim=room && g.canAct?{code:room.code,revision:room.revision,controls:{power,angle,spin,called,placing,placement,draft}}:null;
-  post('minimize',{aim,practice:g.training||g.board.challenge?{lesson:g.school?.index,drill:g.drill?.id,kind:g.board.challenge?.kind}:null});
+  const trainingAim=g.school&&g.canAct?{version:g.profile.schoolVersion,aim:{power,angle,spin,called,draft},intent:g.intent}:{};
+  post('minimize',{aim,practice:g.training||g.board.challenge?{...trainingAim,lesson:g.school?.index,drill:g.drill?.id,kind:g.board.challenge?.kind}:null});
 }
 export function bindGame(g:ClubGame){game=g;post('mounted');}
 export function connect(render:()=>void){

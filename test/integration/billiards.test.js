@@ -187,3 +187,53 @@ test('swipe sensitivity is bounded and stored only for the current player',async
   assert.equal((await request(a,'profile')).prefs.swipeSensitivity,200);
   assert.equal((await request(b,'profile')).prefs.swipeSensitivity,undefined);
 });
+
+test('school progress is verified, versioned and separate from match results',async()=>{
+  const stats=await request(a,'stats');
+  let p=await request(a,'profile');
+  const school=(op,index,extra={},status=200)=>request(a,'profile',{action:'school',op,index,version:p.schoolVersion,...extra},status);
+  await request(a,'profile',{action:'lesson',index:35},400);
+  await request(a,'profile',{action:'cue',item:'bottle'},400);
+  await school('start',35,{},400);
+  await school('shot',0,{shot},400);
+  p=await school('start',0);
+  await school('shot',0,{shot:{...shot,power:4}},400);
+  const old=p.schoolVersion;
+  p=await school('shot',0,{shot,stars:3,lessons:[35]});
+  assert.equal(p.attempt.outcome.passed,false);
+  assert.deepEqual(p.lessons,[]);
+  await school('undo',0,{version:old},409);
+  p=await school('undo',0);
+  await school('undo',0,{},400);
+  assert.deepEqual((await request(a,'profile')).attempt,p.attempt);
+  p=await school('shot',0,{shot:{...shot,angle:-Math.PI/2,power:.36}});
+  assert.equal(p.stars[0],2);
+  assert.deepEqual(p.lessons,[0]);
+  assert.deepEqual(await request(a,'stats'),stats);
+  // Start one table short to exercise the real five-shot finale through HTTP.
+  const save=db.prepare('UPDATE billiards_profiles SET data=? WHERE user_id=?');
+  p.lessons=Array.from({length:35},(_,i)=>i);
+  save.run(JSON.stringify(p),a.user.id);
+  await request(a,'profile',{action:'cue',item:'bottle'},400);
+  p=await school('start',35);
+  for(const [x,y,power,special,setup,called] of [
+    [810,95,.5,'jump'],
+    [990,222.5,.56,'portal',{y:216}],
+    [424,378.7,.18,'domino',{points:[{x:495,y:379},{x:500,y:255},{x:500,y:140}]}],
+    [null,null,.31],
+    [734.79664,188.61577,.52,undefined,undefined,5],
+  ]){
+    const [cue,,,three]=p.attempt.board.balls;
+    const d=Math.hypot(three.x-1000,three.y-500);
+    const angle=Math.atan2((y??three.y+25*(three.y-500)/d)-cue.y,(x??three.x+25*(three.x-1000)/d)-cue.x);
+    p=await school('shot',35,{shot:{...shot,angle,power,special,setup,called}});
+    assert.notEqual(p.attempt.outcome?.passed,false);
+  }
+  assert.equal(p.stars[35],3);
+  assert.equal((await request(a,'profile',{action:'cue',item:'bottle'})).cue,'bottle');
+  const g=await accept(await invite());
+  const next=await action(a,g,'shoot',{shot:{...shot,cue:'banana'}});
+  assert.equal((await request(b,'state')).current.replay.shot.cue,'bottle');
+  await action(b,next,'leave');
+  assert.equal((await request(a,'profile',{action:'cue',item:'banana'})).cue,'banana');
+});

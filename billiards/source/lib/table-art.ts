@@ -11,7 +11,9 @@ import { drawSuperArt } from './super-art';
 import type { SuperVisual } from './super-shots';
 import { beamLight, type AimGuide, type GuidePoint } from './aim-ray';
 import type { CuePose } from "./cue-stroke";
-import { drawBananaCue } from "./banana-cue";
+import { drawCourse,felt,type CourseView } from './school-art';
+import { TABLES } from './school-tables';
+import { drawBananaCue,drawBottleCue } from "./banana-cue";
 import { tableView, worldPoint } from "./table-view";
 import { paintImpacts, paintPocketBurst, paintMotion, type BallMotion, type Impact } from './table-effects';
 import { paintArena, line, ellipse, sphere } from "./arena-materials";
@@ -25,6 +27,7 @@ export type TableModel = {
   motion?: BallMotion;
   charge?: number;
   shot?: Pick<Simulation, "potted" | "elapsed" | "balls">;
+  course?:CourseView; bottle?:boolean; foam?:number;
   cue: CuePose | null;
   theme: TableTheme;
   ballInHand: boolean;
@@ -58,7 +61,7 @@ function shadow() {
   return s;
 }
 
-type Cache = { bg: HTMLCanvasElement; w: number; h: number; upright: boolean; theme: TableTheme };
+type Cache = { chapter?:number; bg: HTMLCanvasElement; w: number; h: number; upright: boolean; theme: TableTheme };
 const tables = new WeakMap<HTMLCanvasElement, Cache>();
 
 export function tablePoint(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
@@ -165,17 +168,39 @@ export function drawTable(canvas: HTMLCanvasElement, model: TableModel, density 
   if (!c) return;
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high";
   const view = tableView(w, h, rect.height > rect.width);
+  const chapter=model.course?Math.floor(model.course.index/6):undefined;
   let cache = tables.get(canvas);
-  if (!cache || cache.w !== w || cache.h !== h || cache.upright !== view.upright || cache.theme !== model.theme) {
+  if (!cache || cache.chapter!==chapter || cache.w !== w || cache.h !== h || cache.upright !== view.upright || cache.theme !== model.theme) {
     const bg = document.createElement("canvas"); bg.width = w; bg.height = h;
     const bc = bg.getContext("2d")!;
     bc.setTransform(view.a, view.b, view.c, view.d, view.e, view.f);
-    paintArena(bc, model.theme, view.upright);
-    cache = { bg, w, h, upright: view.upright, theme: model.theme };
+    paintArena(bc,model.theme,view.upright,chapter?felt[chapter]+(chapter===5?'dc':'99'):undefined);
+    cache = { chapter,bg, w, h, upright: view.upright, theme: model.theme };
     tables.set(canvas, cache);
   }
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h); c.drawImage(cache.bg, 0, 0);
   c.setTransform(view.a, view.b, view.c, view.d, view.e, view.f);
+  const drawCue=model.bottle?drawBottleCue:drawBananaCue;
+  if(model.course){
+    const {index,hint}=model.course;
+    drawCourse(c,model.course,false,view.upright);
+    c.save();
+    for(const b of model.balls){
+      if(b.pocketed)continue;
+      if(TABLES[index].danger?.includes(b.id)||hint?.setup?.ids?.includes(b.id)){
+        c.lineWidth=4;c.strokeStyle=TABLES[index].danger?.includes(b.id)?'#ff453d':'#fff885';
+        sphere(c,b.x,b.y,17);c.stroke();
+      }
+    }
+    if(hint){
+      const b=model.balls[0];
+      c.setLineDash([6,7]);c.lineWidth=3;c.strokeStyle='#ffffaa';c.beginPath();c.moveTo(b.x,b.y);
+      const dx=Math.cos(hint.angle),dy=Math.sin(hint.angle);
+      const d=Math.min(480,((dx>0?987.5:12.5)-b.x)/dx||Infinity,((dy>0?487.5:12.5)-b.y)/dy||Infinity);
+      c.lineTo(b.x+d*dx,b.y+d*dy);c.stroke();
+    }
+    c.restore();
+  }
   motionPreference ??= window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const animate = model.visuals !== false && !motionPreference?.matches;
   if (animate && model.shot) {
@@ -224,7 +249,7 @@ export function drawTable(canvas: HTMLCanvasElement, model: TableModel, density 
       drawPocketFall(c, fall, model.shot.elapsed, surfacePixels,model.challenge);
       if (animate) paintPocketBurst(c,fall,model.shot.elapsed,model.theme);
     }
-    if (model.cue) drawBananaCue(c, model.cue);
+    if (model.cue) drawCue(c,model.cue,undefined,model.foam);
   }
   for (const b of model.balls) {
     if (!b.pocketed && (b.id!==0||!model.super)) drawBall(c, b, surfacePixels,1,model.challenge);
@@ -238,5 +263,5 @@ export function drawTable(canvas: HTMLCanvasElement, model: TableModel, density 
     drawSuperArt(c,v,'over');
   }
   if(model.keeper)drawGoalie(c,model.keeper.x,model.keeper.y,KEEPER_RADIUS,model.keeper.time,view.upright);
-  if (!model.shot && model.cue) drawBananaCue(c, model.cue, animate ? model.charge : undefined);
+  if (!model.shot && model.cue) drawCue(c,model.cue,animate ? model.charge : undefined);
 }

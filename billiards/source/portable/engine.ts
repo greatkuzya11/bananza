@@ -1,3 +1,4 @@
+export {schoolAction,schoolProfile,firstLocked} from '../lib/school';
 export {rack,arcadeBoard,challengeBoard,playShot,shotProblem,seeded} from '../lib/pool';
 export {dayKey,emptyIntent,intentError} from '../lib/arcade';
 export {sameSetup,copySetup} from '../lib/super-shots';

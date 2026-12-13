@@ -93,3 +93,46 @@ export function drawBananaCue(c: Ctx, pose: CuePose, charge?: number) {
   }
   c.restore();
 }
+
+const glass = 'M1 -5 H14 Q17 -4 23 -4 L109 -6 Q125 -6 136 -13 Q143 -17 155 -17 H263 Q272 -17 272 -9 V9 Q272 17 263 17 H155 Q143 17 136 13 Q125 6 109 6 L23 4 Q17 4 14 5 H1Z';
+export function bottleArt(c:Ctx,charge?:number,foam?:number){
+  const outline=new Path2D(glass);
+  c.save();
+  c.fillStyle=linear(c,0,-17,0,17,[[0,'#ffb932'],[.08,'#81340a'],[.21,'#d37a13'],[.32,'#ffd568'],[.45,'#ad5207'],[.6,'#6c2a04'],[.85,'#411704'],[1,'#df7d0f']]);
+  c.fill(outline);c.lineWidth=1.2;c.strokeStyle='#421900';c.stroke(outline);
+  c.clip(outline);
+  c.fillStyle='#ffde7899';c.fillRect(17,-4,102,1.8);
+  c.fillStyle='#fff9bcad';c.fillRect(145,-13,118,2);
+  for(let i=0;i<38;i++){
+    const x=138+(i*29)%131,y=(i*17)%29-14;
+    c.beginPath();c.arc(x,y,.45+i%4*.32,0,Math.PI*2);c.fill();
+  }
+  if(foam!==undefined&&foam>=0&&foam<360){
+    c.fillStyle='#fff2c9';
+    for(let i=0;i<35;i++){
+      c.beginPath();c.arc(145+Math.sin(i*18)*5-foam*.16,(i*13)%31-15,2+i%4,0,7);c.fill();
+    }
+  }
+  c.save();c.translate(206,0);c.rotate(Math.PI);
+  c.fillStyle=linear(c,0,-17,0,17,[[0,'#08251b'],[.64,'#117646'],[1,'#043425']]);
+  c.fillRect(-39,-17,78,34);
+  c.lineWidth=1.6;c.strokeStyle='#ffe18a';c.strokeRect(-37,-14,74,28);
+  c.textAlign='center';c.font='italic 900 15px Georgia';c.fillStyle='#fff0a5';c.fillText('BananZa',0,5);
+  c.restore();
+  if(charge!==undefined){
+    const x=272*(1-charge);
+    c.fillStyle=linear(c,x-25,0,x+25,0,[[0,'#ffcd6500'],[.5,'#fff9aabc'],[1,'#ffcd6500']]);
+    c.fillRect(x-25,-18,50,36);
+  }
+  c.restore();
+  c.fillStyle=linear(c,0,-7,0,7,[[0,'#af5e07'],[.35,'#fff7a4'],[.6,'#e69b11'],[1,'#7f3905']]);
+  c.fillRect(0,-7,9,14);c.fillRect(24,-5,3,10);
+  for(let y=-6;y<=6;y+=3)c.fillRect(6,y,5,1.7);
+}
+export function drawBottleCue(c:Ctx,pose:CuePose,charge?:number,foam?:number){
+  const scale=displayedLength(c,pose)/artLength;
+  c.save();c.globalAlpha*=pose.opacity;
+  c.translate(pose.x,pose.y);c.rotate(pose.angle+Math.PI);c.scale(scale,thicknessScale);
+  c.save();c.translate(1,4+pose.lift);c.fillStyle='#07161877';c.fill(new Path2D(glass));c.restore();
+  bottleArt(c,charge,foam);c.restore();
+}

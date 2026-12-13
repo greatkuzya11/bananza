@@ -8,8 +8,8 @@ export const GOODS=[
 ] as const;
 export type Good=typeof GOODS[number]['id'];
 export type Career={results:Record<string,boolean>;wins:number;streak:number;bestStreak:number};
-export type ArcadeProfile={balance:number;owned:Good[];trail:Trail;fanfare:Fanfare;credits:Record<string,number>;bests:Record<string,number>;career:Career;lessons:number[]};
-export const freshProfile=():ArcadeProfile=>({balance:0,owned:[],trail:'none',fanfare:'classic',credits:{},bests:{},lessons:[],career:{results:{},wins:0,streak:0,bestStreak:0}});
+export type ArcadeProfile={balance:number;owned:Good[];trail:Trail;fanfare:Fanfare;credits:Record<string,number>;bests:Record<string,number>;career:Career;lessons:number[];stars:Record<number,number>;schoolVersion:number;attempt?:import("./school").Attempt;cue:"banana"|"bottle"};
+export const freshProfile=():ArcadeProfile=>({balance:0,owned:[],trail:'none',fanfare:'classic',credits:{},bests:{},lessons:[],stars:{},schoolVersion:0,cue:"banana",career:{results:{},wins:0,streak:0,bestStreak:0}});
 export const PROFILE_KEY='bh.pool.arcade.profile.1';
 export function loadProfile():ArcadeProfile|null {
   try {
