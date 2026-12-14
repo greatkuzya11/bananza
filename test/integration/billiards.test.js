@@ -60,7 +60,7 @@ test('expiry, decline and cancel release the reservation',async()=>{
   assert.equal((await request(a,'state')).current,null);
 });
 test('three bots at each difficulty, server bot turn and no arbitrary profile credit',async()=>{
-  for(const bot of ['max','dron','kuzy'])for(const level of ['easy','club','pro']){
+  for(const bot of ['max','dron','kuzy'])for(const level of ['easy','club','pro','banana']){
     const g=await request(a,'solo',solo(bot,level));
     assert.equal(g.bot,bot);assert.equal(g.level,level);
     await request(a,'solo',solo(),409);

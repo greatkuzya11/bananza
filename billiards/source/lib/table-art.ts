@@ -106,6 +106,22 @@ export function drawAimGuide(c: Ctx, guide: AimGuide, cssScale: number) {
 
 type BallPose = Pick<Ball, "id" | "x" | "y" | "orientation">;
 
+// Draw above the rack so the arrow is visible even on the break.
+function drawAimArrow(c:Ctx, guide:AimGuide, cssScale:number) {
+  const origin=guide.arrowFrom;
+  if(!origin)return;
+  const px=1/cssScale, start=R+3, tip=start+1.5*(4*R-start), head=Math.max(8,4*px);
+  c.save();
+  c.translate(origin.x,origin.y);
+  c.rotate(Math.atan2(guide.ny,guide.nx));
+  c.lineCap=c.lineJoin='round';
+  c.beginPath();
+  c.moveTo(start,0);c.lineTo(tip,0);
+  c.moveTo(tip-head,-head*.62);c.lineTo(tip,0);c.lineTo(tip-head,head*.62);
+  c.strokeStyle='rgba(255,224,125,.65)';c.lineWidth=Math.max(1.3,1.15*px);c.stroke();
+  c.restore();
+}
+
 function drawBall(c: Ctx, ball: BallPose, pixels: number, scale = 1, challenge?:Challenge['kind']) {
   if(challenge==='lilac'&&ball.id>0){
     drawChallengeBallMark(c,ball.id===GOLD_BALL?'gold':'lilac',ball.x,ball.y,R*scale,orientationOf(ball));
@@ -223,7 +239,7 @@ export function drawTable(canvas: HTMLCanvasElement, model: TableModel, density 
   if(model.super)drawSuperArt(c,model.super,'cloth');
   const cueBall = model.balls.find(b => b.id === 0 && !b.pocketed);
   if (model.guide && cueBall) drawAimGuide(c, model.guide, view.scale / ratio);
-  if(model.guide && model.cue && model.guide.ballId!==null && (model.special==='kuzy'||model.special==='max')){
+  if(model.guide && !model.guide.arrowFrom && model.cue && model.guide.ballId!==null && (model.special==='kuzy'||model.special==='max')){
     const g=model.guide, ball=model.balls.find(b=>b.id===g.ballId)!;
     const arc=model.special==='kuzy', angle=model.cue.angle,half=Math.acos(.48),len=165;
     c.save();c.translate(ball.x,ball.y);if(arc)c.rotate(angle);c.lineWidth=1.4;c.setLineDash([4,5]);c.strokeStyle=arc?'#f6d451bd':'#faac63df';
@@ -263,5 +279,6 @@ export function drawTable(canvas: HTMLCanvasElement, model: TableModel, density 
     drawSuperArt(c,v,'over');
   }
   if(model.keeper)drawGoalie(c,model.keeper.x,model.keeper.y,KEEPER_RADIUS,model.keeper.time,view.upright);
+  if(model.guide && cueBall)drawAimArrow(c,model.guide,view.scale/ratio);
   if (!model.shot && model.cue) drawCue(c,model.cue,animate ? model.charge : undefined);
 }

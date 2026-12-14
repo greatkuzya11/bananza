@@ -11,11 +11,12 @@ import { W, H, R, cushions, cushionVelocity, discEntry, firstCushion, pocketCapt
 import { aimReference, LIGHT_RANGE, traceRay, type AimGuide, type Contact, type GuidePoint } from './aim-ray';
 export { W, H, R };
 export const STEP = 1 / 144;
+export const CONTACT_TRANSFER = .975, CUE_ROLL = .44;
 export { POCKETS };
 export type Seat = 0 | 1;
 export type Group = 'solid' | 'stripe';
 export type Theme = 'emerald' | 'midnight' | 'garnet';
-export type Level = 'easy' | 'club' | 'pro';
+export type Level = 'easy' | 'club' | 'pro' | 'banana';
 export type Point = { x: number; y: number };
 export type Ball = Point & { id: number; vx: number; vy: number; pocketed: boolean; orientation?: Orientation };
 type RollingBall = Ball & { orientation: Orientation };
@@ -314,12 +315,12 @@ function moveOnCloth(sim:Simulation,dt:number,checkPairs:boolean,sound?:Sound){
         }
       }
       const heading=firstContact?Math.atan2(a.vy,a.vx):0;
-      const impulse=.975*incoming;
+      const impulse=CONTACT_TRANSFER*incoming;
       a.vx-=impulse*nx; a.vy-=impulse*ny; b.vx+=impulse*nx; b.vy+=impulse*ny;
       if(firstContact) {
         sim.first=b.id;
         onFirstHit(sim,b,incoming,heading);
-        const roll=incoming*sim.spinY*.44;
+        const roll=incoming*sim.spinY*CUE_ROLL;
         a.vx+=roll*nx; a.vy+=roll*ny; sim.spinY=0;
         if(sim.super)firstSuper(sim,b,nx,ny);
       }
@@ -446,7 +447,7 @@ export function shotGuide(board: Match, shot: Shot, balls = board.balls, cue: Po
   let ball = sim.balls[0];
   ball.x = cue.x; ball.y = cue.y;
   const path: GuidePoint[] = [{x:cue.x,y:cue.y}], objectPath: GuidePoint[] = [];
-  let track = path, heading = shot.angle, distance = 0;
+  let track = path, heading = shot.angle, distance = 0, arrowFrom: Point | undefined;
 
   function record(p: Point, move = false) {
     const last = track.at(-1);
@@ -472,7 +473,7 @@ export function shotGuide(board: Match, shot: Shot, balls = board.balls, cue: Po
     point(id,p,move){if(id===ball.id && !sim.preview?.blocked)record(p,move);},
     hit(contact,target){
       record(contact);
-      if(contactOnly)return;
+      if(contactOnly){arrowFrom={x:target.x,y:target.y};return;}
       ball=sim.balls[target.id]; track=objectPath;
       record(target);
       heading = Math.atan2(contact.ny, contact.nx);
@@ -480,7 +481,7 @@ export function shotGuide(board: Match, shot: Shot, balls = board.balls, cue: Po
   };
   while (!sim.done && distance < LIGHT_RANGE) {
     step(sim);
-    if(contactOnly && sim.preview.contact)return {...sim.preview.contact,path,objectPath};
+    if(contactOnly && sim.preview.contact)return {...sim.preview.contact,path,objectPath,arrowFrom};
     if(sim.preview.blocked)break;
     if (ball.pocketed) {
       const fall = sim.potted.find(p => p.id === ball.id);

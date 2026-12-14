@@ -1,47 +1,16 @@
-import { R,W,H,POCKETS,canPlace,onBlack,targets,playShot,other,aimGuide } from './pool';
+import { R,W,H,POCKETS,onBlack,targets,playShot,other,aimGuide } from './pool';
+import { directPlans,distance,openPath,type Plan } from './opponent-plans';
+import { bananaShot } from './opponent-banana';
 import { canCatch, canSpecial, canUseMove, curvature, curveSpan } from './arcade';
 import { defaultSetup, railMount, setupProblem } from './super-shots';
 import { bananaPlans } from './opponent-tricks';
 import type { Hero } from './heroes';
-import type { Ball,Level,Match,Point,Shot } from './pool';
+import type { Ball,Level,Match,Shot } from './pool';
 
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
-function openPath(a: Point,b: Point,balls: Ball[],skip: number,skip2=0) {
-  const x=b.x-a.x,y=b.y-a.y,len=x*x+y*y;
-  for(const ball of balls) {
-    if(ball.pocketed || ball.id===skip || ball.id===skip2 || ball.id===0) continue;
-    const t=Math.max(0,Math.min(1,((ball.x-a.x)*x+(ball.y-a.y)*y)/len));
-    if((a.x+t*x-ball.x)**2+(a.y+t*y-ball.y)**2 < (R*1.98)**2) return false;
-  }
-  return true;
-}
-type Plan={shot:Shot;cost:number};
 function ordinaryShot(s:Match,level:Level,random:()=>number): Shot {
   const cue=s.balls[0], wanted=targets(s), black=onBlack(s);
   if(s.opening) return {angle:Math.atan2(s.balls[1].y-cue.y,s.balls[1].x-cue.x)+(random()-.5)*.009,power:.91+random()*.085,spinX:0,spinY:.08};
-  const plans: Plan[]=[];
-  for(const b of wanted) for(let pi=0;pi<POCKETS.length;pi++) {
-    const p=POCKETS[pi], path=distance(b,p), nx=(p.x-b.x)/path,ny=(p.y-b.y)/path;
-    const ghost={x:b.x-2*R*nx,y:b.y-2*R*ny};
-    if(ghost.x<R || ghost.x>W-R || ghost.y<R || ghost.y>H-R || !openPath(b,p,s.balls,b.id)) continue;
-    const starts:Point[]=[cue];
-    if(s.inHand) {
-      for(const d of [112,62,165]) {
-        const pos={x:ghost.x-nx*d,y:ghost.y-ny*d};
-        if(canPlace(s.balls,pos)) {starts.unshift(pos);break;}
-      }
-    }
-    for(const pos of starts) {
-      const travel=distance(pos,ghost); if(travel<.1) continue;
-      const ux=(ghost.x-pos.x)/travel,uy=(ghost.y-pos.y)/travel, dot=nx*ux+ny*uy;
-      if(dot<.15 || !openPath(pos,ghost,s.balls,b.id)) continue;
-      const speedAtImpact=(Math.sqrt(2*108*path)+60)/Math.max(.18,dot);
-      const speed=Math.sqrt(speedAtImpact**2+2*116*travel)+55;
-      const power=Math.max(.15,Math.min(.99,((Math.max(108,speed)-100)/1430)**(1/1.12)));
-      plans.push({cost:travel*.38+path*.64+(1-dot)*750,shot:{angle:Math.atan2(uy,ux),power,spinX:0,spinY:0,called:black?pi:null,...(s.inHand?{place:{x:pos.x,y:pos.y}}:{})}});
-    }
-  }
-  plans.sort((a,b)=>a.cost-b.cost);
+  const plans=directPlans(s);
   if(plans.length) {
     let pick=plans[0];
     const count=Math.min(plans.length,level==='pro'?7:level==='club'?3:1);
@@ -81,6 +50,7 @@ function ordinaryShot(s:Match,level:Level,random:()=>number): Shot {
 }
 
 export function chooseShot(s:Match,level:Level,random=Math.random,hero:Hero='dron'):Shot {
+  if(level==='banana')return bananaShot(s,hero);
   const base=ordinaryShot(s,level,random);
   if(!canCatch(s))return base;
   const wanted=new Set(targets(s).map(b=>b.id)), origin=base.place??s.balls[0];

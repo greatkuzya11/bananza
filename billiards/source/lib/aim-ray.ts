@@ -14,7 +14,7 @@ export function beamLight(distance: number, rollEnd = Infinity) {
 
 export type GuidePoint = Point & { move?: boolean };
 export type Contact = Point & { ballId: number | null; nx: number; ny: number };
-export type AimGuide = Contact & { path: GuidePoint[]; objectPath: GuidePoint[]; seedRays?: Point[]; rollEnd?: number };
+export type AimGuide = Contact & { path: GuidePoint[]; objectPath: GuidePoint[]; arrowFrom?: Point; seedRays?: Point[]; rollEnd?: number };
 type RayBall = Pick<Ball, 'id' | 'x' | 'y' | 'pocketed'>;
 type RayOptions = { range: number; speed: number; spin?: number; radius?: number; movingId?: number };
 const EPS = .00001;

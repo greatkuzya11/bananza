@@ -82,6 +82,7 @@ test('a tap moves one native pixel, key repeat moves 1.5 reference pixels and Sh
     const angle=game.angle;
     game.fine(1,false,true);
     close((angle-game.angle)*AIM_REFERENCE*game.tableScale*1.25,1.5);
-    assert.equal(game.model().guide,null);
+    assert.ok(game.model().guide.path.length>=2);
+    assert.deepEqual(game.model().guide.objectPath,[]);
   }
 });

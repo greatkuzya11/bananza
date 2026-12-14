@@ -24,7 +24,7 @@ import { LESSONS } from './pool-school';
 
 export type Dialog = '' | 'rules' | 'settings' | 'online' | 'leave' | 'restart' | 'spin' | 'arcade' | 'special' | 'shop' | 'setup' | 'options' | 'profile' | 'school' | 'intro' | 'tutor' | 'supers';
 export type Prefs = {theme:Theme;level:Level;sound:boolean;music:boolean;guide:boolean;effects:boolean;holdPower:boolean;swipeSensitivity:number;name:string;hero:Hero|null;rules:'classic'|'arcade'};
-const defaults:Prefs={theme:'emerald',level:'club',sound:true,music:true,guide:true,effects:true,holdPower:false,swipeSensitivity:SWIPE.defaultValue,name:'',hero:null,rules:'arcade'};
+const defaults:Prefs={theme:'emerald',level:'club',sound:true,music:true,guide:false,effects:true,holdPower:false,swipeSensitivity:SWIPE.defaultValue,name:'',hero:null,rules:'arcade'};
 type Run = {
   impacts: Impact[];
   motion?: BallMotion;
@@ -188,11 +188,11 @@ export class ClubGame {
       const p=read<Partial<Prefs>>('luza.prefs.1',localStorage);
       if(p) this.prefs={
         theme:['midnight','garnet'].includes(String(p.theme))?p.theme!:defaults.theme,
-        level:['easy','pro'].includes(String(p.level))?p.level!:defaults.level,
+        level:['easy','pro','banana'].includes(String(p.level))?p.level!:defaults.level,
         swipeSensitivity:isSwipeSensitivity(p.swipeSensitivity)?p.swipeSensitivity:defaults.swipeSensitivity,
         name:typeof p.name==='string'?p.name.slice(0,20):'',
         sound:p.sound!==false, music:typeof p.music==='boolean'?p.music:p.sound!==false,
-        guide:p.guide!==false, effects:p.effects!==false, holdPower:p.holdPower===true, hero:isHero(p.hero)?p.hero:null, rules:p.rules==='classic'?'classic':'arcade',
+        guide:p.guide===true, effects:p.effects!==false, holdPower:p.holdPower===true, hero:isHero(p.hero)?p.hero:null, rules:p.rules==='classic'?'classic':'arcade',
       };
       const legacy=read<Match>('luza.solo.2',localStorage);
       if(legacy && !p?.rules)this.prefs.rules='classic';
@@ -743,7 +743,7 @@ export class ClubGame {
         ? {...this.selectedShot(),special:mark.id,setup:mark.setup}
         : this.botPlan ?? this.selectedShot();
       cuePose = aimingCue(createCueStroke(cue, input));
-      if (this.prefs.guide||this.training) guide=shotGuide(this.board,input,balls,cue);
+      guide=shotGuide(this.board,input,balls,cue,!this.prefs.guide);
     }
     const sim=this.run?.sim,phase=this.run&&this.board.challenge?.kind==='goalie'?(this.run.shot.keeperTime??0)+this.run.sinceImpact/1000:this.keeperTime;
     const preview=this.draft?{...this.selectedShot(),special:this.draft.id,setup:this.draft.setup}:this.run?.shot??this.botPlan??this.selectedShot();

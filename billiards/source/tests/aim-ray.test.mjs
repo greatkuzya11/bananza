@@ -173,6 +173,29 @@ test('rounded jaws and all six pocket entrances follow the playable bounce or fa
   near(pathDistance(g.objectPath,samplePocketFall(fall,fall.start+.65*fall.entryTime)),0,.1);
 });
 
+test('default guide keeps cue banks and only marks the first object direction until switched on', async () => {
+  const { ClubGame } = await import('../lib/session.ts');
+  const game=new ClubGame();
+  game.resumeTable();
+  game.board=table([210,280],[[411.5,174.5]]);
+  Object.assign(game,{angle:stroke.angle,power:stroke.power});
+  assert.equal(game.prefs.guide,false);
+  const short=game.model().guide;
+  assert.equal(short.ballId,1);
+  assert.deepEqual(short.objectPath,[]);
+  near(gap(short.arrowFrom,game.board.balls[1]),0);
+  near(short.arrowFrom.x-short.x,2*R*short.nx);
+  near(short.arrowFrom.y-short.y,2*R*short.ny);
+  game.prefs.guide=true;
+  const full=game.model().guide;
+  assert.deepEqual(short.path,full.path);
+  assert.ok(full.objectPath.length>1);
+  assert.equal(full.arrowFrom,undefined);
+  game.prefs.guide=false;
+  game.board=table([210,280]);
+  assert.equal(game.model().guide.arrowFrom,undefined);
+});
+
 test('the renderer uses continuously falling light over cushions, ball contact and portal gaps', () => {
   function inspect(guide,scale){
     const gradients=[], edges=[];

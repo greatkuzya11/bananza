@@ -14,7 +14,7 @@ import {Icon} from './glyphs';
 export const arenas:{id:Theme;title:string}[]=[
   {id:'emerald',title:'Банановая роща'},{id:'midnight',title:'Двор «Ловлю»'},{id:'garnet',title:'Библиотека'},
 ];
-export const levels:Record<Level,string>={easy:'Новичок',club:'Опытный',pro:'Мастер'};
+export const levels:Record<Level,string>={easy:'Новичок',club:'Опытный',pro:'Мастер',banana:'Банан'};
 type GameProps={g:ClubGame};
 
 export function HeroPicker({value,choose,disabled=false}:{value:Hero;choose:(h:Hero)=>void;disabled?:boolean}){

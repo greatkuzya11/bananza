@@ -211,7 +211,7 @@ function Rules(){return <div className="rules-copy">
   <div><h3>Как выиграть</h3><p>Забейте семь шаров своей группы, затем закажите лузу и забейте восьмёрку. Восьмёрка раньше времени, в другой лузе или с фолом приносит победу сопернику.</p></div>
   <div><h3>Разбой и группы</h3><p>На разбое забейте шар или доведите до борта четыре разных прицельных шара. Стол остаётся открытым. Первый чисто забитый цветной шар после разбоя определяет сплошные (1–7) и полосатые (9–15). Если упали обе группы, считается первый шар. Восьмёрка на разбое возвращается на точку.</p></div>
   <div><h3>Ход и фолы</h3><p>Чисто забили свой шар — играете дальше. Сначала коснитесь шара своей группы, затем любой шар должен коснуться борта или упасть в лузу. При фоле соперник получает биток с руки и может поставить его на свободное место.</p></div>
-  <div><h3>Управление</h3><p>Управляйте кием со стороны рукояти. Свайп влево сдвигает рукоять влево, свайп вправо — вправо. Начинайте жест в любом месте стола, даже под кием. Касание шара наводит кий на него. Кнопки ← и → и стрелки клавиатуры двигают рукоять так же. Одно нажатие сдвигает прицел примерно на пиксель, с Shift — на четверть пикселя. Светлая линия показывает путь битка, золотистая — путь прицельного шара. При обычном ударе по центру сила меняет скорость и дальность. За местом остановки линия тускнеет. Белый шар в панели открывает настройку вращения.</p>
+  <div><h3>Управление</h3><p>Управляйте кием со стороны рукояти. Свайп влево сдвигает рукоять влево, свайп вправо — вправо. Начинайте жест в любом месте стола, даже под кием. Касание шара наводит кий на него. Кнопки ← и → и стрелки клавиатуры двигают рукоять так же. Одно нажатие сдвигает прицел примерно на пиксель, с Shift — на четверть пикселя. Светлая линия показывает путь битка, золотистая стрелка — направление прицельного шара. Чтобы увидеть весь его путь, включите «Линию прицела для читеров». При обычном ударе по центру сила меняет скорость и дальность. За местом остановки линия тускнеет. Белый шар в панели открывает настройку вращения.</p>
     <p>Выберите силу ползунком и нажмите «Ударить» или пробел. В настройках можно включить «Удар удержанием». Зажмите кнопку удара или пробел, следите за шкалой и отпустите в нужный момент. Сила растёт до 100%, затем снижается до 4%, и цикл повторяется.</p></div>
 </div>;}
 type MenuProps={g:ClubGame;focus:boolean;fullscreen:()=>void};
@@ -246,8 +246,8 @@ function Options({g,focus,fullscreen}:MenuProps){return <>
         <span><Icon name="music"/><span className="music-label">Музыка<small id="music-title">{soundtrack[g.musicScene].title}</small></span></span><i className="toggle" aria-hidden="true"/></button>
       <button className="menu-row" role="switch" aria-label="Спецэффекты" aria-checked={g.prefs.effects} onClick={()=>g.setPref('effects',!g.prefs.effects)}>
         <span><Icon name="sparkles"/>Спецэффекты</span><i className="toggle" aria-hidden="true"/></button>
-      <button className="menu-row" role="switch" aria-label="Линия прицела" aria-checked={g.prefs.guide} onClick={()=>g.setPref('guide',!g.prefs.guide)}>
-        <span><Icon name="target"/>Линия прицела</span><i className="toggle" aria-hidden="true"/></button>
+      <button className="menu-row" role="switch" aria-label="Линия прицела для читеров" aria-checked={g.prefs.guide} onClick={()=>g.setPref('guide',!g.prefs.guide)}>
+        <span><Icon name="target"/>Линия прицела для читеров</span><i className="toggle" aria-hidden="true"/></button>
       <button className="menu-row" role="switch" aria-label="Удар удержанием" aria-describedby="hold-hint" aria-checked={g.prefs.holdPower} onClick={()=>g.setPref('holdPower',!g.prefs.holdPower)}>
         <span><Icon name="meter"/><span className="music-label">Удар удержанием<small id="hold-hint">Удерживайте кнопку или пробел. Отпустите на нужной силе.</small></span></span><i className="toggle" aria-hidden="true"/></button>
       <SwipeSensitivity g={g}/>

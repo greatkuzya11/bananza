@@ -134,7 +134,7 @@ module.exports = function createBilliards({app,db,auth,sendToUser,notify,canCont
       const {rules,theme,bot,level,hero}=body;
       check(['classic','arcade'].includes(rules) && ['emerald','midnight','garnet'].includes(theme));
       check(rules==='classic' || engine.isHero(hero));
-      if(solo) check(engine.isHero(bot) && ['easy','club','pro'].includes(level));
+      if(solo) check(engine.isHero(bot) && ['easy','club','pro','banana'].includes(level));
       options={rules,theme,bot:solo?bot:null,level:solo?level:null,heroes:[rules==='arcade'?hero:'kuzy',solo?bot:'dron'],first:0,rack:1,scores:[0,0]};
     }
     const id=randomUUID(), time=now();

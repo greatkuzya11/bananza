@@ -74,6 +74,7 @@ test('notes launches bot match and supports returning to chat',async({page})=>{
   await open(page);
   await expect(club(page).locator('.dialog-body>.gold-button')).toHaveText(/Start game/);
   await club(page).locator('.hero-card[data-hero=max]').click();
+  await expect(club(page).locator('option[value=banana]')).toHaveText('Banana');
   await club(page).locator('select').selectOption('easy');
   await club(page).locator('.dialog-body>.gold-button').click();
   await expect(club(page).locator('canvas')).toBeVisible();
@@ -288,6 +289,11 @@ test('swipe sensitivity persists between the lobby and match and resets to 100%'
   const game=club(page),slider=game.getByRole('slider',{name:'Swipe sensitivity'});
   const saved=async()=>(await api.request('/api/billiards/profile')).data.prefs.swipeSensitivity;
   await game.locator('.lobby-gear').click();
+  const guide=game.getByRole('switch',{name:'Aim line for cheaters'});
+  await expect(guide).not.toBeChecked();
+  await guide.click();
+  await expect(guide).toBeChecked();
+  await expect.poll(async()=>(await api.request('/api/billiards/profile')).data.prefs.guide).toBe(true);
   await expect(slider).toHaveValue('100');
   await slider.press('ArrowLeft');
   await expect(game.locator('.swipe-setting output')).toHaveText('99.5%');
@@ -302,6 +308,9 @@ test('swipe sensitivity persists between the lobby and match and resets to 100%'
   await page.locator('#poolBar .pool-resume').click();
   await game.locator('.menu-button').click();
   await game.locator('.more-settings > summary').click();
+  await expect(guide).toBeChecked();
+  await guide.click();
+  await expect(guide).not.toBeChecked();
   await expect(slider).toHaveValue('1');
   await game.getByRole('button',{name:'Reset sensitivity to 100%'}).click();
   await expect(slider).toHaveValue('100');
