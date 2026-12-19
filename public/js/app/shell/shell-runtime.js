@@ -783,33 +783,15 @@
           const ownerId = roleCtx ? roleCtx.ownerId : Number(chat?.created_by || 0);
           memberList.innerHTML = members.map((user) => renderChatMemberItem(user, { ownerId, canRemove: roleCtx ? roleCtx.canRemoveUser(user) : false, roleActions: roleCtx?.roleActionsFor(user) || null })).join('');
     
+          if (chat.type === 'group' || chat.type === 'general') {
+            window.BananzaLiveVoice?.addMemberActions?.(memberList, chat.id);
+          }
           // Update status indicators in modal
           try { refreshChatMemberStatuses(); } catch (e) {}
           try { refreshChatInfoStatus(); } catch (e) {}
-          try {
-            const botData = { bots: [] };
-            const botSection = $('#chatBotInfoSection');
-            const botList = $('#chatBotList');
-            const bots = Array.isArray(botData?.bots) ? botData.bots : [];
-            if (botSection && botList) {
-              if (!bots.length) {
-                botSection.classList.add('hidden');
-                botList.innerHTML = '';
-              } else {
-                botSection.classList.remove('hidden');
-                botList.innerHTML = bots.map((bot) => `
-                  <div class="user-list-item is-ai-bot" data-uid="${bot.user_id}">
-                    ${avatarHtml(bot.name, bot.avatar_color, bot.avatar_url)}
-                    <div class="user-list-copy">
-                      <div class="name">${esc(bot.name)}</div>
-                      <div class="user-list-meta">${esc(['@' + (bot.mention || ''), bot.model || ''].filter(Boolean).join(' \u2022 '))}</div>
-                    </div>
-                  </div>
-                `).join('');
-              }
-            }
-          } catch (e) {}
-    
+          // Bots and their voice actions are rendered in the member list.
+          $('#chatBotInfoSection')?.classList.add('hidden');
+
           getChatRolesUi()?.bindMemberRoleActions(memberList, members, currentChatId);
           // Remove member handlers
           memberList.querySelectorAll('.member-remove').forEach(btn => {

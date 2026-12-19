@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/css/calls.css?v=20260621-call-mobile-controls">
   <link rel="stylesheet" href="/css/voice.css?v=glass-voice-play-2">
   <link rel="stylesheet" href="/css/telegram-transcription.css?v=20260915-settings-spacing">
-  <link rel="stylesheet" href="/css/live-voice.css?v=voice-admin-2">
+  <link rel="stylesheet" href="/css/live-voice.css?v=voice-profile-1">
   <link rel="stylesheet" href="/css/video-notes.css?v=glass-video-controls-3">
   <script src="/js/dialogs.js"></script>
 </head>
@@ -1046,7 +1046,6 @@
               <button id="openAiOpenImageBots" type="button" class="weather-action-btn">Open image bots</button>
               <button id="openAiOpenConvertBots" type="button" class="weather-action-btn">Open convert bots</button>
               <button id="openAiOpenChatShotBots" type="button" class="weather-action-btn">Open ChatShot bots</button>
-              <button id="openAiOpenVoiceBots" type="button" class="weather-action-btn" data-i18n="lv_open"></button>
             </div>
           </div>
 
@@ -1185,16 +1184,6 @@
   </div>
 
   <!-- OpenAI Voice Bot Settings -->
-  <div id="openAiVoiceBotsModal" class="modal hidden" aria-labelledby="openAiVoiceBotsTitle">
-    <div class="modal-content wide">
-      <div class="modal-header">
-        <h3 id="openAiVoiceBotsTitle" data-i18n="lv_adminTitle"></h3>
-        <button type="button" class="modal-close" data-i18n-aria-label="lv_close">&#10005;</button>
-      </div>
-      <div class="modal-body"><div id="openAiVoiceBotsBlock" class="ai-bot-settings-block"></div></div>
-    </div>
-  </div>
-
   <div id="openAiVoiceDetailsModal" class="modal hidden" aria-labelledby="openAiVoiceDetailsTitle">
     <div class="modal-content wide">
       <div class="modal-header">
@@ -1271,6 +1260,7 @@
             <label class="ai-bot-field">Tone<textarea id="aiBotTone" class="modal-input" rows="2"></textarea></label>
             <label class="ai-bot-field">Behavior rules<textarea id="aiBotRules" class="modal-input" rows="4" maxlength="8000"></textarea></label>
             <label class="ai-bot-field">Speech patterns<textarea id="aiBotSpeech" class="modal-input" rows="3"></textarea></label>
+            <div id="aiBotVoice" class="lv-profile"></div>
             <div class="ai-bot-actions">
               <button id="aiBotSaveBottom" type="button" class="btn-primary">Сохранить бота</button>
             </div>
@@ -1400,6 +1390,7 @@
             <label class="ai-bot-field">Tone<textarea id="openAiUniversalBotTone" class="modal-input" rows="2"></textarea></label>
             <label class="ai-bot-field">Behavior rules<textarea id="openAiUniversalBotRules" class="modal-input" rows="4" maxlength="8000"></textarea></label>
             <label class="ai-bot-field">Speech patterns<textarea id="openAiUniversalBotSpeech" class="modal-input" rows="3"></textarea></label>
+            <div id="openAiUniversalBotVoice" class="lv-profile"></div>
             <div class="ai-bot-actions">
               <button id="openAiUniversalBotSaveBottom" type="button" class="btn-primary">Save bot</button>
             </div>
@@ -3164,7 +3155,7 @@
   <script src="/js/sounds.js"></script>
   <script src="/js/messageCache.js"></script>
   <script src="/js/ai-image-risk.js"></script>
-  <script src="/js/i18n.js?v=voice-admin-2"></script>
+  <script src="/js/i18n.js?v=bot-save-3"></script>
   <script src="/vendor/leaflet/leaflet.js?v=1.9.4"></script>
   <script src="/js/document-editor.bundle.js?v=20260620-doc-image-handles1"></script>
   <script src="/js/qip-infium-original.js?v=20260523-qip-infium-original"></script>
@@ -3174,7 +3165,7 @@
   <script src="/js/app/bridge.js?v=20260530-app-shell"></script>
   <script src="/js/app/performance.js?v=20260602-performance-baseline"></script>
   <script src="/js/app/feature-loader.js?v=20260602-feature-loader"></script>
-  <script src="/js/app/feature-registry.js?v=20261003-admin-logs"></script>
+  <script src="/js/app/feature-registry.js?v=bot-save-3"></script>
   <script src="/js/app/config.js?v=20260531-core-helpers"></script>
   <script src="/js/app/i18n-helpers.js?v=20260531-core-helpers"></script>
   <script src="/js/app/formatters.js?v=20260531-core-helpers"></script>
@@ -3187,8 +3178,8 @@
     <script src="/js/app/chat-header-actions.js?v=20261107-capsule-overflow"></script>
     <script src="/js/app/shell/mobile-composer-guard.js?v=20261128-longpress-keyboard"></script>
     <script src="/js/app/shell/events.js?v=20261129-group-roles-polish"></script>
-    <script src="/js/app/shell/ui-runtime.js?v=20261215-live"></script>
-    <script src="/js/app/shell/shell-runtime.js?v=20261206-privacy"></script>
+    <script src="/js/app/shell/ui-runtime.js?v=voice-profile-1"></script>
+    <script src="/js/app/shell/shell-runtime.js?v=voice-profile-1"></script>
     <script src="/js/app/shell/mobile-runtime-adapters.js?v=20260601-runtime-final"></script>
     <script src="/js/app/modal-manager.js?v=20261107-chat-capsule"></script>
   <script src="/js/app/settings/ui-settings.js?v=20261107-poll-composer"></script>
@@ -3288,8 +3279,8 @@
   <script src="/js/video-notes/VideoNoteFeature.js"></script>
   <script src="/js/voice.js"></script>
   <script src="/js/live-voice/orb.js"></script>
-  <script src="/js/live-voice/chat.js?v=voice-admin-2"></script>
-  <script src="/js/live-voice/admin.js?v=voice-admin-2"></script>
+  <script src="/js/live-voice/chat.js?v=voice-profile-1"></script>
+  <script src="/js/live-voice/admin.js?v=voice-profile-1"></script>
   <script src="/js/telegram-transcription.js?v=20261025-telegram-groups"></script>
 </body>
 </html>

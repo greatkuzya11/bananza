@@ -38,19 +38,10 @@ module.exports = function register(services) {
       .all();
   }
   adminRoute('get', '', () => ({
-    bots: store.list().map(store.safeBot),
     voices,
     defaults,
     tools: [...hosted, ...Object.keys(actions)],
-    chats: db
-      .prepare(
-        `SELECT c.id,c.name,c.type,group_concat(u.display_name,', ') AS participants
-      FROM chats c LEFT JOIN chat_members m ON c.id=m.chat_id AND c.type='private'
-      LEFT JOIN users u ON u.id=m.user_id WHERE NOT c.is_document GROUP BY c.id ORDER BY c.name`
-      )
-      .all(),
     available: !!(getGlobalSettings().enabled && getApiKey()),
-    stats: stats(),
   }));
   adminRoute('get', '/stats', stats);
   adminRoute('get', '/models', async () => {
@@ -130,53 +121,37 @@ module.exports = function register(services) {
     });
     return JSON.parse(result.text);
   });
-  adminRoute('post', '', (req) => store.save(req.body));
-  adminRoute('put', '/:id', (req) => {
-    check(/^[1-9]\d*$/.test(req.params.id));
-    const bot = store.save(req.body, Number(req.params.id));
-    sessions.invalidate(bot.id, true);
-    services.notifyUserUpdated?.(bot.user_id);
-    return bot;
-  });
-  adminRoute('delete', '/:id', (req) => {
-    const bot = store.get(req.params.id);
-    sessions.invalidate(bot.id);
-    db.prepare("DELETE FROM ai_bots WHERE id=? AND kind='voice'").run(bot.id);
-    return { ok: true };
-  });
-  adminRoute(
-    'post',
-    '/:id/avatar',
-    upLimiter,
-    (req, res, next) => {
-      try {
-        req.voiceBot = store.get(req.params.id);
-        next();
-      } catch {
-        res.status(404).json({ code: 'unavailable' });
-      }
-    },
-    file(services.avatarUpload.single('avatar')),
-    (req) => {
-      check(req.file);
-      const bot = req.voiceBot;
-      db.prepare('UPDATE users SET avatar_url=? WHERE id=?').run(
-        '/uploads/avatars/' + req.file.filename,
-        bot.user_id
-      );
-      services.removeAvatarFile(bot.avatar);
-      services.notifyUserUpdated?.(bot.user_id);
-      return store.safeBot(store.get(bot.id));
+  // Test unsaved shared fields without writing them or accepting IDs or secrets from the draft.
+  function draftProfile(draft) {
+    if (!draft) return {};
+    const fields = {};
+    for (const [key, limit] of Object.entries({ name: 50, style: 1000, tone: 1000, behavior_rules: 8000, speech_patterns: 4000 })) {
+      if (typeof draft[key] === 'string') fields[key] = draft[key].trim().slice(0, limit);
     }
-  );
+    fields.allow_document = draft.allow_document === true;
+    fields.allow_image_generate = draft.allow_image_generate === true;
+    return fields;
+  }
   adminRoute('post', '/configuration', (req) => {
-    const session = buildSession(validate(req.body), { userId: req.user.id });
+    const draft = draftProfile(req.body.draft);
+    const session = buildSession(validate(req.body), {
+      userId: req.user.id,
+      profile: req.body.draft ? services.voiceProfile(draft) : '',
+      canUseTool: (name) => !req.body.draft || store.canUseTool(draft, name),
+    });
     delete session.safety_identifier;
     return session;
   });
   adminRoute('post', '/test', msgLimiter, (req) => {
-    const current = req.body.botId ? store.get(req.body.botId) : { id: 0, name: 'Live', credentials: '' };
-    return sessions.start(req, { ...current, config: validate(req.body.config) }, null, true);
+    const current = { id: 0, name: 'Live', credentials: '' };
+    if (req.body.botId) {
+      const row = db.prepare(`SELECT b.id,b.name,b.style,b.tone,b.behavior_rules,b.speech_patterns,b.allow_image_generate,b.allow_document,v.credentials
+        FROM ai_bots b LEFT JOIN ai_voice_bot_settings v ON v.bot_id=b.id
+        WHERE b.id=? AND b.provider='openai' AND b.kind IN ('text','universal')`).get(req.body.botId);
+      check(row, 'unavailable', 404);
+      Object.assign(current, row);
+    }
+    return sessions.start(req, { ...current, ...draftProfile(req.body.draft), config: validate(req.body.config) }, null, true);
   });
   adminRoute('post', '/sessions/:id/close', (req) => sessions.close(req, true));
   app.get(
@@ -185,11 +160,7 @@ module.exports = function register(services) {
     route((req) => {
       const chat = Number(req.params.chatId);
       check(store.member(chat, req.user.id), 'denied', 403);
-      if (!getGlobalSettings().enabled || !getApiKey()) return [];
-      return store
-        .list()
-        .filter((b) => b.enabled && (b.global || b.chats.includes(chat)))
-        .map(store.publicBot);
+      return store.list(chat, req.user.id);
     })
   );
   app.post(

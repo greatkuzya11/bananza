@@ -4,7 +4,7 @@ module.exports = function initLive(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS ai_voice_bot_settings (
       bot_id INTEGER PRIMARY KEY REFERENCES ai_bots(id) ON DELETE CASCADE,
-      config TEXT NOT NULL, credentials TEXT NOT NULL DEFAULT ''
+      config TEXT NOT NULL, credentials TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS ai_voice_chats (
       bot_id INTEGER REFERENCES ai_voice_bot_settings(bot_id) ON DELETE CASCADE,
@@ -41,4 +41,22 @@ module.exports = function initLive(db) {
       UPDATE ai_voice_sessions SET sources=NULL WHERE message_id=OLD.id;
     END;
   `);
+  // Convert in place. Historical cards, sessions and encrypted tool credentials keep their IDs.
+  db.transaction(() => {
+    if (!db.pragma('table_info(ai_voice_bot_settings)').some((column) => column.name === 'enabled')) {
+      db.exec('ALTER TABLE ai_voice_bot_settings ADD COLUMN enabled INTEGER NOT NULL DEFAULT 0');
+    }
+    const legacy = db.prepare(`SELECT b.id, v.config FROM ai_bots b
+      LEFT JOIN ai_voice_bot_settings v ON v.bot_id=b.id
+      WHERE b.provider='openai' AND b.kind='voice'`).all();
+    for (const { id, config } of legacy) {
+      if (!config) throw new Error('Missing voice settings for bot ' + id);
+      const { instructions = '', backend } = JSON.parse(config);
+      db.prepare(`UPDATE ai_bots SET kind='universal', allow_text=1, available_in_all_chats=0,
+        response_model=coalesce(nullif(response_model,''),?),
+        behavior_rules=CASE WHEN coalesce(behavior_rules,'')='' THEN ? ELSE behavior_rules END
+        WHERE id=?`).run(backend || '', instructions.slice(0, 8000), id);
+      db.prepare('UPDATE ai_voice_bot_settings SET enabled=1 WHERE bot_id=?').run(id);
+    }
+  })();
 };

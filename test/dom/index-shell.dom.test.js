@@ -31,7 +31,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/css/calls.css?v=20260621-call-mobile-controls',
     '/css/voice.css?v=glass-voice-play-2',
     '/css/telegram-transcription.css?v=20260915-settings-spacing',
-    '/css/live-voice.css?v=voice-admin-2',
+    '/css/live-voice.css?v=voice-profile-1',
     '/css/video-notes.css?v=glass-video-controls-3',
   ]);
 
@@ -42,7 +42,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/sounds.js',
     '/js/messageCache.js',
     '/js/ai-image-risk.js',
-    '/js/i18n.js?v=voice-admin-2',
+    '/js/i18n.js?v=bot-save-3',
     '/vendor/leaflet/leaflet.js?v=1.9.4',
     '/js/document-editor.bundle.js?v=20260620-doc-image-handles1',
     '/js/qip-infium-original.js?v=20260523-qip-infium-original',
@@ -52,7 +52,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/app/bridge.js?v=20260530-app-shell',
     '/js/app/performance.js?v=20260602-performance-baseline',
     '/js/app/feature-loader.js?v=20260602-feature-loader',
-    '/js/app/feature-registry.js?v=20261003-admin-logs',
+    '/js/app/feature-registry.js?v=bot-save-3',
     '/js/app/config.js?v=20260531-core-helpers',
     '/js/app/i18n-helpers.js?v=20260531-core-helpers',
     '/js/app/formatters.js?v=20260531-core-helpers',
@@ -65,8 +65,8 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/app/chat-header-actions.js?v=20261107-capsule-overflow',
     '/js/app/shell/mobile-composer-guard.js?v=20261128-longpress-keyboard',
     '/js/app/shell/events.js?v=20261129-group-roles-polish',
-    '/js/app/shell/ui-runtime.js?v=20261215-live',
-    '/js/app/shell/shell-runtime.js?v=20261206-privacy',
+    '/js/app/shell/ui-runtime.js?v=voice-profile-1',
+    '/js/app/shell/shell-runtime.js?v=voice-profile-1',
     '/js/app/shell/mobile-runtime-adapters.js?v=20260601-runtime-final',
     '/js/app/modal-manager.js?v=20261107-chat-capsule',
     '/js/app/settings/ui-settings.js?v=20261107-poll-composer',
@@ -166,8 +166,8 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/video-notes/VideoNoteFeature.js',
     '/js/voice.js',
     '/js/live-voice/orb.js',
-    '/js/live-voice/chat.js?v=voice-admin-2',
-    '/js/live-voice/admin.js?v=voice-admin-2',
+    '/js/live-voice/chat.js?v=voice-profile-1',
+    '/js/live-voice/admin.js?v=voice-profile-1',
     '/js/telegram-transcription.js?v=20261025-telegram-groups',
   ]);
 });

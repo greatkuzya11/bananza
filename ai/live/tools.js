@@ -34,6 +34,7 @@ function createTools(services, store) {
       chatId = s.chat,
       messageId = Number(args.messageId);
     check(!s.test && s.bot.config.tools.includes(name), 'denied', 403);
+    check(store.canUseTool(s.bot, name), 'denied', 403);
     if ('messageId' in args) {
       check(
         Number.isSafeInteger(messageId) &&

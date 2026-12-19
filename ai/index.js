@@ -750,6 +750,13 @@ function createAiBotFeature({
   liveServices,
   getDocumentPlainText = null,
 }) {
+  const voiceProfiles = require('./live/profiles')(db, secret);
+  const enrichVoiceHistory = require('./live/history').voiceHistory(db);
+  let liveSessions;
+  function adminConversationBot(row) {
+    return { ...sanitizeBot(row), voice: voiceProfiles.read(row.id) };
+  }
+
   const botByIdStmt = db.prepare(`
     SELECT b.*, u.avatar_color, u.avatar_url
     FROM ai_bots b
@@ -1253,6 +1260,7 @@ function createAiBotFeature({
       SELECT id FROM call_artifact_batches WHERE call_id=cs.id ORDER BY id DESC LIMIT 1
     )
     WHERE m.chat_id=? AND m.is_deleted=0
+      AND NOT EXISTS (SELECT 1 FROM user_hidden_messages WHERE user_id=? AND message_id=m.id)
     ORDER BY m.id DESC
     LIMIT ?
   `);
@@ -2176,6 +2184,9 @@ function createAiBotFeature({
 
   function formatAiChatLine(row) {
     const who = row.display_name || row.username || `user:${row.user_id}`;
+    if (row?.ai_notice_type === 'live_voice') {
+      return '[Voice conversation] ' + truncate(row.text || '', 1600);
+    }
     if (row?.call_context_id) {
       const parts = [
         `call #${row.call_context_id}`,
@@ -2454,7 +2465,7 @@ function createAiBotFeature({
       if (cleanNames.length > limit) visible.push(`+${cleanNames.length - limit}`);
       return visible.join(', ');
     };
-    const openAiBots = allOpenAiTextBotsStmt.all().map(sanitizeBot);
+    const openAiBots = allOpenAiTextBotsStmt.all().map(adminConversationBot);
     const openAiBotIds = new Set(openAiBots.map((bot) => Number(bot.id)));
     return {
       settings: sanitizeSettings(getGlobalSettings()),
@@ -2499,7 +2510,7 @@ function createAiBotFeature({
 
   function serializeOpenAiUniversalAdminState() {
     const state = serializeAdminState();
-    const bots = allOpenAiUniversalBotsStmt.all().map(sanitizeBot);
+    const bots = allOpenAiUniversalBotsStmt.all().map(adminConversationBot);
     const botIds = new Set(bots.map((bot) => Number(bot.id)));
     return {
       settings: sanitizeSettings(getGlobalSettings()),
@@ -3432,6 +3443,13 @@ function createAiBotFeature({
     return botByIdStmt.get(result.lastInsertRowid);
   });
 
+  // A bad voice configuration must roll back creation of the backing user as well.
+  const saveConversationBot = db.transaction((voice, write) => {
+    const row = write();
+    voiceProfiles.save(row.id, voice);
+    return row;
+  });
+
   function isHybridEnabled(chatId) {
     const settings = getGlobalSettings();
     return settings.enabled && Boolean(hybridEnabledStmt.get(chatId));
@@ -4230,7 +4248,10 @@ function createAiBotFeature({
     const limit = intValue(chatConfig.hot_context_limit, 50, 20, 100);
     const recentChars = intValue(recentContextMaxChars, 10_000, 0, 10_000);
     const useChatContext = Boolean(includeChatContext) && recentChars > 0;
-    const recentRows = useChatContext ? recentMessagesStmt.all(message.chat_id, limit).reverse() : [];
+    const recentRows = useChatContext ? recentMessagesStmt.all(message.chat_id, message.user_id || 0, limit).reverse() : [];
+    if (bot.provider === 'openai' && ['text', 'universal'].includes(bot.kind)) {
+      enrichVoiceHistory(recentRows, message.chat_id, message.user_id);
+    }
     const recentLines = useChatContext
       ? trimRecentLines(recentRows.map(formatAiChatLine).filter(Boolean), recentChars)
       : [];
@@ -8302,7 +8323,7 @@ function createAiBotFeature({
 
   app.post('/api/admin/ai-bots', auth, adminOnly, (req, res) => {
     const input = normalizeBotInput({ ...(req.body || {}), provider: 'openai', kind: 'text' });
-    const bot = sanitizeBot(createBotTx(input));
+    const bot = adminConversationBot(saveConversationBot(req.body?.voice, () => createBotTx(input)));
     res.json({ bot, state: serializeAdminState() });
   });
 
@@ -8391,7 +8412,7 @@ function createAiBotFeature({
       warnings.push(`Mention "@${requestedMention}" is already taken; imported as "@${input.mention}".`);
     }
 
-    const bot = sanitizeBot(createBotTx(input));
+    const bot = adminConversationBot(saveConversationBot(source.voice, () => createBotTx(input)));
     res.json({ bot, warnings, state: serializeAdminState() });
   });
 
@@ -8431,6 +8452,7 @@ function createAiBotFeature({
       schema_version: AI_BOT_EXPORT_VERSION,
       exported_at: new Date().toISOString(),
       bot: {
+        voice: voiceProfiles.read(bot.id, true),
         name: bot.name,
         mention: bot.mention,
         provider: bot.provider || 'openai',
@@ -8463,40 +8485,41 @@ function createAiBotFeature({
     if (!current) return;
     const botId = Number(req.params.id);
     const input = normalizeBotInput({ ...(req.body || {}), provider: 'openai', kind: 'text' }, current);
-    db.prepare(`
-      UPDATE ai_bots
-      SET name=?, mention=?, style=?, tone=?, behavior_rules=?, speech_patterns=?,
-          enabled=?, provider='openai', kind='text', response_model=?, summary_model=?, embedding_model=?,
-          allow_poll_create=?, allow_poll_vote=?, allow_react=?, allow_pin=?, visible_to_users=?,
-          temperature=?, max_tokens=?, updated_at=datetime('now')
-      WHERE id=?
-    `).run(
-      input.name,
-      input.mention,
-      input.style,
-      input.tone,
-      input.behavior_rules,
-      input.speech_patterns,
-      input.enabled ? 1 : 0,
-      input.response_model,
-      input.summary_model,
-      input.embedding_model,
-      input.allow_poll_create ? 1 : 0,
-      input.allow_poll_vote ? 1 : 0,
-      input.allow_react ? 1 : 0,
-      input.allow_pin ? 1 : 0,
-      input.visible_to_users ? 1 : 0,
-      input.temperature,
-      input.max_tokens,
-      botId
-    );
-    if (current.user_id) {
-      db.prepare('UPDATE users SET display_name=? WHERE id=?').run(input.name, current.user_id);
-      if (typeof notifyUserUpdated === 'function') notifyUserUpdated(current.user_id);
-    }
-    const updated = botByIdStmt.get(botId);
+    const updated = saveConversationBot(req.body?.voice, () => {
+      db.prepare(`
+        UPDATE ai_bots
+        SET name=?, mention=?, style=?, tone=?, behavior_rules=?, speech_patterns=?,
+            enabled=?, provider='openai', kind='text', response_model=?, summary_model=?, embedding_model=?,
+            allow_poll_create=?, allow_poll_vote=?, allow_react=?, allow_pin=?, visible_to_users=?,
+            temperature=?, max_tokens=?, updated_at=datetime('now')
+        WHERE id=?
+      `).run(
+        input.name,
+        input.mention,
+        input.style,
+        input.tone,
+        input.behavior_rules,
+        input.speech_patterns,
+        input.enabled ? 1 : 0,
+        input.response_model,
+        input.summary_model,
+        input.embedding_model,
+        input.allow_poll_create ? 1 : 0,
+        input.allow_poll_vote ? 1 : 0,
+        input.allow_react ? 1 : 0,
+        input.allow_pin ? 1 : 0,
+        input.visible_to_users ? 1 : 0,
+        input.temperature,
+        input.max_tokens,
+        botId
+      );
+      if (current.user_id) db.prepare('UPDATE users SET display_name=? WHERE id=?').run(input.name, current.user_id);
+      return botByIdStmt.get(current.id);
+    });
+    if (current.user_id) notifyUserUpdated?.(current.user_id);
+    liveSessions?.invalidate(current.id, true);
     syncBotMemberships(updated, updated.enabled !== 0, { actorUserId: req.user.id, source: 'openai_text_bot_update' });
-    res.json({ bot: sanitizeBot(updated), state: serializeAdminState() });
+    res.json({ bot: adminConversationBot(updated), state: serializeAdminState() });
   });
 
   app.delete('/api/admin/ai-bots/:id(\\d+)', auth, adminOnly, (req, res) => {
@@ -8875,7 +8898,7 @@ function createAiBotFeature({
 
   app.post('/api/admin/openai-universal-bots', auth, adminOnly, (req, res) => {
     const input = normalizeBotInput({ ...(req.body || {}), provider: 'openai', kind: 'universal' });
-    const bot = sanitizeBot(createBotTx(input));
+    const bot = adminConversationBot(saveConversationBot(req.body?.voice, () => createBotTx(input)));
     res.json({ bot, state: serializeOpenAiUniversalAdminState() });
   });
 
@@ -8946,52 +8969,53 @@ function createAiBotFeature({
     const current = providerBotByRequestId(req, res, { provider: 'openai', kind: 'universal' });
     if (!current) return;
     const input = normalizeBotInput({ ...(req.body || {}), provider: 'openai', kind: 'universal' }, current);
-    db.prepare(`
-      UPDATE ai_bots
-      SET name=?, mention=?, style=?, tone=?, behavior_rules=?, speech_patterns=?,
-          enabled=?, provider='openai', kind='universal', response_model=?, summary_model=?, embedding_model=?,
-          image_model=?, image_resolution=?, allow_text=?, allow_image_generate=?, allow_image_edit=?, allow_document=?,
-          allow_poll_create=?, allow_poll_vote=?, allow_react=?, allow_pin=?, visible_to_users=?,
-          image_quality=?, image_background=?, image_output_format=?, document_default_format=?,
-          temperature=?, max_tokens=?, updated_at=datetime('now')
-      WHERE id=?
-    `).run(
-      input.name,
-      input.mention,
-      input.style,
-      input.tone,
-      input.behavior_rules,
-      input.speech_patterns,
-      input.enabled ? 1 : 0,
-      input.response_model,
-      input.summary_model,
-      input.embedding_model,
-      input.image_model,
-      input.image_resolution,
-      input.allow_text ? 1 : 0,
-      input.allow_image_generate ? 1 : 0,
-      input.allow_image_edit ? 1 : 0,
-      input.allow_document ? 1 : 0,
-      input.allow_poll_create ? 1 : 0,
-      input.allow_poll_vote ? 1 : 0,
-      input.allow_react ? 1 : 0,
-      input.allow_pin ? 1 : 0,
-      input.visible_to_users ? 1 : 0,
-      input.image_quality,
-      input.image_background,
-      input.image_output_format,
-      input.document_default_format,
-      input.temperature,
-      input.max_tokens,
-      current.id
-    );
-    if (current.user_id) {
-      db.prepare('UPDATE users SET display_name=? WHERE id=?').run(input.name, current.user_id);
-      if (typeof notifyUserUpdated === 'function') notifyUserUpdated(current.user_id);
-    }
-    const updated = botByIdStmt.get(current.id);
+    const updated = saveConversationBot(req.body?.voice, () => {
+      db.prepare(`
+        UPDATE ai_bots
+        SET name=?, mention=?, style=?, tone=?, behavior_rules=?, speech_patterns=?,
+            enabled=?, provider='openai', kind='universal', response_model=?, summary_model=?, embedding_model=?,
+            image_model=?, image_resolution=?, allow_text=?, allow_image_generate=?, allow_image_edit=?, allow_document=?,
+            allow_poll_create=?, allow_poll_vote=?, allow_react=?, allow_pin=?, visible_to_users=?,
+            image_quality=?, image_background=?, image_output_format=?, document_default_format=?,
+            temperature=?, max_tokens=?, updated_at=datetime('now')
+        WHERE id=?
+      `).run(
+        input.name,
+        input.mention,
+        input.style,
+        input.tone,
+        input.behavior_rules,
+        input.speech_patterns,
+        input.enabled ? 1 : 0,
+        input.response_model,
+        input.summary_model,
+        input.embedding_model,
+        input.image_model,
+        input.image_resolution,
+        input.allow_text ? 1 : 0,
+        input.allow_image_generate ? 1 : 0,
+        input.allow_image_edit ? 1 : 0,
+        input.allow_document ? 1 : 0,
+        input.allow_poll_create ? 1 : 0,
+        input.allow_poll_vote ? 1 : 0,
+        input.allow_react ? 1 : 0,
+        input.allow_pin ? 1 : 0,
+        input.visible_to_users ? 1 : 0,
+        input.image_quality,
+        input.image_background,
+        input.image_output_format,
+        input.document_default_format,
+        input.temperature,
+        input.max_tokens,
+        current.id
+      );
+      if (current.user_id) db.prepare('UPDATE users SET display_name=? WHERE id=?').run(input.name, current.user_id);
+      return botByIdStmt.get(current.id);
+    });
+    if (current.user_id) notifyUserUpdated?.(current.user_id);
+    liveSessions?.invalidate(current.id, true);
     syncBotMemberships(updated, updated.enabled !== 0, { actorUserId: req.user.id, source: 'openai_universal_bot_update' });
-    res.json({ bot: sanitizeBot(updated), state: serializeOpenAiUniversalAdminState() });
+    res.json({ bot: adminConversationBot(updated), state: serializeOpenAiUniversalAdminState() });
   });
 
   app.delete('/api/admin/openai-universal-bots/:id(\\d+)', auth, adminOnly, (req, res) => {
@@ -9070,6 +9094,7 @@ function createAiBotFeature({
       schema_version: AI_BOT_EXPORT_VERSION,
       exported_at: new Date().toISOString(),
       bot: {
+        voice: voiceProfiles.read(bot.id, true),
         provider: 'openai',
         kind: 'universal',
         name: bot.name,
@@ -9146,7 +9171,7 @@ function createAiBotFeature({
     if (input.mention !== requestedMention) {
       warnings.push(`Mention "@${requestedMention}" is already taken; imported as "@${input.mention}".`);
     }
-    const bot = sanitizeBot(createBotTx(input));
+    const bot = adminConversationBot(saveConversationBot(source.voice, () => createBotTx(input)));
     res.json({ bot, warnings, state: serializeOpenAiUniversalAdminState() });
   });
 
@@ -11382,9 +11407,19 @@ function createAiBotFeature({
     res.json({ bot, warnings, state: serializeGrokUniversalAdminState() });
   });
 
-  if (liveServices) require('./live')({
-    app, db, auth, adminOnly, secret, avatarUpload, upLimiter, uploadsDir, getApiKey, getGlobalSettings,
-    createBackingUser, removeAvatarFile, notifyUserUpdated, messageActions, canChat,
+  app.use('/api/admin', (error, _req, res, next) => {
+    if (!error.liveCode) return next(error);
+    res.status(error.status || 400).json({ error: error.liveCode, code: error.liveCode });
+  });
+
+  if (liveServices) liveSessions = require('./live')({
+    isDirectHumanBotPrivateChat,
+    voiceProfile: (bot) => [
+      'You are ' + bot.name + '. Use the following shared bot profile:',
+      bot.style, bot.tone, bot.behavior_rules, bot.speech_patterns,
+    ].filter(Boolean).join('\n'),
+    app, db, auth, adminOnly, secret, upLimiter, uploadsDir, getApiKey, getGlobalSettings,
+    messageActions, canChat,
     generateChatShotImageForContext, publishBotTextMessage, hydrateMessageById,
     publish: message => finalizePublishedBotMessage(message, { enqueueMemoryMessage: false }),
     ...liveServices,

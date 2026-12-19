@@ -143,6 +143,59 @@
     "Load more": "Загрузить ещё",
     "Visible to users": "Виден пользователям",
     "Bot saved": "Бот сохранён",
+    'Bot saved.': 'Бот сохранён.',
+    'Universal bot saved.': 'Универсальный бот сохранён.',
+    'Text bot saved.': 'Текстовый бот сохранён.',
+    'Convert bot saved': 'Бот преобразования сохранён',
+    'ChatShot bot saved': 'Бот ChatShot сохранён',
+    'Values were saved on the server.': 'Настройки сохранены на сервере.',
+    'Server returned different values. The form was refreshed from saved state.': 'Некоторые настройки изменились при сохранении. В форме показаны сохранённые значения.',
+    'Fields: {fields}': 'Поля: {fields}',
+    'Server response': 'Ответ сервера',
+    'Bot type': 'Тип бота',
+    'Voice settings': 'Настройки голоса',
+    'Bot visibility': 'Видимость бота',
+    'Text replies': 'Текстовые ответы',
+    'Creating images': 'Создание изображений',
+    'Editing images': 'Редактирование изображений',
+    'Creating documents': 'Создание документов',
+    'Image risk filter': 'Фильтр изображений',
+    'interactive actions: on': 'Интерактивные действия включены.',
+    'interactive actions: off': 'Интерактивные действия выключены.',
+    'poll create: on': 'Создание опросов включено',
+    'poll create: off': 'Создание опросов выключено',
+    'poll vote: on': 'Голосование включено',
+    'poll vote: off': 'Голосование выключено',
+    'reactions: on': 'Реакции включены',
+    'reactions: off': 'Реакции выключены',
+    'pin: on': 'Закрепление включено',
+    'pin: off': 'Закрепление выключено',
+    'Saving bot...': 'Сохраняю бота...',
+    'Saving universal bot...': 'Сохраняю универсального бота...',
+    'Saving Grok bot...': 'Сохраняю бота Grok...',
+    'Saving Grok image bot...': 'Сохраняю бота Grok для изображений...',
+    'Could not save bot': 'Не удалось сохранить бота',
+    'Could not save Grok bot': 'Не удалось сохранить бота Grok',
+    'Could not save image bot': 'Не удалось сохранить бота для изображений',
+    'Could not save universal bot': 'Не удалось сохранить универсального бота',
+    'Could not save convert bot': 'Не удалось сохранить бота преобразования',
+    'Could not save ChatShot bot': 'Не удалось сохранить бота ChatShot',
+    'Could not save ChatShot setting': 'Не удалось сохранить настройку ChatShot',
+    'Could not save chat setting': 'Не удалось сохранить настройку чата',
+    'Could not save chat settings': 'Не удалось сохранить настройки чата',
+    'Chat setting saved': 'Настройка чата сохранена',
+    'Bot settings changed. Click "Save bot" to apply them.': 'Настройки изменились. Нажмите «Сохранить бота», чтобы применить их.',
+    'Save bot changes': 'Сохранить изменения бота',
+    'Choose a saved bot first': 'Сначала выберите сохранённого бота',
+    'Choose chat and bot': 'Выберите чат и бота',
+    'Enter bot name': 'Введите имя бота',
+    'Enter transform prompt': 'Введите инструкцию для преобразования',
+    'Save a convert bot first': 'Сначала сохраните бота преобразования',
+    'Save a ChatShot bot first': 'Сначала сохраните бота ChatShot',
+    'Select a saved convert bot first': 'Сначала выберите сохранённого бота преобразования',
+    'Select a saved ChatShot bot first': 'Сначала выберите сохранённого бота ChatShot',
+    'Bot not found': 'Бот не найден',
+    'Chat not found': 'Чат не найден',
     "Chat settings saved": "Настройки чата сохранены",
     "Image generated successfully": "Картинка создана",
     "Allow image editing": "Разрешить редактирование картинок",
@@ -1330,7 +1383,7 @@
     'New OpenAI image bot: fill fields and save': 'Новый image-бот OpenAI: заполните поля и сохраните',
     'Enter image bot name': 'Введите имя image-бота',
     'Saving OpenAI image bot...': 'Сохраняем image-бота OpenAI...',
-    'Image bot saved.': 'Image-бот сохранен.',
+    'Image bot saved.': 'Бот для изображений сохранён.',
     'Could not save OpenAI image bot': 'Не удалось сохранить image-бота OpenAI',
     'Could not load OpenAI image bots': 'Не удалось загрузить image-ботов OpenAI',
     'Save the bot before adding an avatar': 'Сначала сохраните бота, потом добавьте аватар',
@@ -2742,14 +2795,12 @@
     "луза": "pocket"
 });
   Object.assign(RU, {
-  "lv_adminTitle": "Голосовые боты OpenAI",
-  "lv_empty": "Голосовых ботов пока нет. Создайте первого бота.",
   "lv_avatarHint": "Аватар хранится отдельно и не входит в экспорт JSON.",
   "lv_avatarChange": "Сменить аватар",
   "lv_disabled": "Отключён",
-  "lv_bots": "Голосовые боты",
-  "lv_adminHint": "Настройки текстовых, универсальных, графических и голосовых ботов, преобразования и ChatShot.",
-  "lv_open": "Открыть голосовых ботов",
+  "lv_conversation": "Голосовое общение",
+  "lv_bots": "Поговорить голосом",
+  "lv_adminHint": "Голосовое общение можно включить в настройках текстового или универсального бота OpenAI.",
   "lv_card": "Голосовой разговор с ИИ",
   "lv_loading": "Загрузка…",
   "lv_interrupted": "Разговор прерван. Расшифровка может быть неполной.",
@@ -2767,7 +2818,7 @@
   "lv_minimize": "Свернуть",
   "lv_ready": "Готов к разговору",
   "lv_testInfo": "Тест без истории чата и публикации. Использование API оплачивается.",
-  "lv_notice": "В чате звук слышите только вы. OpenAI получит ваш голос и при запуске до {count} сообщений чата. Бот может запросить другие видимые вам сообщения, если включён поиск или чтение истории. Участники чата увидят расшифровку. BananZa не записывает звук.",
+  "lv_notice": "В чате звук слышите только вы. OpenAI получит ваш голос и при запуске до {count} сообщений чата. Бот может запросить другие видимые вам сообщения, если включён поиск или чтение истории. Участники чата «{chat}» увидят расшифровку и файлы. BananZa не записывает звук.",
   "lv_mic": "Микрофон",
   "lv_speaker": "Динамики",
   "lv_mute": "Выкл. микрофон",
@@ -2796,14 +2847,12 @@
   "lv_quota": "Исчерпан лимит OpenAI или превышена частота запросов."
 });
   Object.assign(EN, {
-  "lv_adminTitle": "OpenAI Voice Bots",
-  "lv_empty": "No voice bots yet. Create the first one.",
   "lv_avatarHint": "The avatar is stored separately and excluded from JSON exports.",
   "lv_avatarChange": "Change avatar",
   "lv_disabled": "Disabled",
-  "lv_bots": "Voice bots",
-  "lv_adminHint": "Configure text, universal, image, voice, conversion and ChatShot bots.",
-  "lv_open": "Open voice bots",
+  "lv_conversation": "Voice conversations",
+  "lv_bots": "Talk by voice",
+  "lv_adminHint": "Enable voice conversations in the settings of an OpenAI text or universal bot.",
   "lv_card": "AI voice conversation",
   "lv_loading": "Loading…",
   "lv_interrupted": "Conversation interrupted. The transcript may be incomplete.",
@@ -2821,7 +2870,7 @@
   "lv_minimize": "Minimize",
   "lv_ready": "Ready to talk",
   "lv_testInfo": "Test without chat history or posting. API usage is billed.",
-  "lv_notice": "Only you hear the conversation. OpenAI receives your voice and up to {count} messages at startup. The bot may request additional messages visible to you if history or search is enabled. Everyone in the chat will see the transcript. BananZa does not record audio.",
+  "lv_notice": "Only you hear the conversation. OpenAI receives your voice and up to {count} messages at startup. The bot may request additional messages visible to you if history or search is enabled. Everyone in “{chat}” will see the transcript and files. BananZa does not record audio.",
   "lv_mic": "Microphone",
   "lv_speaker": "Speakers",
   "lv_mute": "Mute mic",
@@ -2974,7 +3023,7 @@
   "lv_backendTab": "Модель и инструкции Responses API",
   "lv_backend": "Модель Responses",
   "lv_models": "Обновить модели",
-  "lv_instructions": "Правила и задачи основной модели",
+  "lv_instructions": "Дополнительные инструкции для голосового режима",
   "lv_effort": "Глубина рассуждения",
   "lv_summary": "Сводка рассуждений",
   "lv_verbosity": "Подробность ответа",
@@ -3024,7 +3073,7 @@
   "lv_backendTab": "Responses API model and instructions",
   "lv_backend": "Responses model",
   "lv_models": "Refresh models",
-  "lv_instructions": "Backend prompt",
+  "lv_instructions": "Additional instructions for voice conversations",
   "lv_effort": "Reasoning effort",
   "lv_summary": "Reasoning summary",
   "lv_verbosity": "Verbosity",
@@ -3052,7 +3101,7 @@
   Object.assign(RU, {
   "lv_tool_document": "Создание документов",
   "lv_tool_chatshot": "Снимок ChatShot",
-  "lv_toolHint": "Действия в чате, передача вложений и вызовы MCP требуют подтверждения. Для собственных функций пользователь вводит результат. Доступность зависит от модели.",
+  "lv_toolHint": "Действия в чате, передача вложений и вызовы MCP требуют подтверждения. Для собственных функций пользователь вводит результат. Доступность зависит от модели. Действуют ограничения основного профиля бота.",
   "lv_toolChoice": "Выбор инструмента · auto, none, required или имя функции",
   "lv_extraTools": "Дополнительные инструменты Responses · массив JSON",
   "lv_lookup": "Запросить ответ у пользователя",
@@ -3081,7 +3130,7 @@
   Object.assign(EN, {
   "lv_tool_document": "Create documents",
   "lv_tool_chatshot": "ChatShot snapshot",
-  "lv_toolHint": "Chat actions, attachment sharing and MCP calls require approval. Users provide results for custom functions. Availability depends on the model.",
+  "lv_toolHint": "Chat actions, attachment sharing and MCP calls require approval. Users provide results for custom functions. Availability depends on the model. The bot’s profile permissions also apply.",
   "lv_toolChoice": "Tool choice · auto, none, required or function name",
   "lv_extraTools": "Additional Responses tools · JSON array",
   "lv_lookup": "Request a result from the user",
@@ -3201,12 +3250,44 @@
     return interpolate(table[normalizedKey] || CATALOG[DEFAULT_LANGUAGE][normalizedKey] || normalizedKey || '', params);
   }
 
+  const botSaveHeaders = new Set([
+    'Bot saved.', 'Universal bot saved.', 'Image bot saved.', 'Text bot saved.', 'Settings saved',
+  ]);
+  const botSaveFields = {
+    name: 'Name', mention: 'Mention', kind: 'Bot type', enabled: 'Enabled', visible_to_users: 'Bot visibility',
+    voice: 'Voice settings', response_model: 'Response model', summary_model: 'Summary model',
+    image_model: 'Image model', image_resolution: 'Image resolution', image_aspect_ratio: 'Aspect ratio',
+    image_quality: 'Image quality', image_background: 'Image background', image_output_format: 'Image output',
+    image_risk_filter_enabled: 'Image risk filter', document_default_format: 'Document format',
+    allow_text: 'Text replies', allow_image_generate: 'Creating images', allow_image_edit: 'Editing images',
+    allow_document: 'Creating documents', temperature: 'Temperature', max_tokens: 'Max tokens',
+    style: 'Style', tone: 'Tone', behavior_rules: 'Behavior rules', speech_patterns: 'Speech patterns',
+    server_response: 'Server response',
+  };
+
+  // Save notices combine a heading, verification, changed fields and optional capabilities.
+  function translateBotSaveLines(lines) {
+    return lines.map(line => {
+      const fields = line.match(/^(?:Fields|Поля): (.+)$/);
+      if (fields) {
+        const names = fields[1].split(', ').map(key => t(Object.hasOwn(botSaveFields, key) ? botSaveFields[key] : key));
+        return t('Fields: {fields}', { fields: names.join(', ') });
+      }
+      if (line.includes(', ')) return line.split(', ').map(part => t(part)).join(', ');
+      return t(line.replace(/^Interactive actions:/, 'interactive actions:'));
+    }).join('\n');
+  }
+
   function translateText(value, params = {}) {
     const raw = String(value == null ? '' : value);
     const trimmed = raw.replace(/\s+/g, ' ').trim();
     if (!trimmed) return raw;
     const key = literalToKey.get(trimmed);
     if (key) return preserveOuterWhitespace(raw, t(key, params));
+    if (raw.includes('\n')) {
+      const lines = raw.split(/\r?\n/);
+      if (botSaveHeaders.has(literalToKey.get(lines[0]))) return translateBotSaveLines(lines);
+    }
 
     const decorated = trimmed.match(/^([^\p{L}\p{N}]+)\s*(.+)$/u);
     if (decorated && literalToKey.has(decorated[2])) {

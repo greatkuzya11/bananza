@@ -130,8 +130,10 @@
     workspace.dismiss(true);
   });
   function icon(name) {
+    if (name === 'wave') return trigger.querySelector('svg').cloneNode(true);
     const glyph = node('span', 'lv-icon');
     glyph.setAttribute('aria-hidden', 'true');
+    if (name === 'square') return glyph;
     glyph.style.setProperty('--lv-icon', 'url("/vendor/lucide/' + name + '.svg")');
     return glyph;
   }
@@ -156,23 +158,51 @@
     }
     return badge;
   }
-  function panelFor(chat, title) {
-    const el = node('section', 'lv lv-workspace lv-picker');
-    el.setAttribute('aria-label', title);
-    const top = node('header');
-    const close = (restore = true) => {
-      hideWorkspace(el, restore);
-      el.remove();
-    };
-    top.append(
-      node('h2', '', title),
-      action('close', 'x', () => close(), 'icon-btn', true)
-    );
-    const body = node('div', 'lv-list');
-    el.append(top, body);
-    showWorkspace(el, chat, close);
-    return { body, close };
+  const available = (chat) => api('/api/chats/' + chat + '/voice-bots');
+  function openConversation(bot, chat) {
+    if (bridge().getCurrentChatId() !== chat) return;
+    if (active && (active.chat !== chat || active.bot.id !== bot.id)) return bridge().showToast(t('busy'));
+    live.show(bot, { chat });
   }
+  function conversationButton(bot, compact) {
+    const b = node('button', compact ? 'icon-btn lv-member' : 'lv-conversation');
+    b.type = 'button';
+    b.title = t('bots');
+    b.setAttribute('aria-label', t('bots') + ' · ' + bot.name);
+    b.append(trigger.querySelector('svg').cloneNode(true));
+    if (!compact) b.append(node('span', '', t('bots')));
+    return b;
+  }
+  live.addMemberActions = async (list, chat) => {
+    const items = [...list.querySelectorAll('[data-bot="1"]')];
+    if (!items.length) return;
+    const bots = await available(chat).catch(() => []);
+    if (bridge().getCurrentChatId() !== chat) return;
+    for (const item of items) {
+      const bot = bots.find((b) => b.user_id === Number(item.dataset.uid));
+      if (!bot || !item.isConnected) continue;
+      const btn = conversationButton(bot, true);
+      btn.onclick = (event) => {
+        event.stopPropagation();
+        bridge().closeManagedModal('chatInfoModal');
+        openConversation(bot, chat);
+      };
+      item.querySelector('.user-list-copy').after(btn);
+    }
+  };
+  live.addProfileAction = async (menu, chat, userId, hide, reposition) => {
+    const card = menu.firstElementChild;
+    const bots = await available(chat).catch(() => []);
+    const bot = bots.find((b) => b.user_id === userId);
+    if (!bot || card !== menu.firstElementChild || bridge().getCurrentChatId() !== chat) return;
+    const btn = conversationButton(bot, false);
+    btn.onclick = () => {
+      hide();
+      openConversation(bot, chat);
+    };
+    menu.append(btn);
+    reposition();
+  };
   live.onChatChanged = (chat) => {
     const id = chat && !chat.is_document ? chat.id : 0;
     if (workspace && workspace.chat !== id) workspace.dismiss(false);
@@ -180,8 +210,8 @@
     if (id === lastChat) return;
     lastChat = id;
     trigger.classList.add('hidden');
-    if (id)
-      api('/api/chats/' + id + '/voice-bots')
+    if (id && chat.type === 'private')
+      available(id)
         .then((bots) => {
           if (id === lastChat) {
             trigger.classList.toggle('hidden', !bots?.length);
@@ -202,28 +232,14 @@
   trigger.onclick = async () => {
     bridge().closeChatHeaderActions();
     if (workspace) return workspace.dismiss(true);
-    if (active) return active.expand();
     const chat = bridge().getCurrentChatId();
-    const { body, close } = panelFor(chat, t('bots'));
-    body.textContent = t('loading');
     try {
-      const bots = await api('/api/chats/' + chat + '/voice-bots');
-      if (!body.isConnected) return;
-      body.textContent = bots.length ? '' : t('unavailable');
-      for (const bot of bots) {
-        const b = node('button', 'lv-agent weather-action-btn');
-        b.type = 'button';
-        const info = node('span');
-        info.append(node('strong', '', bot.name), node('small', '', bot.description || t('ai')));
-        b.append(avatar(bot), info, icon('chevron-right'));
-        b.onclick = () => {
-          close(false);
-          live.show(bot, { chat });
-        };
-        body.append(b);
-      }
+      const bots = await available(chat);
+      if (bridge().getCurrentChatId() !== chat) return;
+      if (bots.length !== 1) return refresh();
+      openConversation(bots[0], chat);
     } catch (e) {
-      body.textContent = err(e);
+      bridge().showToast(err(e));
     }
   };
 
@@ -262,7 +278,7 @@
       timer = node('span', 'lv-time', '00:00');
     const turns = node('section', 'lv-turns'),
       approvals = node('div', 'lv-approval');
-    const notice = node('p', 'lv-notice', test ? t('testInfo') : t('notice', { count: bot.context }));
+    const notice = node('p', 'lv-notice', test ? t('testInfo') : t('notice', { count: bot.context, chat: bridge().getCurrentChat()?.name || bot.name }));
     const warn = node('div', 'lv-warning');
     warn.setAttribute('role', 'alert');
     const controls = node('footer'),
@@ -317,8 +333,8 @@
       captions.setAttribute('aria-pressed', String(!turns.hidden));
     });
     captions.setAttribute('aria-pressed', 'true');
-    const end = action('end', 'phone', () => exit(), 'weather-action-btn lv-danger');
-    const start = action('start', 'phone', connect, 'btn-primary lv-primary');
+    const end = action('end', 'square', () => exit(), 'weather-action-btn lv-danger');
+    const start = action('start', 'wave', connect, 'btn-primary lv-primary');
     const play = action('play', 'play', () =>
       remote
         .play()
@@ -597,7 +613,7 @@
           {
             botId: bot.id,
             sdp: pc.localDescription.sdp,
-            ...(test ? { config: bot.config, preview } : { publishTranscript: true }),
+            ...(test ? { config: bot.config, preview, draft: bot.draft } : { publishTranscript: true }),
           }
         );
         s.id = result.id;
@@ -656,21 +672,22 @@
       else close();
       if (error && !test) {
         if (!visible) return bridge().showToast(error);
-        const panel = panelFor(chat, t('error'));
-        panel.body.append(
-          node('p', '', error),
-          action(
-            'retry',
-            'phone',
-            () => {
-              panel.close(false);
-              live.show(bot, { chat });
-            },
-            'btn-primary'
-          )
+        const panel = node('section', 'lv lv-workspace lv-failure');
+        const dismiss = (restore = true) => {
+          hideWorkspace(panel, restore);
+          panel.remove();
+        };
+        panel.append(
+          node('p', 'lv-warning', error),
+          action('retry', 'wave', () => {
+            dismiss(false);
+            openConversation(bot, chat);
+          }, 'btn-primary'),
+          action('close', 'x', () => dismiss())
         );
+        showWorkspace(panel, chat, dismiss);
       } else if (error) {
-        const retry = action('retry', 'phone', () => live.show(bot, { chat, test, preview }), 'btn-primary');
+        const retry = action('retry', 'wave', () => live.show(bot, { chat, test, preview }), 'btn-primary');
         dlg.replaceChildren(node('p', 'lv-warning', error), retry);
       }
     }

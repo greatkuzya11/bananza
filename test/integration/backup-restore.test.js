@@ -36,11 +36,15 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     const pool = (await bob.request('/api/billiards/solo', {method:'POST',
       json:{chatId:poolNotes.id,bot:'max',rules:'classic',theme:'emerald',level:'pro'}})).data;
     await bob.request('/api/billiards/profile',{method:'POST',json:{action:'prefs',prefs:{music:false,swipeSensitivity:65}}});
-    const liveBot=(await admin.request('/api/admin/openai-voice-bots',{method:'POST',json:{
-      name:'Backup voice',color:'#8844ac',enabled:true,chats:[scenario.groupChat.id],
-      config:{extraTools:[{type:'mcp',server_label:'docs',server_url:'https://example.com/mcp'}]},tokens:{docs:'fixture'}
-    }})).data;
+    const liveBot = (await admin.request('/api/admin/ai-bots', { method: 'POST', json: {
+      name: 'Backup voice', mention: 'backup_voice', enabled: true,
+      voice: { enabled: true, config: { extraTools: [{type:'mcp',server_label:'docs',server_url:'https://example.com/mcp'}] },
+        tokens: { docs: 'fixture' } },
+    }})).data.bot;
     const liveDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
+    // Simulate an archive created before voice became an ordinary bot feature.
+    liveDb.prepare("UPDATE ai_bots SET kind='voice', allow_text=0 WHERE id=?").run(liveBot.id);
+    liveDb.prepare('INSERT INTO ai_voice_chats VALUES(?,?)').run(liveBot.id, scenario.groupChat.id);
     liveDb.prepare("INSERT INTO ai_voice_sessions(id,bot_id,user_id,chat_id,started,ended,state) VALUES('backup-test',?,?,?,1,2,'complete')").run(liveBot.id,bob.user.id,scenario.groupChat.id);
     liveDb.prepare("INSERT INTO ai_voice_transcripts VALUES('backup-test',1,'user',0,50,'Test')").run();
     const profile=JSON.parse(liveDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data);
@@ -255,7 +259,11 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     assert.equal(fs.readFileSync(completedRecordingPath, 'utf8'), 'completed call recording');
     assert.equal(fs.readFileSync(modelPath, 'utf8'), 'speech model');
 
-    const restoredDb = new Database(path.join(sandbox.appDir, 'bananza.db'), { readonly: true });
+    // Test mode skips the process restart. Exercise the same startup migration explicitly.
+    const restoredDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
+    require('../../ai/schema').initAiSchema(restoredDb);
+    require('../../ai/schema').initAiSchema(restoredDb);
+    assert.equal(restoredDb.pragma('integrity_check', { simple: true }), 'ok');
     try {
       assert.equal(restoredDb.prepare('SELECT game_id FROM billiards_seats WHERE user_id=?').get(bob.user.id).game_id,pool.code);
       assert.deepEqual(JSON.parse(restoredDb.prepare('SELECT board FROM billiards_games WHERE id=?').get(pool.code).board),pool.board);
@@ -294,6 +302,12 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
       assert.equal(restoredDb.prepare("SELECT fragment FROM ai_voice_transcripts WHERE session_id='backup-test'").pluck().get(),'Test');
       const restoredLive = restoredDb.prepare('SELECT * FROM ai_voice_bot_settings WHERE bot_id=?').get(liveBot.id);
       assert.equal(JSON.parse(restoredLive.config).model,'gpt-live-1.1');
+      assert.equal(restoredLive.enabled, 1);
+      const migrated = restoredDb.prepare('SELECT * FROM ai_bots WHERE id=?').get(liveBot.id);
+      assert.equal(migrated.kind, 'universal');
+      assert.equal(migrated.allow_text, 1);
+      assert.equal(migrated.user_id, liveBot.user_id);
+      assert.equal(restoredDb.prepare('SELECT count(*) FROM chat_members WHERE user_id=?').pluck().get(migrated.user_id), 0);
       assert.equal(restoredDb.prepare('SELECT chat_id FROM ai_voice_chats WHERE bot_id=?').get(liveBot.id).chat_id,scenario.groupChat.id);
       const telegramSettings = readTelegramBot(restoredDb, telegramBotId);
       const restoredSecret = fs.readFileSync(path.join(sandbox.appDir, '.secret'), 'utf8').trim();

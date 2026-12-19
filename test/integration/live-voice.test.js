@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSandbox } = require('../support/runtimeSandbox');
-const { createBasicChatScenario } = require('../support/scenario');
+const { createBasicChatScenario, waitFor } = require('../support/scenario');
 const { validate, buildSession } = require('../../ai/live/config');
 const base = '/api/admin/openai-voice-bots';
 
@@ -30,7 +30,7 @@ test('live configuration only permits safe WebRTC and Responses settings', () =>
 });
 
 test('one private Live session with public transcript, approvals and no duplicate messages', async () => {
-  const sandbox = await createSandbox({ name: 'live-voice' });
+  const sandbox = await createSandbox({ name: 'live-voice', env: { BANANZA_TEST_VOICE_HISTORY: '1' } });
   try {
     const { admin, bob, carol, groupChat, privateChat } = await createBasicChatScenario(sandbox.baseUrl);
     const chat = '/api/chats/' + groupChat.id;
@@ -41,15 +41,21 @@ test('one private Live session with public transcript, approvals and no duplicat
     });
     const post = (user, url, json, expectedStatus = 200) =>
       user.request(url, { method: 'POST', json, expectedStatus }).then((x) => x.data);
-    const bot = await post(admin, base, {
-      name: 'Luna',
-      color: '#aa5500',
-      enabled: true,
-      config: { tools: ['send_message'], voicePrompt: 'secret prompt' },
-      chats: [groupChat.id],
+    const bots = '/api/admin/ai-bots';
+    const { bot } = await post(admin, bots, {
+      name: 'Luna', mention: 'luna', enabled: true,
+      voice: { enabled: true, config: { tools: ['send_message'], voicePrompt: 'secret prompt' } },
     });
-    const state = (await admin.request(base)).data;
-    assert.equal(state.bots[0].name, bot.name);
+    assert.equal(bot.voice.enabled, true);
+    assert.deepEqual((await bob.request(chat + '/voice-bots')).data, []);
+    await post(bob, chat + '/voice-sessions', { botId: bot.id, sdp: 'v=0', publishTranscript: true }, 403);
+    await admin.request(bots + '/chat-settings', {
+      method: 'PUT', json: { botId: bot.id, chatId: groupChat.id, enabled: true },
+    });
+    await admin.request(bots + '/' + bot.id, {
+      method: 'PUT', json: { name: 'Bad', voice: { enabled: true, config: { minutes: -1 } } }, expectedStatus: 400,
+    });
+    assert.equal((await admin.request(bots)).data.bots.find(b => b.id === bot.id).name, 'Luna');
     const prompts = await post(admin, base + '/generate-prompts', { overall: 'Test' });
     assert.equal(prompts.voicePrompt, 'Voice');
     assert.equal((await admin.request('/api/chats/' + privateChat.id + '/voice-bots')).data.length, 0);
@@ -88,23 +94,115 @@ test('one private Live session with public transcript, approvals and no duplicat
     assert.ok(rows.find((x) => x.id === result.messageId).file_id);
     const stats = (await admin.request(base + '/stats')).data;
     assert.equal(JSON.parse(stats[0].usage).seconds, 9);
-    const demo = await post(admin, base + '/test', { botId: bot.id, sdp: 'v=0', config: bot.config });
+    const demo = await post(admin, base + '/test', { botId: bot.id, sdp: 'v=0', config: bot.voice.config });
     await post(admin, '/api/voice-sessions/' + demo.id + '/close', {});
     assert.equal((await carol.request(chat + '/messages')).data.messages.length, rows.length);
-    const interrupted = await post(bob, chat + '/voice-sessions', offer);
-    await admin.request(base + '/' + bot.id, { method: 'PUT', json: { ...bot, enabled: false } });
+    const followup = await post(carol, chat + '/messages', { text: '@luna repeat the last detail' });
+    await waitFor(async () => {
+      const messages = (await carol.request(chat + '/messages')).data.messages;
+      assert.equal(messages.find(m => m.reply_to_id === followup.id)?.text, 'Mock voice context received');
+      return true;
+    });
+    const retry = await post(carol, chat + '/voice-sessions', { ...offer, sdp: 'v=0-repeat' });
+    await post(carol, '/api/voice-sessions/' + retry.id + '/close', {});
+    const beforeDisable = (await carol.request(chat + '/messages')).data.messages;
+    await post(bob, chat + '/messages/hide', {
+      messageIds: beforeDisable.filter(m => m.ai_notice_type === 'live_voice').map(m => m.id),
+    });
+    const interrupted = await post(bob, chat + '/voice-sessions', { ...offer, sdp: 'v=0-hidden' });
+    const disabled = await admin.request(bots + '/' + bot.id, {
+      method: 'PUT', json: { ...bot, voice: { enabled: false } },
+    });
     const interruptedUrl = '/api/voice-sessions/' + interrupted.id;
     assert.equal((await bob.request(interruptedUrl)).data.closed, true);
     await post(bob, interruptedUrl + '/close', {});
-    await post(bob, chat + '/voice-sessions', offer, 403);
-    assert.equal((await carol.request(chat + '/messages')).data.messages.length, rows.length);
-    await admin.request(base + '/' + bot.id, { method: 'DELETE' });
+    await post(bob, chat + '/voice-sessions', offer, 404);
+    assert.equal((await carol.request(chat + '/messages')).data.messages.length, beforeDisable.length);
+    const updated = (await admin.request(bots)).data.bots.find(b => b.id === bot.id);
+    assert.equal(updated.enabled, true);
+    assert.equal(updated.voice.enabled, false);
+    assert.equal(updated.voice.config.voicePrompt, 'secret prompt');
+    assert.deepEqual(disabled.data.bot.voice, updated.voice);
     assert.equal((await bob.request(chat + '/voice-bots')).data.length, 0);
     assert.ok(
       (await carol.request('/api/messages/' + result.messageId + '/voice-transcript')).data.turns.length
     );
+    await admin.request(bots + '/' + bot.id, { method: 'PUT', json: { voice: { enabled: true } } });
+    const restore = (await admin.request(bots + '/' + bot.id + '/export')).data.bot;
+    assert.equal(restore.voice.config.voicePrompt, 'secret prompt');
+    assert.equal(restore.voice.enabled, true);
+    assert.ok(!('tokens' in restore.voice) && !('credentials' in restore.voice));
+    const withdrawn = await post(carol, chat + '/voice-sessions', offer);
+    await admin.request(bots + '/chat-settings', {
+      method: 'PUT', json: { botId: bot.id, chatId: groupChat.id, enabled: false },
+    });
+    const removedUrl = '/api/voice-sessions/' + withdrawn.id;
+    assert.equal((await carol.request(removedUrl)).data.closed, true);
+    await post(carol, removedUrl + '/close', {});
+    assert.equal((await carol.request(chat + '/messages')).data.messages.filter(m => m.ai_notice_type === 'live_voice').length, 2);
+    assert.deepEqual((await carol.request(chat + '/voice-bots')).data, []);
+    assert.ok((await carol.request('/api/messages/' + result.messageId + '/voice-transcript')).data.turns.length);
     await admin.request('/api/messages/' + result.messageId, { method: 'DELETE' });
     await carol.request('/api/messages/' + result.messageId + '/voice-transcript', { expectedStatus: 404 });
+  } finally {
+    await sandbox.stop();
+  }
+});
+
+test('universal bot keeps one profile in a direct voice chat and excludes other chats', async () => {
+  const sandbox = await createSandbox({ name: 'live-direct' });
+  try {
+    const { admin } = await createBasicChatScenario(sandbox.baseUrl);
+    const bots = '/api/admin/openai-universal-bots';
+    await admin.request('/api/admin/ai-bots/settings', {
+      method: 'PUT', json: { enabled: true, openai_api_key: 'sk-live-fixture' },
+    });
+    const { bot } = (await admin.request(bots, { method: 'POST', json: {
+      name: 'Direct', mention: 'directlive', enabled: true, allow_text: true,
+      voice: { enabled: true, config: { voice: 'coral', tools: ['read_chat'] } },
+    }})).data;
+    const direct = async () => '/api/chats/' + (await admin.request('/api/chats/private', {
+      method: 'POST', json: { targetUserId: bot.user_id },
+    })).data.id;
+    const first = await direct();
+    const available = (await admin.request(first + '/voice-bots')).data;
+    assert.deepEqual(available.map(b => b.id), [bot.id]);
+    assert.equal(available[0].user_id, bot.user_id);
+    async function call(chat, sdp) {
+      const session = (await admin.request(chat + '/voice-sessions', {
+        method: 'POST', json: { botId: bot.id, publishTranscript: true, sdp },
+      })).data;
+      return (await admin.request('/api/voice-sessions/' + session.id + '/close', { method: 'POST', json: {} })).data;
+    }
+    const card = await call(first, 'v=0-hidden');
+    assert.ok(card.messageId);
+    await call(first, 'v=0-repeat');
+    const second = await direct();
+    assert.notEqual(first, second);
+    await call(second, 'v=0-hidden');
+    const renamed = await admin.request(bots + '/' + bot.id, { method: 'PUT', json: { name: 'Renamed' } });
+    const saved = (await admin.request(bots)).data.bots.find(b => b.id === bot.id);
+    assert.equal(saved.voice.config.voice, 'coral');
+    assert.deepEqual(renamed.data.bot.voice, saved.voice);
+    assert.ok(!('tokens' in renamed.data.bot.voice) && !('credentials' in renamed.data.bot.voice));
+    assert.equal(saved.user_id, bot.user_id);
+    assert.equal(saved.name, 'Renamed');
+    const exported = (await admin.request(bots + '/' + bot.id + '/export')).data;
+    const imported = (await admin.request(bots + '/import', { method: 'POST', json: exported })).data.bot;
+    assert.equal(imported.voice.config.voice, 'coral');
+    assert.notEqual(imported.id, bot.id);
+    assert.equal((await admin.request(first + '/voice-bots')).data.length, 1);
+    const config = {
+      ...saved.voice.config, voice: 'marin', model: 'gpt-live-1', backend: 'test-saved-backend',
+      voicePrompt: 'Speak like the saved fixture.', instructions: 'Use the saved Responses instructions.',
+      opening: 'Welcome from saved settings.', standby: true, threshold: 0.75, idle: 20,
+    };
+    await admin.request(bots + '/' + bot.id, {
+      method: 'PUT', json: { voice: { enabled: true, config } },
+    });
+    const reloaded = (await admin.request(bots)).data.bots.find(b => b.id === bot.id);
+    assert.deepEqual(reloaded.voice.config, config);
+    assert.ok((await call(first, 'v=0-saved-voice')).messageId);
   } finally {
     await sandbox.stop();
   }

@@ -352,6 +352,7 @@
       }
     
       function fillOpenAiUniversalBotForm(bot = null) {
+        window.BananzaLiveVoice?.mountProfile?.('openAiUniversalBot', bot);
         const settings = openAiUniversalState.settings || aiBotState.settings || {};
         selectedOpenAiUniversalBotId = bot ? bot.id : null;
         $('#openAiUniversalBotName').value = bot?.name || 'OpenAI Universal';
@@ -364,8 +365,8 @@
         $('#openAiUniversalBotAllowDocument').checked = bot?.allow_document ?? true;
         $('#openAiUniversalBotTemperature').value = bot?.temperature ?? 0.55;
         $('#openAiUniversalBotMaxTokens').value = bot?.max_tokens ?? 1000;
-        $('#openAiUniversalBotStyle').value = bot?.style || 'Helpful OpenAI universal assistant for chat';
-        $('#openAiUniversalBotTone').value = bot?.tone || 'warm, concise, attentive';
+        $('#openAiUniversalBotStyle').value = bot?.style ?? 'Helpful OpenAI universal assistant for chat';
+        $('#openAiUniversalBotTone').value = bot?.tone ?? 'warm, concise, attentive';
         $('#openAiUniversalBotRules').value = bot?.behavior_rules || '';
         $('#openAiUniversalBotSpeech').value = bot?.speech_patterns || '';
         $('#openAiUniversalBotTestMode').value = 'auto';
@@ -509,13 +510,32 @@
         return String(value ?? '').trim();
       }
     
+      function sameVoiceSetting(saved, sent) {
+        if (saved === sent) return true;
+        if (!saved || !sent || typeof saved !== 'object' || typeof sent !== 'object') return false;
+        if (Array.isArray(saved) !== Array.isArray(sent)) return false;
+        const keys = Object.keys(sent);
+        return keys.length === Object.keys(saved).length &&
+          keys.every(key => Object.hasOwn(saved, key) && sameVoiceSetting(saved[key], sent[key]));
+      }
+
+      function voiceProfileMatches(saved, sent) {
+        // A disabled or untouched profile can omit config. Tokens are write-only.
+        if (sent === undefined) return true;
+        if (!saved || saved.enabled !== sent.enabled) return false;
+        return sent.config === undefined || Object.keys(sent.config).every(key =>
+          sameVoiceSetting(saved.config?.[key], sent.config[key])
+        );
+      }
+
       function verifyBotSaveResponse(bot, payload = {}) {
         if (!bot || !payload || typeof payload !== 'object') {
           return { ok: false, mismatches: ['server_response'] };
         }
-        const mismatches = Object.keys(payload).filter((key) => (
-          normalizeBotSaveComparisonValue(key, bot[key]) !== normalizeBotSaveComparisonValue(key, payload[key])
-        ));
+        const mismatches = Object.keys(payload).filter((key) => {
+          if (key === 'voice') return !voiceProfileMatches(bot.voice, payload.voice);
+          return normalizeBotSaveComparisonValue(key, bot[key]) !== normalizeBotSaveComparisonValue(key, payload[key]);
+        });
         return { ok: mismatches.length === 0, mismatches };
       }
     
@@ -526,7 +546,7 @@
             type: 'success',
             message: [
               savedLabel,
-              '\u0417\u043d\u0430\u0447\u0435\u043d\u0438\u044f \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u044b \u043d\u0430 \u0441\u0435\u0440\u0432\u0435\u0440\u0435.',
+              'Values were saved on the server.',
               detailLine,
             ].filter(Boolean).join('\n'),
           };
@@ -535,8 +555,8 @@
           type: 'error',
           message: [
             savedLabel,
-            '\u0421\u0435\u0440\u0432\u0435\u0440 \u0432\u0435\u0440\u043d\u0443\u043b \u043e\u0442\u043b\u0438\u0447\u0430\u044e\u0449\u0438\u0435\u0441\u044f \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f. \u0424\u043e\u0440\u043c\u0430 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0430 \u043f\u043e \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u043e\u043c\u0443 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u044e.',
-            verification.mismatches.length ? `\u041f\u043e\u043b\u044f: ${verification.mismatches.join(', ')}` : '',
+            'Server returned different values. The form was refreshed from saved state.',
+            verification.mismatches.length ? `Fields: ${verification.mismatches.join(', ')}` : '',
             detailLine,
           ].filter(Boolean).join('\n'),
         };
@@ -544,6 +564,7 @@
     
     
       function fillAiBotForm(bot = null) {
+        window.BananzaLiveVoice?.mountProfile?.('aiBot', bot);
         const settings = aiBotState.settings || {};
         selectedAiBotId = bot ? bot.id : null;
         $('#aiBotName').value = bot?.name || 'Bananza AI';
@@ -555,8 +576,8 @@
         $('#aiBotEmbeddingModel').value = settings.default_embedding_model || 'text-embedding-3-small';
         $('#aiBotTemperature').value = bot?.temperature ?? 0.55;
         $('#aiBotMaxTokens').value = bot?.max_tokens ?? 1000;
-        $('#aiBotStyle').value = bot?.style || '\u041f\u043e\u043b\u0435\u0437\u043d\u044b\u0439 AI-\u043f\u043e\u043c\u043e\u0449\u043d\u0438\u043a \u0434\u043b\u044f \u0447\u0430\u0442\u0430';
-        $('#aiBotTone').value = bot?.tone || '\u0442\u0451\u043f\u043b\u044b\u0439, \u0432\u043d\u0438\u043c\u0430\u0442\u0435\u043b\u044c\u043d\u044b\u0439, \u043a\u0440\u0430\u0442\u043a\u0438\u0439';
+        $('#aiBotStyle').value = bot?.style ?? '\u041f\u043e\u043b\u0435\u0437\u043d\u044b\u0439 AI-\u043f\u043e\u043c\u043e\u0449\u043d\u0438\u043a \u0434\u043b\u044f \u0447\u0430\u0442\u0430';
+        $('#aiBotTone').value = bot?.tone ?? '\u0442\u0451\u043f\u043b\u044b\u0439, \u0432\u043d\u0438\u043c\u0430\u0442\u0435\u043b\u044c\u043d\u044b\u0439, \u043a\u0440\u0430\u0442\u043a\u0438\u0439';
         $('#aiBotRules').value = bot?.behavior_rules || '';
         $('#aiBotSpeech').value = bot?.speech_patterns || '';
         renderAiBotAvatar(bot);
@@ -706,7 +727,7 @@
           renderAiBotSettings();
           renderOpenAiUniversalSettings();
           renderOpenAiImageSettings();
-          setAiBotSettingsStatus(`\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u044b\n${providerInteractiveSummary('openai', aiBotState.settings)}`, 'success');
+          setAiBotSettingsStatus(`Settings saved\n${providerInteractiveSummary('openai', aiBotState.settings)}`, 'success');
         } catch (e) {
           setAiBotSettingsStatus(e.message || '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438', 'error');
         }
@@ -729,14 +750,16 @@
     
       async function saveAiBot() {
         const payload = aiBotFormPayload();
-        if (!payload.name) { setAiBotStatus('\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u0438\u043c\u044f \u0431\u043e\u0442\u0430', 'error'); return; }
-        setAiBotStatus('\u0421\u043e\u0445\u0440\u0430\u043d\u044f\u044e \u0431\u043e\u0442\u0430...');
+        if (!payload.name) { setAiBotStatus('Enter bot name', 'error'); return; }
+        setAiBotStatus('Saving bot...');
         try {
+          payload.voice = window.BananzaLiveVoice?.readProfile?.('aiBot');
           await persistAiBotSettings();
           const shouldUpdate = Boolean(selectedAiBotId && aiBotState.bots.some(bot => Number(bot.id) === Number(selectedAiBotId)));
           const url = shouldUpdate ? `/api/admin/ai-bots/${selectedAiBotId}` : '/api/admin/ai-bots';
           const method = shouldUpdate ? 'PUT' : 'POST';
           const data = await api(url, { method, body: payload });
+          window.BananzaLiveVoice?.refresh?.();
           mergeAiBotState(data);
           selectedAiBotId = data.bot?.id || selectedAiBotId;
           if (data.bot?.user_id) {
@@ -750,10 +773,10 @@
             });
           }
           renderAiBotSettings();
-          const status = buildVerifiedBotSaveStatus('\u0411\u043e\u0442 \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d.', data.bot, payload, formatCapabilityState(data.bot || payload));
+          const status = buildVerifiedBotSaveStatus('Bot saved.', data.bot, payload, formatCapabilityState(data.bot || payload));
           setAiBotStatus(status.message, status.type);
         } catch (e) {
-          setAiBotStatus(e.message || '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u0431\u043e\u0442\u0430', 'error');
+          setAiBotStatus((e.code && window.BananzaLiveVoice?.err?.(e)) || e.message || 'Could not save bot', 'error');
         }
       }
     
@@ -953,10 +976,12 @@
         if (!payload.name) { setOpenAiUniversalStatus('Enter bot name', 'error'); return; }
         setOpenAiUniversalStatus('Saving universal bot...');
         try {
+          payload.voice = window.BananzaLiveVoice?.readProfile?.('openAiUniversalBot');
           const shouldUpdate = Boolean(selectedOpenAiUniversalBotId && openAiUniversalState.bots.some(bot => Number(bot.id) === Number(selectedOpenAiUniversalBotId)));
           const url = shouldUpdate ? `/api/admin/openai-universal-bots/${selectedOpenAiUniversalBotId}` : '/api/admin/openai-universal-bots';
           const method = shouldUpdate ? 'PUT' : 'POST';
           const data = await api(url, { method, body: payload });
+          window.BananzaLiveVoice?.refresh?.();
           mergeOpenAiUniversalState(data);
           selectedOpenAiUniversalBotId = data.bot?.id || selectedOpenAiUniversalBotId;
           syncOpenAiUniversalBotUser(data.bot);
@@ -964,7 +989,7 @@
           const status = buildVerifiedBotSaveStatus('Universal bot saved.', data.bot, payload, formatCapabilityState(data.bot || payload));
           setOpenAiUniversalStatus(status.message, status.type);
         } catch (e) {
-          setOpenAiUniversalStatus(e.message || 'Could not save universal bot', 'error');
+          setOpenAiUniversalStatus((e.code && window.BananzaLiveVoice?.err?.(e)) || e.message || 'Could not save universal bot', 'error');
         }
       }
     

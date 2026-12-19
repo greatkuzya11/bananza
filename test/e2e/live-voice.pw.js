@@ -1,7 +1,7 @@
 const { test, expect } = require('./fixtures');
 const { getContext, loginViaUi, createApiSession, openExistingChat } = require('./helpers');
 
-test('administrator creates a voice bot, has a WebRTC conversation and opens its card', async ({
+test('administrator enables voice on a text bot, has a WebRTC conversation and opens its card', async ({
   page,
 }, info) => {
   const { adminUser } = getContext();
@@ -12,7 +12,7 @@ test('administrator creates a voice bot, has a WebRTC conversation and opens its
     json: { enabled: true, openai_api_key: 'sk-live-fixture' },
   });
   const name = 'Live ' + info.project.name;
-  await api.request('/api/chats', { method: 'POST', json: { type: 'group', name, memberIds: [] } });
+  const group = (await api.request('/api/chats', { method: 'POST', json: { type: 'group', name, memberIds: [] } })).data;
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(() => {
@@ -54,23 +54,41 @@ test('administrator creates a voice bot, has a WebRTC conversation and opens its
   await loginViaUi(page, adminUser);
   await page.locator('#settingsBtn').click();
   await page.locator('#settingsAiBotsPanel').click();
-  await page.locator('#openAiOpenVoiceBots').click();
-  const editor = page.locator('#openAiVoiceBotsModal');
-  await expect(editor).toHaveAttribute('data-managed-modal', '1');
-  await expect(editor.locator('.modal-content.wide .modal-header')).toBeVisible();
-  await expect(page.locator('#aiBotSettingsModal')).toHaveClass(/is-underlay/);
-  await editor.locator('#openAiVoiceBotCreateNew').click();
-  const botName = editor.locator('input[name=name]').first();
+  await page.locator('#openAiOpenTextBots').click();
+  const editor = page.locator('#openAiTextBotsModal');
+  const profile = editor.locator('#aiBotVoice');
+  await expect(profile.locator('[name=voiceEnabled]')).toBeAttached();
+  await editor.locator('#aiBotCreateNew').click();
+  await expect(profile.locator('[name=voiceEnabled]')).not.toBeChecked();
+  const botName = editor.locator('#aiBotName');
   await botName.fill(name);
-  const scope = editor.locator('.lv-chat-access .ai-bot-toggle-label').filter({ hasText: name });
-  await scope.locator('.toggle-switch').click();
-  await expect(scope.locator('input')).toBeChecked();
-  await editor.locator('#openAiVoiceBotSave').click();
-  await expect(editor.locator('.ai-bot-list-item.active strong')).toHaveText(name);
-  await expect(scope.locator('input')).toBeChecked();
-  await expect(editor.locator('.ai-bot-avatar-row .avatar-large')).toBeVisible();
+  await editor.locator('#aiBotMention').fill('live_' + info.project.name.split('-')[0]);
+  await profile.locator('[name=voiceEnabled] + .toggle-slider').click();
+  await profile.locator('[name=voice]').fill('coral');
+  await profile.locator('[name=tool_send_message]').evaluate(el => { el.checked = true; });
+  await editor.locator('#aiBotSave').click();
+  const selected = editor.locator('.ai-bot-list-item.active');
+  await expect(selected.locator('strong')).toHaveText(name);
+  await expect(profile.locator('[name=voice]')).toHaveValue('coral');
+  const botId = Number(await selected.getAttribute('data-bot-id'));
+  const status = editor.locator('#aiBotEditorStatusBottom');
+  await expect(status).toHaveClass(/is-success/);
+  const style = editor.locator('#aiBotStyle');
+  const tone = editor.locator('#aiBotTone');
+  await style.fill('');
+  await tone.fill('');
+  await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/admin/ai-bots/' + botId)),
+    editor.locator('#aiBotSave').click(),
+  ]);
+  await expect(status).toHaveClass(/is-success/);
+  await expect(profile.locator('[name=voice]')).toHaveValue('coral');
+  await api.request('/api/admin/ai-bots/chat-settings', {
+    method: 'PUT', json: { chatId: group.id, botId, enabled: true },
+  });
   const body = editor.locator('.modal-body');
   expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await profile.evaluate(el => el.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: info.outputPath('editor.png'), scale: 'css' });
   if (info.project.name.includes('mobile')) {
     const viewport = page.viewportSize();
@@ -78,12 +96,8 @@ test('administrator creates a voice bot, has a WebRTC conversation and opens its
     expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await page.setViewportSize(viewport);
   }
-  await editor.locator('[name=global] + .toggle-slider').click();
-  await expect(scope).toBeHidden();
-  await editor.locator('[name=global] + .toggle-slider').click();
-  await expect(scope).toBeVisible();
   await botName.fill(name + ' draft');
-  await editor.locator('#openAiVoiceBotTest').click();
+  await editor.locator('#aiBotVoiceTest').click();
   const testCall = page.locator('#openAiVoiceTestModal');
   await expect(testCall.locator('footer .btn-primary')).toBeVisible();
   await testCall.locator('footer .btn-primary').click();
@@ -92,7 +106,7 @@ test('administrator creates a voice bot, has a WebRTC conversation and opens its
   await expect(testCall).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.mockTrack.readyState)).toBe('ended');
   await expect(botName).toHaveValue(name + ' draft');
-  await editor
+  await profile
     .locator('.ai-bot-actions')
     .first()
     .getByRole('button', { name: /Статистика|Usage/ })
@@ -102,8 +116,10 @@ test('administrator creates a voice bot, has a WebRTC conversation and opens its
   await page.keyboard.press('Escape');
   await expect(stats).toBeHidden();
   await expect(botName).toHaveValue(name + ' draft');
+  await profile.locator('details').filter({ has: page.locator('[name=advanced]') }).locator('summary').click();
   await editor.getByRole('button', { name: /^Конфигурация$|^Configuration$/ }).click();
   await expect(stats.locator('pre')).toContainText('gpt-live');
+  await expect(stats.locator('pre')).toContainText(name + ' draft');
   await stats.locator('.modal-close').click();
   await expect(stats).toBeHidden();
   await expect(botName).toHaveValue(name + ' draft');
@@ -111,12 +127,22 @@ test('administrator creates a voice bot, has a WebRTC conversation and opens its
   await expect(editor).toBeHidden();
   await expect(page.locator('#aiBotSettingsModal')).toHaveAttribute('aria-modal', 'true');
   await page.reload();
+  await page.locator('#settingsBtn').click();
+  await page.locator('#settingsAiBotsPanel').click();
+  await page.locator('#openAiOpenTextBots').click();
+  await editor.locator(`.ai-bot-list-item[data-bot-id="${botId}"]`).click();
+  await expect(style).toHaveValue('');
+  await expect(tone).toHaveValue('');
+  await expect(profile.locator('[name=voice]')).toHaveValue('coral');
+  await editor.locator('.modal-close').click();
+  await page.locator('#aiBotSettingsModal .modal-close').click();
+  await page.locator('#settingsModal .modal-close').click();
   await openExistingChat(page, name);
   await page.locator('#msgInput').fill('Draft');
   await page.locator('#chatInfoBtn').click();
-  await page.locator('#liveVoiceBtn').click();
-  await expect(page.locator('#chatView > section.lv-picker')).toBeVisible();
-  await page.locator('.lv-agent').filter({ hasText: name }).click();
+  await expect(page.locator('#liveVoiceBtn')).toBeHidden();
+  await page.locator('#chatSettingsActionBtn').click();
+  await page.locator('#chatMemberList .lv-member').click();
   const voice = page.locator('#chatView > section.lv-call');
   await expect(voice).toBeVisible();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -239,5 +265,64 @@ test('administrator creates a voice bot, has a WebRTC conversation and opens its
   await expect(page.locator('.lv-card')).toContainText('Hello world');
   await expect(page.locator('.lv-card')).toHaveCount(1);
   expect(await page.evaluate(() => window.mockTrack.readyState)).toBe('ended');
+  await page.locator('#messages [data-is-ai-bot="1"]').last().click();
+  await page.locator('#avatarUserMenu .lv-conversation').click();
+  await expect(voice).toBeVisible();
+  await expect(voice.locator('.lv-notice')).toContainText(name);
+  await voice.locator('header .icon-btn:visible').click();
+  await expect(voice).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('universal bot opens directly in its own chat, without starting the mic', async ({ page }, info) => {
+  const { adminUser } = getContext();
+  const api = createApiSession();
+  await api.login(adminUser);
+  await api.request('/api/admin/ai-bots/settings', {
+    method: 'PUT', json: { enabled: true, openai_api_key: 'sk-live-fixture' },
+  });
+  const name = 'Direct ' + info.project.name;
+  await loginViaUi(page, adminUser);
+  await page.locator('#settingsBtn').click();
+  await page.locator('#settingsAiBotsPanel').click();
+  await page.locator('#openAiOpenUniversalBots').click();
+  const editor = page.locator('#openAiUniversalBotsModal');
+  const profile = editor.locator('#openAiUniversalBotVoice');
+  await expect(profile.locator('[name=voiceEnabled]')).toBeAttached();
+  await editor.locator('#openAiUniversalBotCreateNew').click();
+  await editor.locator('#openAiUniversalBotName').fill(name);
+  await editor.locator('#openAiUniversalBotMention').fill('direct_' + info.project.name.split('-')[0]);
+  await profile.locator('[name=voiceEnabled] + .toggle-slider').click();
+  await expect(profile.locator('[name=voice]')).toBeVisible();
+  await editor.locator('#openAiUniversalBotSaveBottom').click();
+  await expect(editor.locator('.ai-bot-list-item.active strong')).toHaveText(name);
+  const status = editor.locator('#openAiUniversalBotEditorStatusBottom');
+  await expect(status).toHaveClass(/is-success/);
+  await profile.locator('[name=voice]').fill('coral');
+  await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'PUT' && /\/api\/admin\/openai-universal-bots\/\d+$/.test(r.url())),
+    editor.locator('#openAiUniversalBotSaveBottom').click(),
+  ]);
+  await expect(status).toHaveClass(/is-success/);
+  const bot = (await api.request('/api/admin/openai-universal-bots')).data.bots.find(b => b.name === name);
+  expect(bot.voice.enabled).toBe(true);
+  expect(bot.voice.config.voice).toBe('coral');
+  await api.request('/api/chats/private', { method: 'POST', json: { targetUserId: bot.user_id } });
+  await page.reload();
+  await openExistingChat(page, name);
+  await page.locator('#chatInfoBtn').click();
+  await page.locator('#liveVoiceBtn').click();
+  const voice = page.locator('#chatView > section.lv-call');
+  await expect(voice.locator('h2')).toHaveText(name);
+  await expect(voice.locator('footer .btn-primary')).toBeVisible();
+  await expect(page.locator('.lv-picker')).toHaveCount(0);
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+  });
+  await voice.locator('footer .btn-primary').click();
+  await expect(page.locator('.lv-failure')).toBeVisible();
+  await page.locator('.lv-failure .btn-primary').click();
+  await expect(voice.locator('h2')).toHaveText(name);
+  await voice.locator('header .icon-btn:visible').click();
+  await expect(page.locator('#msgInput')).toBeVisible();
 });

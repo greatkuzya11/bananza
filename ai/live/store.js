@@ -2,99 +2,50 @@
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { encryptText, decryptText } = require('../../voice/crypto');
-const { validate, check } = require('./config');
+const { decryptText } = require('../../voice/crypto');
+const { check } = require('./config');
+const { voiceHistory, transcriptTurns } = require('./history');
 
 module.exports = function store(services) {
-  const { db, secret, createBackingUser, hiddenMessages, personalBlocks, getGlobalSettings, getApiKey } =
-    services;
-  const botSql = `SELECT b.id,b.user_id,b.name,b.enabled,b.available_in_all_chats AS global,
-    u.avatar_color AS color,u.avatar_url AS avatar,v.config,v.credentials
+  const { db, secret, hiddenMessages, personalBlocks, getGlobalSettings, getApiKey } = services;
+  const enrichHistory = voiceHistory(db);
+  const botSql = `SELECT b.id,b.user_id,b.name,b.enabled,b.style,b.tone,b.behavior_rules,b.speech_patterns,
+    b.allow_document,b.allow_image_generate,u.avatar_color AS color,u.avatar_url AS avatar,v.config,v.credentials
     FROM ai_voice_bot_settings v JOIN ai_bots b ON b.id=v.bot_id JOIN users u ON u.id=b.user_id
-    WHERE b.provider='openai' AND b.kind='voice'`;
-  const bots = db.prepare(botSql + ' ORDER BY b.id');
-  const mapping = db.prepare('SELECT chat_id FROM ai_voice_chats WHERE bot_id=?').pluck();
+    WHERE b.provider='openai' AND b.kind IN ('text','universal') AND v.enabled=1 AND NOT u.is_blocked`;
   const byId = db.prepare(botSql + ' AND b.id=?');
-  const accessible = db.prepare(`SELECT 1 FROM ai_bots b JOIN ai_voice_bot_settings v ON v.bot_id=b.id
-    WHERE b.id=? AND b.enabled=1 AND b.kind='voice' AND
-    (b.available_in_all_chats=1 OR EXISTS(SELECT 1 FROM ai_voice_chats WHERE bot_id=b.id AND chat_id=?))`);
-  function list() {
-    return bots.all().map((row) => ({ ...row, config: JSON.parse(row.config), chats: mapping.all(row.id) }));
+  const accessSql = `FROM ai_bots b
+    JOIN ai_voice_bot_settings v ON v.bot_id=b.id AND v.enabled=1
+    JOIN users u ON u.id=b.user_id AND NOT u.is_blocked
+    JOIN ai_chat_bots a ON a.bot_id=b.id AND a.enabled=1
+    JOIN chats c ON c.id=a.chat_id AND NOT c.is_document
+    JOIN chat_members m ON m.chat_id=c.id AND m.user_id=b.user_id
+    WHERE b.enabled=1 AND b.provider='openai' AND b.kind IN ('text','universal') AND c.id=?`;
+  const available = db.prepare(`SELECT b.id,b.user_id,c.type,b.name,u.avatar_color AS color,u.avatar_url AS avatar,
+    json_extract(v.config,'$.description') AS description, json_extract(v.config,'$.context') AS context,
+    json_extract(v.config,'$.minutes') AS minutes ${accessSql} ORDER BY b.id`);
+  const accessible = db.prepare('SELECT b.user_id,c.type ' + accessSql + ' AND b.id=?');
+  function connected(row, chat, uid) {
+    return !!row && (row.type === 'group' || row.type === 'general' ||
+      services.isDirectHumanBotPrivateChat(chat, uid, row.user_id));
   }
-  function publicBot({ id, name, avatar, color, config }) {
-    return {
-      id,
-      name,
-      color,
-      avatar,
-      description: config.description,
-      context: config.context,
-      minutes: config.minutes,
-    };
+  function list(chat, uid) {
+    if (!getGlobalSettings().enabled || !getApiKey()) return [];
+    return available.all(chat).filter(row => connected(row, chat, uid))
+      .map(({ type, ...profile }) => profile);
   }
-  function safeBot({ credentials, ...bot }) {
-    return { ...bot, hasCredentials: !!credentials };
+  function find(id) {
+    const row = byId.get(Number(id));
+    return row && { ...row, config: JSON.parse(row.config) };
   }
   function get(id) {
-    const bot = byId.get(Number(id));
+    const bot = find(id);
     check(bot, 'unavailable', 404);
-    return { ...bot, config: JSON.parse(bot.config), chats: mapping.all(bot.id) };
+    return bot;
   }
   function keys(bot) {
     return bot?.credentials ? JSON.parse(decryptText(bot.credentials, secret)) : {};
   }
-  const save = db.transaction((data, id) => {
-    const current = id === undefined ? null : get(id);
-    const c = validate(data.config);
-    const name = String(data.name || '').trim();
-    check(name && name.length <= 50 && /^#[a-f0-9]{6}$/i.test(data.color));
-    const selected = [...new Set(data.chats || [])];
-    check(
-      selected.every(
-        (chat) =>
-          Number.isSafeInteger(chat) &&
-          db.prepare('SELECT id FROM chats WHERE id=? AND NOT is_document').get(chat)
-      )
-    );
-    const credentials = Object.create(null);
-    const old = keys(current);
-    for (const t of c.extraTools.filter((x) => x.type === 'mcp')) {
-      const token = data.tokens?.[t.server_label];
-      if (typeof token === 'string' && token) {
-        check(token.length < 10000 && !/[\r\n]/.test(token));
-        credentials[t.server_label] = { url: t.server_url, token };
-      } else if (token === undefined && old[t.server_label]?.url === t.server_url)
-        credentials[t.server_label] = old[t.server_label];
-    }
-    const encrypted = Object.keys(credentials).length ? encryptText(JSON.stringify(credentials), secret) : '';
-    const values = [name, +!!data.enabled, +!!data.global, c.backend];
-    let uid = current?.user_id;
-    if (current) {
-      db.prepare(
-        "UPDATE ai_bots SET name=?, enabled=?, available_in_all_chats=?, response_model=?, updated_at=datetime('now') WHERE id=?"
-      ).run(...values, id);
-    } else {
-      const mention = 'live_' + randomUUID().replaceAll('-', '').slice(0, 16);
-      uid = createBackingUser({ name, mention, kind: 'voice' });
-      id = Number(
-        db
-          .prepare(
-            `INSERT INTO ai_bots(name,enabled,available_in_all_chats,response_model,user_id,mention,kind,provider,allow_text)
-        VALUES(?,?,?,?,?,?,'voice','openai',0)`
-          )
-          .run(...values, uid, mention).lastInsertRowid
-      );
-    }
-    db.prepare('UPDATE users SET display_name=?,avatar_color=? WHERE id=?').run(name, data.color, uid);
-    db.prepare(
-      `INSERT INTO ai_voice_bot_settings VALUES(?,?,?) ON CONFLICT(bot_id)
-      DO UPDATE SET config=excluded.config,credentials=excluded.credentials`
-    ).run(id, JSON.stringify(c), encrypted);
-    db.prepare('DELETE FROM ai_voice_chats WHERE bot_id=?').run(id);
-    const link = db.prepare('INSERT INTO ai_voice_chats VALUES(?,?)');
-    for (const chat of selected) link.run(id, chat);
-    return safeBot(get(id));
-  });
   function member(chat, uid) {
     return (
       !!db
@@ -108,11 +59,18 @@ module.exports = function store(services) {
   function usable(bot, chat, uid) {
     return (
       bot.enabled &&
-      (bot.global || bot.chats.includes(chat)) &&
+      connected(accessible.get(chat, bot.id), chat, uid) &&
       member(chat, uid) &&
       getGlobalSettings().enabled &&
       !!getApiKey()
     );
+  }
+  function canUseTool(bot, name) {
+    if (['create_poll', 'vote_poll', 'react', 'pin', 'unpin'].includes(name))
+      return !!getGlobalSettings().openai_interactive_enabled;
+    if (name === 'document') return !!bot.allow_document;
+    if (name === 'image_generation') return !!bot.allow_image_generate;
+    return true;
   }
   function allowed(s) {
     const actor = db
@@ -136,12 +94,12 @@ module.exports = function store(services) {
     )
       return false;
     if (s.test) return !!actor.is_admin;
-    return !!accessible.get(s.bot.id, s.chat) && member(s.chat, s.userId);
+    return connected(accessible.get(s.chat, s.bot.id), s.chat, s.userId) && member(s.chat, s.userId);
   }
   // Context should not invoke message hydration, previews or poll side effects per row.
   db.function('live_casefold', { deterministic: true }, (text) => String(text ?? '').toLowerCase());
   const recent =
-    db.prepare(`SELECT m.id,u.display_name AS sender,substr(coalesce(nullif(m.text,''),vm.transcription_text,''),1,4000) AS text,
+    db.prepare(`SELECT m.id,m.ai_notice_type,u.display_name AS sender,substr(coalesce(nullif(m.text,''),vm.transcription_text,''),1,4000) AS text,
       m.created_at AS sent,f.original_name AS attachment,
       (SELECT json_group_array(text) FROM (SELECT text FROM poll_options WHERE message_id=m.id ORDER BY position)) AS options,
       (SELECT json_group_array(original_name) FROM (SELECT af.original_name FROM message_attachments a JOIN files af ON af.id=a.file_id
@@ -154,7 +112,7 @@ module.exports = function store(services) {
       ORDER BY m.id DESC LIMIT ?`);
   function history(s, limit, query = '') {
     if (!limit || s.test) return [];
-    return recent.all(s.chat, s.userId, query, query.toLowerCase(), Math.min(128, limit)).map((row) => {
+    const rows = recent.all(s.chat, s.userId, query, query.toLowerCase(), Math.min(128, limit)).map((row) => {
       for (const field of ['options', 'files']) {
         if (row[field] === '[]') delete row[field];
         else row[field] = JSON.parse(row[field]);
@@ -162,6 +120,7 @@ module.exports = function store(services) {
       if (!row.attachment || row.files) delete row.attachment;
       return row;
     });
+    return enrichHistory(rows, s.chat, s.userId);
   }
   const insertPiece = db.prepare('INSERT OR IGNORE INTO ai_voice_transcripts VALUES(?,?,?,?,?,?)');
   const flush = db.transaction((s) => {
@@ -185,18 +144,8 @@ module.exports = function store(services) {
         'SELECT speaker,start_ms,end_ms,fragment FROM ai_voice_transcripts WHERE session_id=? ORDER BY start_ms,seq'
       )
       .all(row.id);
-    const turns = [],
-      last = {};
-    for (const p of pieces) {
-      if (!last[p.speaker] || p.start_ms - last[p.speaker].end > 1300) {
-        last[p.speaker] = { speaker: p.speaker, start: p.start_ms, text: '' };
-        turns.push(last[p.speaker]);
-      }
-      last[p.speaker].text += p.fragment;
-      last[p.speaker].end = p.end_ms;
-    }
     return {
-      turns,
+      turns: transcriptTurns(pieces),
       bot: row.bot_name,
       caller: db.prepare('SELECT display_name FROM users WHERE id=?').pluck().get(row.user_id),
       sources: JSON.parse(row.sources || '[]'),
@@ -301,13 +250,12 @@ module.exports = function store(services) {
   return {
     list,
     get,
-    safeBot,
-    publicBot,
+    find,
     keys,
-    save,
     member,
     usable,
     allowed,
+    canUseTool,
     history,
     drain,
     transcript,

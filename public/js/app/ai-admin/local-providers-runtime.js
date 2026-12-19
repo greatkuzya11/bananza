@@ -105,8 +105,8 @@
         $('#deepseekAiBotSummaryModel').value = bot?.summary_model || settings.deepseek_default_summary_model || 'deepseek-chat';
         $('#deepseekAiBotTemperature').value = bot?.temperature ?? settings.deepseek_temperature ?? 0.3;
         $('#deepseekAiBotMaxTokens').value = bot?.max_tokens ?? settings.deepseek_max_tokens ?? 1000;
-        $('#deepseekAiBotStyle').value = bot?.style || 'Helpful DeepSeek assistant for chat';
-        $('#deepseekAiBotTone').value = bot?.tone || 'warm, concise, attentive';
+        $('#deepseekAiBotStyle').value = bot?.style ?? 'Helpful DeepSeek assistant for chat';
+        $('#deepseekAiBotTone').value = bot?.tone ?? 'warm, concise, attentive';
         $('#deepseekAiBotRules').value = bot?.behavior_rules || '';
         $('#deepseekAiBotSpeech').value = bot?.speech_patterns || '';
         renderDeepseekBotAvatar(bot);
@@ -632,8 +632,8 @@
         $('#qwenAiBotSummaryModel').value = bot?.summary_model || settings.qwen_default_summary_model || 'qwen';
         $('#qwenAiBotTemperature').value = bot?.temperature ?? settings.qwen_temperature ?? 0.3;
         $('#qwenAiBotMaxTokens').value = bot?.max_tokens ?? settings.qwen_max_tokens ?? 1000;
-        $('#qwenAiBotStyle').value = bot?.style || 'Helpful Qwen assistant for chat';
-        $('#qwenAiBotTone').value = bot?.tone || 'warm, concise, attentive';
+        $('#qwenAiBotStyle').value = bot?.style ?? 'Helpful Qwen assistant for chat';
+        $('#qwenAiBotTone').value = bot?.tone ?? 'warm, concise, attentive';
         $('#qwenAiBotRules').value = bot?.behavior_rules || '';
         $('#qwenAiBotSpeech').value = bot?.speech_patterns || '';
         renderQwenBotAvatar(bot);
@@ -1149,8 +1149,8 @@
         $('#yandexAiBotSummaryModel').value = bot?.summary_model || settings.yandex_default_summary_model || 'yandexgpt-lite/latest';
         $('#yandexAiBotTemperature').value = bot?.temperature ?? settings.yandex_temperature ?? 0.3;
         $('#yandexAiBotMaxTokens').value = bot?.max_tokens ?? settings.yandex_max_tokens ?? 1000;
-        $('#yandexAiBotStyle').value = bot?.style || 'Helpful Yandex AI assistant for chat';
-        $('#yandexAiBotTone').value = bot?.tone || 'warm, concise, attentive';
+        $('#yandexAiBotStyle').value = bot?.style ?? 'Helpful Yandex AI assistant for chat';
+        $('#yandexAiBotTone').value = bot?.tone ?? 'warm, concise, attentive';
         $('#yandexAiBotRules').value = bot?.behavior_rules || '';
         $('#yandexAiBotSpeech').value = bot?.speech_patterns || '';
         renderYandexBotAvatar(bot);

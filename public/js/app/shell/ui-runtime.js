@@ -2889,10 +2889,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
             });
           }
         }, { passive: false });
-        menu.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        });
+        menu.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
         document.body.appendChild(menu);
         return menu;
       }
@@ -2982,6 +2979,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
           <button type="button" data-avatar-action="mention">&#1059;&#1087;&#1086;&#1084;&#1103;&#1085;&#1091;&#1090;&#1100;</button>
           ${canOpenPrivate ? '<button type="button" data-avatar-action="private">&#1055;&#1077;&#1088;&#1077;&#1081;&#1090;&#1080; &#1074; &#1083;&#1080;&#1095;&#1085;&#1099;&#1081; &#1095;&#1072;&#1090;</button>' : ''}
         `;
+        if (canOpenPrivate && target.isAiBot) window.BananzaLiveVoice?.addProfileAction?.(menu, currentChatId, target.userId, hideAvatarUserMenu, () => positionAvatarUserMenu(avatarEl));
         avatarUserMenuState = { target, anchor: avatarEl };
         menu.classList.remove('hidden');
         positionAvatarUserMenu(avatarEl);

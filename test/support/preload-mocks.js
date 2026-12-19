@@ -75,7 +75,20 @@ globalThis.fetch = async function mockedFetch(input, init = {}) {
     if(url.pathname==='/v1/live/sessions'){
       const {session,transport}=JSON.parse(init.body);
       if(!session.delegation.responses || session.store || session.client.data_channel.allowed_client_events.length) return jsonResponse({},400);
+      if (transport.sdp === 'v=0-repeat' && !JSON.stringify(session.input).includes('Hello world')) return jsonResponse({}, 400);
+      if (transport.sdp === 'v=0-hidden' && JSON.stringify(session.input).includes('Hello world')) return jsonResponse({}, 400);
       if (transport.sdp==='v=0-context' && (!JSON.stringify(session.input).includes('read me')||JSON.stringify(session.input).includes('not visible'))) return jsonResponse({},400);
+      if (transport.sdp === 'v=0-saved-voice') {
+        const responses = session.delegation.responses;
+        if (session.model !== 'gpt-live-1' || session.audio.output.voice !== 'marin' ||
+            responses.model !== 'test-saved-backend' || !session.instructions.includes('Speak like the saved fixture.') ||
+            !responses.instructions.includes('Use the saved Responses instructions.') ||
+            !session.input.some(row => row.role === 'developer' && row.content[0]?.text.includes('Welcome from saved settings.')) ||
+            session.wake_policy?.type !== 'speech' || session.wake_policy.vad_threshold !== 0.75 ||
+            session.idle_timeout_s !== 20 || !responses.tools.some(tool => tool.name === 'read_chat')) {
+          return jsonResponse({ error: { message: 'Saved voice settings missing from OpenAI request' } }, 400);
+        }
+      }
       return jsonResponse({session:{id:'mock-live'},transport:{sdp:'mock-answer'}});
     }
     if(url.pathname==='/v1/responses'&&init.body.includes('"live_prompts"'))return jsonResponse({output:[{content:[{type:'output_text',text:JSON.stringify({voicePrompt:'Voice',instructions:'Tasks'})}]}]});
@@ -91,7 +104,9 @@ globalThis.fetch = async function mockedFetch(input, init = {}) {
       ? (requestBody.includes('Mock OpenAI transcript')
           ? 'Mock OpenAI transcript-aware response'
           : 'Mock OpenAI response without transcript')
-      : 'Mock OpenAI response';
+      : process.env.BANANZA_TEST_VOICE_HISTORY === '1' && requestBody.includes('Hello world')
+        ? 'Mock voice context received'
+        : 'Mock OpenAI response';
     return jsonResponse({
       id: 'mock-openai-response',
       model: 'gpt-4o-mini',

@@ -189,6 +189,8 @@ module.exports = function sessions(services, store) {
       test,
       preview: test && preview,
       history: store.history(s, c.context),
+      profile: services.voiceProfile(bot),
+      canUseTool: (name) => store.canUseTool(bot, name),
       credentials: store.keys(bot),
     });
     active.set(s.id, s);
@@ -268,7 +270,7 @@ module.exports = function sessions(services, store) {
       const row = db
         .prepare('SELECT count(*) AS seq,max(end_ms) AS ms FROM ai_voice_transcripts WHERE session_id=?')
         .get(r.id);
-      const bot = store.list().find((b) => b.id === r.bot_id);
+      const bot = store.find(r.bot_id);
       if (!r.chat_id || !bot || !row.seq) {
         db.prepare("UPDATE ai_voice_sessions SET ended=?,state='interrupted' WHERE id=?").run(
           r.started,

@@ -382,8 +382,8 @@
         setBotVisibilityToggle('grokAiBotVisibleToUsers', !!bot?.visible_to_users);
         $('#grokAiBotTemperature').value = bot?.temperature ?? settings.grok_temperature ?? 0.3;
         $('#grokAiBotMaxTokens').value = bot?.max_tokens ?? settings.grok_max_tokens ?? 1000;
-        $('#grokAiBotStyle').value = bot?.style || 'Helpful Grok assistant for chat';
-        $('#grokAiBotTone').value = bot?.tone || 'warm, concise, attentive';
+        $('#grokAiBotStyle').value = bot?.style ?? 'Helpful Grok assistant for chat';
+        $('#grokAiBotTone').value = bot?.tone ?? 'warm, concise, attentive';
         $('#grokAiBotRules').value = bot?.behavior_rules || '';
         $('#grokAiBotSpeech').value = bot?.speech_patterns || '';
         renderGrokBotModelOptions(bot);
@@ -402,8 +402,8 @@
         $('#grokAiImageBotAllowImageGenerate').checked = bot?.allow_image_generate ?? true;
         $('#grokAiImageBotRiskFilter').checked = bot?.image_risk_filter_enabled ?? true;
         setBotVisibilityToggle('grokAiImageBotVisibleToUsers', !!bot?.visible_to_users);
-        $('#grokAiImageBotStyle').value = bot?.style || 'Visual prompt specialist for chat';
-        $('#grokAiImageBotTone').value = bot?.tone || 'clear, imaginative, precise';
+        $('#grokAiImageBotStyle').value = bot?.style ?? 'Visual prompt specialist for chat';
+        $('#grokAiImageBotTone').value = bot?.tone ?? 'clear, imaginative, precise';
         $('#grokAiImageBotRules').value = bot?.behavior_rules || '';
         $('#grokAiImageBotSpeech').value = bot?.speech_patterns || '';
         renderGrokImageBotModelOptions(bot);
@@ -425,8 +425,8 @@
         $('#grokAiUniversalBotAllowImageEdit').checked = bot?.allow_image_edit ?? true;
         $('#grokAiUniversalBotTemperature').value = bot?.temperature ?? settings.grok_temperature ?? 0.3;
         $('#grokAiUniversalBotMaxTokens').value = bot?.max_tokens ?? settings.grok_max_tokens ?? 1000;
-        $('#grokAiUniversalBotStyle').value = bot?.style || 'Helpful Grok universal assistant for chat';
-        $('#grokAiUniversalBotTone').value = bot?.tone || 'warm, concise, attentive';
+        $('#grokAiUniversalBotStyle').value = bot?.style ?? 'Helpful Grok universal assistant for chat';
+        $('#grokAiUniversalBotTone').value = bot?.tone ?? 'warm, concise, attentive';
         $('#grokAiUniversalBotRules').value = bot?.behavior_rules || '';
         $('#grokAiUniversalBotSpeech').value = bot?.speech_patterns || '';
         $('#grokAiUniversalBotTestMode').value = 'auto';

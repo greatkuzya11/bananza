@@ -64,9 +64,10 @@
     return input;
   }
   function section(parent, key) {
-    const panel = node('div', 'ai-bot-panel');
+    const panel = node('details', 'ai-bot-panel');
+    panel.open = key === 'voiceTab';
     const grid = node('div', 'ai-bot-grid');
-    panel.append(node('h4', '', t(key)), grid);
+    panel.append(node('summary', '', t(key)), grid);
     parent.append(panel);
     return grid;
   }
@@ -89,29 +90,20 @@
     bridge().openManagedModal(box.id, { replaceStack: false, opener: document.activeElement });
     return box;
   }
-  function paintAvatar(badge, name, color, url) {
-    badge.style.backgroundColor = color;
-    badge.textContent = name.trim().slice(0, 1).toUpperCase() || '🎙';
-    if (url) {
-      const img = node('img', 'avatar-img');
-      img.alt = '';
-      img.src = url;
-      badge.replaceChildren(img);
-    }
-  }
-  async function open() {
-    const d = document.getElementById('openAiVoiceBotsModal');
-    const scroll = d.querySelector('.modal-body');
-    const body = document.getElementById('openAiVoiceBotsBlock');
-    const side = node('div', 'ai-bot-list');
-    const status = node('div', 'ai-bot-status admin-action-status', t('loading'));
+  let metadata;
+  live.mountProfile = function (prefix, parent) {
+    const host = document.getElementById(prefix + 'Voice');
+    if (!host) return;
+    host.dispose?.();
+    const modal = host.closest('.modal');
+    const status = node('div', 'ai-bot-status admin-action-status');
     status.setAttribute('role', 'status');
+    const enabled = makeInput('checkbox', parent?.voice?.enabled);
+    enabled.name = 'voiceEnabled';
+    const sw = toggle(t('conversation'), enabled);
+    const body = node('div', 'ai-bot-settings-block');
+    host.replaceChildren(sw, status, body);
     let closed = false;
-    let avatarUrl;
-    function releaseAvatar() {
-      if (avatarUrl) URL.revokeObjectURL(avatarUrl);
-      avatarUrl = null;
-    }
     let data,
       bot,
       rec,
@@ -143,21 +135,48 @@
         }
       };
     }
-    body.replaceChildren(status);
-    scroll.scrollTop = 0;
-    bridge().registerManagedModal(d.id, {
-      onAfterClose() {
-        closed = true;
+    const observer = new MutationObserver(() => {
+      if (modal.classList.contains('hidden')) {
         stopRecord();
-        releaseAvatar();
-        body.replaceChildren();
-        live.refresh();
-      },
+        if (fields.tokens) fields.tokens.value = '';
+      }
     });
-    bridge().openManagedModal(d.id, {
-      replaceStack: false,
-      opener: document.getElementById('openAiOpenVoiceBots'),
-    });
+    observer.observe(modal, { attributes: true, attributeFilter: ['class'] });
+    host.dispose = () => {
+      closed = true;
+      observer.disconnect();
+      stopRecord();
+    };
+    host.readVoice = () => {
+      if (!enabled.checked) return parent?.voice?.enabled ? { enabled: false } : undefined;
+      if (!fields.voice) throw new Error(t('loading'));
+      try {
+        const { config, tokens } = read();
+        return { enabled: true, config, tokens };
+      } catch (error) {
+        throw new Error(err(error));
+      }
+    };
+    async function renderVoice() {
+      body.hidden = status.hidden = !enabled.checked;
+      if (!enabled.checked) {
+        stopRecord();
+        return;
+      }
+      if (bot) return;
+      status.textContent = t('loading');
+      try {
+        metadata ||= api(base).finally(() => { metadata = null; });
+        data = await metadata;
+        if (!closed && !bot) edit(parent?.voice?.config || data.defaults);
+      } catch (error) {
+        if (closed) return;
+        enabled.checked = !!parent?.voice?.enabled;
+        status.textContent = err(error);
+        status.classList.add('is-error');
+      }
+    }
+    enabled.onchange = renderVoice;
     function stats(rows) {
       const filter = makeInput('search', '');
       filter.placeholder = t('filter');
@@ -211,19 +230,17 @@
       filter.oninput = render;
       render();
     }
-    function fresh() {
+    function draftProfile() {
+      const fieldValue = (suffix) => document.getElementById(prefix + suffix)?.value.trim();
       return {
-        name: '',
-        color: '#9472ef',
-        enabled: true,
-        global: false,
-        chats: [],
-        config: structuredClone(data.defaults),
+        name: fieldValue('Name'),
+        style: fieldValue('Style'),
+        tone: fieldValue('Tone'),
+        behavior_rules: fieldValue('Rules'),
+        speech_patterns: fieldValue('Speech'),
+        allow_document: !!document.getElementById(prefix + 'AllowDocument')?.checked,
+        allow_image_generate: !!document.getElementById(prefix + 'AllowImageGenerate')?.checked,
       };
-    }
-    async function reload(id) {
-      data = await api(base);
-      edit(id === 0 ? fresh() : data.bots.find((b) => b.id === id) || data.bots[0] || fresh());
     }
     function get(key) {
       const field = fields[key];
@@ -244,12 +261,9 @@
         throw { code: 'json' };
       }
       return {
-        id: bot.id,
-        name: get('name'),
-        color: get('color'),
-        enabled: get('enabled'),
-        global: get('global'),
-        chats: [...body.querySelectorAll('[data-chat]:checked')].map((e) => Number(e.dataset.chat)),
+        id: parent?.id,
+        name: document.getElementById(prefix + 'Name').value.trim(),
+        color: parent?.avatar_color,
         config,
         tokens,
       };
@@ -258,31 +272,10 @@
       if (closed) return;
       stopRecord();
       status.classList.remove('is-success', 'is-error');
-      bot = current;
+      const c = { ...data.defaults, ...current };
+      bot = { config: c, hasCredentials: parent?.voice?.hasCredentials };
       fields = {};
-      const c = bot.config;
       status.textContent = data.available ? '' : t('unavailable');
-      releaseAvatar();
-      side.replaceChildren();
-      if (!data.bots.length) side.append(node('div', 'ai-bot-empty', t('empty')));
-      for (const item of data.bots) {
-        const selected = item.id === bot.id;
-        const b = node('button', 'ai-bot-list-item' + (selected ? ' active' : ''));
-        b.type = 'button';
-        b.setAttribute('aria-pressed', String(selected));
-        const main = node('span', 'ai-bot-list-main');
-        const avatar = node('span', 'ai-bot-list-avatar');
-        paintAvatar(avatar, item.name, item.color, item.avatar);
-        const info = node('span', 'ai-bot-list-copy');
-        info.append(
-          node('strong', '', item.name),
-          node('small', '', item.config.voice + ' · ' + t(item.enabled ? 'enabled' : 'disabled'))
-        );
-        main.append(avatar, info);
-        b.append(main, node('span', 'ai-bot-list-model', item.config.model));
-        b.onclick = () => edit(item);
-        side.append(b);
-      }
       const importer = makeInput('file');
       importer.accept = '.json';
       importer.className = 'hidden';
@@ -291,69 +284,12 @@
         if (!file || file.size > 300000) throw { code: 'json' };
         const obj = JSON.parse(await file.text());
         if (obj.format !== 'bananza-live-1' || !Array.isArray(obj.config?.tools)) throw { code: 'json' };
-        edit({
-          ...fresh(),
-          name: obj.name,
-          color: obj.color,
-          enabled: false,
-          config: { ...data.defaults, ...obj.config },
-        });
+        edit(obj.config);
       });
-      body.replaceChildren();
-      scroll.scrollTop = 0;
-      const panel = node('div', 'ai-bot-panel');
       const actions = node('div', 'ai-bot-actions');
-      panel.append(node('h4', '', t('bots')), side, actions, importer, status);
-      body.append(panel);
+      body.replaceChildren(actions, importer);
       const add = (parent, k, type = 'text', wide = false, value = c[k]) =>
         (fields[k] = field(parent, k, makeInput(type, value), wide));
-      const basic = node('div', 'ai-bot-grid');
-      const avatar = makeInput('file');
-      fields.avatar = avatar;
-      avatar.accept = 'image/jpeg,image/png,image/webp';
-      avatar.className = 'hidden';
-      const avatarRow = node('div', 'ai-bot-avatar-row');
-      const wrap = node('div', 'avatar-upload-wrap ai-bot-avatar-wrap');
-      const badge = node('div', 'avatar-large');
-      const change = button('avatarChange', () => avatar.click(), 'avatar-upload-label');
-      change.setAttribute('aria-label', t('avatarChange'));
-      change.title = t('avatarChange');
-      change.replaceChildren(node('span', 'lv-camera'));
-      wrap.append(badge, change, avatar);
-      const copy = node('div', 'ai-bot-avatar-copy');
-      copy.append(node('strong', '', t('avatar')), node('span', '', t('avatarHint')));
-      avatarRow.append(wrap, copy);
-      panel.append(avatarRow, basic);
-      add(basic, 'name', 'text', false, bot.name).maxLength = 50;
-      add(basic, 'color', 'color', false, bot.color);
-      const previewAvatar = () => paintAvatar(badge, get('name'), get('color'), avatarUrl || bot.avatar);
-      fields.name.oninput = fields.color.oninput = previewAvatar;
-      avatar.onchange = () => {
-        releaseAvatar();
-        if (avatar.files[0]) avatarUrl = URL.createObjectURL(avatar.files[0]);
-        previewAvatar();
-      };
-      previewAvatar();
-      add(basic, 'description', 'text', true);
-      add(basic, 'enabled', 'checkbox', false, bot.enabled);
-      add(basic, 'global', 'checkbox', false, bot.global);
-      const access = node('div', 'lv-wide');
-      const chats = node('div', 'lv-chat-access');
-      const find = makeInput('search', '');
-      find.placeholder = t('selectChat');
-      find.setAttribute('aria-label', t('selectChat'));
-      for (const item of data.chats) {
-        const check = makeInput('checkbox', bot.chats.includes(item.id));
-        check.dataset.chat = item.id;
-        chats.append(toggle(item.participants || item.name || '#' + item.id, check));
-      }
-      find.oninput = () => {
-        const q = find.value.toLowerCase();
-        for (const chat of chats.children) chat.hidden = !chat.textContent.toLowerCase().includes(q);
-      };
-      access.append(find, chats);
-      basic.append(access);
-      (fields.global.onchange = () => (access.hidden = fields.global.checked))();
       const p = section(body, 'generate');
       add(p, 'overall', 'area', true).maxLength = 32000;
       p.append(node('small', 'settings-hint lv-wide', t('costNote')));
@@ -366,7 +302,7 @@
           }
           const target = fields.overall;
           recording = await navigator.mediaDevices.getUserMedia({ audio: true });
-          if (closed || target !== fields.overall) {
+          if (closed || modal.classList.contains('hidden') || !enabled.checked || target !== fields.overall) {
             stopRecord();
             return;
           }
@@ -426,6 +362,7 @@
             if (target !== fields) return;
             fields.voicePrompt.value = result.voicePrompt;
             fields.instructions.value = result.instructions;
+            voice.parentNode.open = true;
             voice.parentNode.scrollIntoView({ block: 'start' });
             status.textContent = t('review');
           })
@@ -434,6 +371,7 @@
       const voice = section(body, 'voiceTab');
       add(voice, 'model', ['gpt-live-1.1', 'gpt-live-1']);
       add(voice, 'language');
+      add(voice, 'description', 'text', true);
       const voiceFilter = makeInput('search', '');
       voiceFilter.placeholder = t('voiceFilter');
       const voices = makeInput([], null);
@@ -508,7 +446,7 @@
       const backend = section(body, 'backendTab');
       const backendModel = add(backend, 'backend');
       const options = node('datalist');
-      options.id = 'lv-models';
+      options.id = prefix + 'VoiceModels';
       const rebuild = () =>
         options.replaceChildren(
           ...[...new Set([c.backend, ...modelList, 'gpt-6-luna', 'gpt-6-sol'])].map((m) => new Option(m, m))
@@ -588,7 +526,7 @@
         button(
           'showCode',
           run(async () => {
-            const payload = await api(base + '/configuration', read().config);
+            const payload = await api(base + '/configuration', { ...read().config, draft: draftProfile() });
             if (closed) return;
             const code = node('pre', 'lv-json', JSON.stringify(payload, null, 2));
             code.setAttribute('data-i18n-skip', '');
@@ -614,64 +552,12 @@
       limits.append(node('small', 'settings-hint lv-wide', t('priceHint')));
       function testCall(preview) {
         const { id, name, color, config } = read();
-        live.show({ id, name: name || t('ai'), color, config }, { test: true, preview });
+        live.show({ id, name: name || t('ai'), color, config, draft: draftProfile() }, { test: true, preview });
       }
-      const save = button(
-        'save',
-        run(async () => {
-          const payload = read(),
-            avatar = fields.avatar.files[0];
-          if (!payload.name) {
-            fields.name.focus();
-            throw { code: 'invalid' };
-          }
-          const editing = bot;
-          const saved = await api(
-            base + (payload.id ? '/' + payload.id : ''),
-            payload,
-            payload.id ? 'PUT' : 'POST'
-          );
-          editing.id = saved.id;
-          if (avatar) {
-            const f = new FormData();
-            f.set('avatar', avatar);
-            await api(base + '/' + saved.id + '/avatar', f);
-          }
-          if (closed || editing !== bot) return;
-          await reload(saved.id);
-          live.refresh();
-          status.textContent = t('saved');
-          status.classList.add('is-success');
-        }),
-        'btn-primary'
-      );
-      save.id = 'openAiVoiceBotSave';
-      const create = button('new', () => edit(fresh()));
-      create.id = 'openAiVoiceBotCreateNew';
-      const test = button(
-        'test',
-        run(() => testCall(false))
-      );
-      test.id = 'openAiVoiceBotTest';
+      const test = button('test', run(() => testCall(false)));
+      test.id = prefix + 'VoiceTest';
       actions.append(
-        create,
-        save,
         test,
-        button(
-          'duplicate',
-          run(() => {
-            const copy = read();
-            edit({
-              ...copy,
-              id: null,
-              enabled: false,
-              global: false,
-              chats: [],
-              tokens: {},
-              name: copy.name.slice(0, 40) + ' ' + t('copyName'),
-            });
-          })
-        ),
         button(
           'export',
           run(async () => {
@@ -699,26 +585,8 @@
           })
         )
       );
-      if (bot.id)
-        row(
-          body,
-          button(
-            'remove',
-            () =>
-              ask(
-                'deleteConfirm',
-                run(async () => {
-                  await api(base + '/' + bot.id, null, 'DELETE');
-                  await reload();
-                  live.refresh();
-                })
-              ),
-            'weather-action-btn lv-remove'
-          )
-        );
-      body.append(button('save', () => save.click(), 'btn-primary'));
     }
-    await run(() => reload())();
-  }
-  document.getElementById('openAiOpenVoiceBots').onclick = open;
+    renderVoice();
+  };
+  live.readProfile = (prefix) => document.getElementById(prefix + 'Voice')?.readVoice?.();
 })();

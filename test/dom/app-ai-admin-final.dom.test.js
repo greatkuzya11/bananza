@@ -236,6 +236,24 @@ test('AI admin chat option renderer uses option_label and legacy fallback', () =
   assert.equal(select.options[1].textContent, 'Legacy Room (group)');
 });
 
+test('OpenAI save verifies requested voice settings without comparing credentials', (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  loadAiAdminRuntimeOnly(dom, 'public/js/app/ai-admin/openai-runtime.js');
+  const { verifyBotSaveResponse } = dom.window.BananzaApp.aiAdmin.openaiRuntime.createOpenAiRuntime();
+  const config = { voice: 'coral', tools: ['read_chat'], advanced: { text: { verbosity: 'low' } } };
+  const sent = { voice: { enabled: true, config, tokens: { example: 'write-only' } } };
+  const stored = { enabled: true, config: JSON.parse(JSON.stringify(config)), hasCredentials: true };
+  assert.equal(verifyBotSaveResponse({ voice: stored }, sent).ok, true);
+  assert.equal(verifyBotSaveResponse({ voice: stored }, { voice: undefined }).ok, true);
+  assert.equal(verifyBotSaveResponse({}, sent).ok, false);
+  const disabled = { voice: { ...stored, enabled: false } };
+  assert.equal(verifyBotSaveResponse(disabled, { voice: { enabled: false } }).ok, true);
+  assert.equal(verifyBotSaveResponse(disabled, sent).ok, false);
+  stored.config.advanced.text.verbosity = 'high';
+  assert.deepEqual([...verifyBotSaveResponse({ voice: stored }, sent).mismatches], ['voice']);
+});
+
 test('OpenAI runtime saves text bots without Grok runtime formatter loaded', async () => {
   const dom = createAppDom();
   const calls = [];
