@@ -8,6 +8,7 @@ const {
   getAdminVoiceSettings,
   getPublicVoiceSettings,
   getOpenAIKey,
+  getFallbackSettings,
   getGrokKey,
   setVoiceSettings,
   deleteOpenAIKey,
@@ -323,6 +324,9 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
 
   app.put('/api/admin/voice-settings', auth, adminOnly, (req, res) => {
     const draftSettings = buildDraftSettings(db, req.body || {}, secret);
+    if (draftSettings.fallback_to_openai && !getFallbackSettings(draftSettings)) {
+      return res.status(400).json({ error: 'Choose a fallback model different from the primary model.' });
+    }
     try {
       validateVoiceContextBotSettings(draftSettings);
     } catch (error) {

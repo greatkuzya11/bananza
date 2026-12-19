@@ -779,11 +779,16 @@
                 </label>
               </div>
               <div class="settings-item settings-toggle-item">
-                <span>${t('Fallback to OpenAI')}</span>
+                <span>${t('Retry with another model')}</span>
                 <label class="toggle-switch">
                   <input type="checkbox" id="voiceFallbackToggle">
                   <span class="toggle-slider"></span>
                 </label>
+              </div>
+              <div id="voiceFallbackField" class="field-group hidden">
+                <label for="voiceFallbackModel">${t('Fallback model')}</label>
+                <select id="voiceFallbackModel" class="modal-input"></select>
+                <div class="voice-form-hint">${t('If transcription fails or returns no text, the audio is sent once to the selected provider. Cloud providers require an API key.')}</div>
               </div>
               <div class="settings-item settings-toggle-item">
                 <span>${t('Use context bot')}</span>
@@ -953,6 +958,7 @@
     });
 
     document.getElementById('voiceActiveProvider')?.addEventListener('change', syncProviderPanels);
+    document.getElementById('voiceFallbackToggle')?.addEventListener('change', syncProviderPanels);
     document.getElementById('voiceVoskModel')?.addEventListener('change', syncProviderPanels);
     document.getElementById('voiceWhisperModel')?.addEventListener('change', syncProviderPanels);
     document.getElementById('voiceOpenAIModel')?.addEventListener('change', syncProviderPanels);
@@ -1325,8 +1331,26 @@
       ? t('Key saved: {key}', { key: settings.masked_grok_key })
       : t('Key not saved');
     document.getElementById('voiceDeleteGrokKeyBtn').classList.toggle('hidden', !settings.has_grok_key);
+    document.getElementById('voiceFallbackModel').replaceChildren();
     syncProviderPanels();
     syncVoiceContextBotSelect();
+  }
+
+  function syncFallbackModel(provider, selectedModel) {
+    const enabled = document.getElementById('voiceFallbackToggle').checked;
+    document.getElementById('voiceFallbackField').classList.toggle('hidden', !enabled);
+    const fallback = document.getElementById('voiceFallbackModel');
+    const openai = document.getElementById('voiceOpenAIModel').value;
+    const preferred = fallback.value || state.admin.settings?.fallback_model || openai;
+    const options = state.admin.options;
+    const choices = (options?.providers || []).flatMap(({ value, label }) =>
+      (options.models?.[value] || []).filter((model) => model.value !== selectedModel)
+        .map((model) => ({ value: model.value, label: `${tx(label)} — ${tx(model.label)}` })));
+    const alternative = options?.models?.[provider]?.find((model) => model.value !== selectedModel);
+    const selected = choices.some((item) => item.value === preferred)
+      ? preferred : alternative?.value || openai;
+    fillSelect('voiceFallbackModel', choices, selected);
+    fallback.disabled = !enabled || !choices.length;
   }
 
   function syncProviderPanels() {
@@ -1345,6 +1369,7 @@
       ? 'OpenAI'
       : (provider === 'grok' ? 'Grok' : (provider === 'whisper' ? 'Whisper' : 'Vosk'));
 
+    syncFallbackModel(provider, selectedModel);
     document.getElementById('voiceProviderVosk')?.classList.toggle('hidden', provider !== 'vosk');
     document.getElementById('voiceProviderWhisper')?.classList.toggle('hidden', provider !== 'whisper');
     document.getElementById('voiceProviderOpenAI')?.classList.toggle('hidden', provider !== 'openai');
@@ -1377,6 +1402,7 @@
       voice_notes_enabled: document.getElementById('voiceEnabledToggle')?.checked || false,
       auto_transcribe_on_send: document.getElementById('voiceAutoTranscribeToggle')?.checked || false,
       fallback_to_openai: document.getElementById('voiceFallbackToggle')?.checked || false,
+      fallback_model: document.getElementById('voiceFallbackModel').value,
       context_bot_enabled: document.getElementById('voiceContextBotToggle')?.checked || false,
       context_bot_id: Number(document.getElementById('voiceContextBotSelect')?.value || 0) || null,
       voice_note_ui_mode: document.getElementById('voiceNoteUiMode')?.value || 'compact',

@@ -40,7 +40,9 @@ const DEFAULT_VOICE_SETTINGS = {
   auto_transcribe_on_send: false,
   voice_note_ui_mode: 'compact',
   active_provider: 'vosk',
+  // Keep the original toggle name for existing settings and clients.
   fallback_to_openai: false,
+  fallback_model: '',
   context_bot_enabled: false,
   context_bot_id: null,
   min_record_ms: 500,
@@ -137,6 +139,12 @@ function normalizeSettings(raw = {}) {
   next.whisper_language = String(next.whisper_language || DEFAULT_VOICE_SETTINGS.whisper_language).trim() || DEFAULT_VOICE_SETTINGS.whisper_language;
   if (!['vosk', 'whisper', 'openai', 'grok'].includes(next.active_provider)) {
     next.active_provider = DEFAULT_VOICE_SETTINGS.active_provider;
+  }
+  next.fallback_model = String(next.fallback_model || '').trim();
+  if (next.fallback_to_openai && !next.fallback_model) {
+    next.fallback_model = next.active_provider === 'openai'
+      ? VOICE_SETTINGS_OPTIONS.models.openai.find(({ value }) => value !== next.openai_model)?.value || ''
+      : next.openai_model;
   }
   next.openai_key_encrypted = String(next.openai_key_encrypted || '');
   next.openai_key_masked = String(next.openai_key_masked || '');
@@ -311,6 +319,24 @@ function getProviderModel(settings = {}, provider = settings.active_provider) {
   return settings.vosk_model || DEFAULT_VOICE_SETTINGS.vosk_model;
 }
 
+function getFallbackSettings(settings) {
+  if (!settings.fallback_to_openai) return null;
+  const model = settings.fallback_model;
+  if (!model) {
+    return settings.active_provider === 'openai' ? null
+      : { ...settings, active_provider: 'openai', fallback_to_openai: false };
+  }
+  if (model === getProviderModel(settings)) return null;
+  const provider = Object.keys(VOICE_SETTINGS_OPTIONS.models).find((name) =>
+    VOICE_SETTINGS_OPTIONS.models[name].some(({ value }) => value === model));
+  if (!provider) return null;
+  const retry = { ...settings, active_provider: provider, fallback_to_openai: false };
+  if (provider !== 'grok') retry[`${provider}_model`] = model;
+  // An explicit Vosk path would override the new model name.
+  if (provider === 'vosk' && model !== settings.vosk_model) retry.vosk_model_path = '';
+  return retry;
+}
+
 module.exports = {
   DEFAULT_VOICE_SETTINGS,
   VOICE_SETTINGS_OPTIONS,
@@ -325,4 +351,5 @@ module.exports = {
   updateLastModelTest,
   buildDraftSettings,
   getProviderModel,
+  getFallbackSettings,
 };

@@ -12,6 +12,7 @@ const {
   buildDraftSettings,
   DEFAULT_VOICE_SETTINGS,
   getAdminVoiceSettings,
+  getFallbackSettings,
   getGrokKey,
   getOpenAIKey,
   getPublicVoiceSettings,
@@ -91,6 +92,45 @@ test('voice settings encrypt keys and expose admin/public views safely', () => {
   assert.equal(invalidWhisperDraft.whisper_model, DEFAULT_VOICE_SETTINGS.whisper_model);
 
   db.close();
+});
+
+test('voice fallback preserves legacy defaults and overrides only the retry model', () => {
+  const db = createVoiceDb();
+  const legacy = buildDraftSettings(db, { fallback_to_openai: true, openai_model: 'gpt-4o-transcribe' }, 'secret');
+  assert.equal(legacy.fallback_model, 'gpt-4o-transcribe');
+  const primary = buildDraftSettings(db, { active_provider: 'openai', fallback_to_openai: true }, 'secret');
+  assert.equal(primary.fallback_model, 'gpt-4o-transcribe');
+  assert.equal(getFallbackSettings({ ...primary, fallback_model: 'unknown' }), null);
+  assert.equal(getFallbackSettings({ ...primary, fallback_model: primary.openai_model }), null);
+  const saved = setVoiceSettings(db, {
+    fallback_to_openai: true, fallback_model: 'vosk-model-ru-0.42', vosk_model_path: 'custom',
+  }, 'secret');
+  const retry = getFallbackSettings(getAdminVoiceSettings(db));
+  assert.equal(retry.active_provider, 'vosk');
+  assert.equal(retry.vosk_model, 'vosk-model-ru-0.42');
+  assert.equal(retry.vosk_model_path, '');
+  assert.equal(saved.vosk_model_path, 'custom');
+  db.close();
+});
+
+test('OpenAI retries empty text once with another model, but never on success, disabled fallback or model tests', async (t) => {
+  const settings = { ...DEFAULT_VOICE_SETTINGS, active_provider: 'openai', fallback_to_openai: true, fallback_model: 'gpt-4o-transcribe' };
+  const ctx = { settings, filePath: __filename, apiKey: 'fixture' };
+  const calls = [];
+  let responses = [' ', 'result', 'success', '', '', '', ''];
+  t.mock.method(global, 'fetch', async (_, { body }) => {
+    calls.push(body.get('model'));
+    return Response.json({ text: responses.shift() });
+  });
+  assert.equal((await transcribeAudio(ctx)).model, settings.fallback_model);
+  assert.deepEqual(calls, [settings.openai_model, settings.fallback_model]);
+  assert.equal((await transcribeAudio(ctx)).text, 'success');
+  assert.equal(calls.length, 3);
+  await assert.rejects(testProviderModel(ctx), /empty transcription/);
+  await assert.rejects(transcribeAudio({ ...ctx, settings: { ...settings, fallback_to_openai: false } }), /empty transcription/);
+  assert.equal(calls.length, 5);
+  await assert.rejects(transcribeAudio(ctx), /empty transcription; fallback failed: OpenAI returned empty transcription/);
+  assert.equal(calls.length, 7);
 });
 
 test('attachVoiceMetadata decorates messages with voice and video note fields', () => {

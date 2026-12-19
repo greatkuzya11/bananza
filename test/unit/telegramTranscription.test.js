@@ -308,12 +308,14 @@ test('Telegram settings encrypt token, normalize allowlist, and keep provider pr
   const provider = buildProviderSettings(saved, {
     active_provider: 'whisper',
     openai_model: 'voice-model',
+    fallback_model: 'ggml-base.bin',
     openai_language: 'ru',
     openai_key_encrypted: 'shared',
     whisper_helper_url: 'http://127.0.0.1:2701',
   });
   assert.equal(provider.active_provider, 'openai');
   assert.equal(provider.openai_model, 'gpt-4o-transcribe');
+  assert.equal(provider.fallback_model, '');
   assert.equal(provider.openai_language, 'en');
   assert.equal(provider.openai_key_encrypted, 'shared');
   const unavailableLocal = providerReadiness(saved, {

@@ -289,6 +289,8 @@ function buildProviderSettings(telegramSettings, voiceSettings) {
     ...voiceSettings,
     active_provider: telegram.active_provider,
     fallback_to_openai: telegram.fallback_to_openai,
+    // Telegram has its own OpenAI-only fallback, independent of voice settings.
+    fallback_model: '',
     transcription_timeout_ms: telegram.transcription_timeout_ms,
     vosk_model: telegram.vosk_model,
     vosk_model_path: telegram.vosk_model_path,

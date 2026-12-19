@@ -385,6 +385,11 @@ test('voice and AI admin settings routes stay isolated and usable locally', asyn
     },
   });
   assert.equal(voiceSettings.data.publicSettings.voice_notes_enabled, true);
+  for (const fallback_model of ['speech-to-text', 'unknown-model']) {
+    await admin.request('/api/admin/voice-settings', {
+      method: 'PUT', json: { fallback_to_openai: true, fallback_model }, expectedStatus: 400,
+    });
+  }
 
   const featuresAfter = await bob.request('/api/features');
   assert.equal(featuresAfter.data.voice_notes_enabled, true);

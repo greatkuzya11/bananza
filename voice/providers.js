@@ -5,6 +5,7 @@ const { spawnSync } = require('child_process');
 const { ensureLocalVoskHelper, isLocalVoskHelperUrl } = require('./voskRuntime');
 const { ensureLocalWhisperHelper, isLocalWhisperHelperUrl } = require('./whisperRuntime');
 const { resolveFfmpegCommand } = require('./ffmpeg');
+const { getFallbackSettings } = require('./settings');
 
 const whisperOperationChains = new Map();
 
@@ -455,15 +456,14 @@ async function transcribeAudio({ filePath, settings, apiKey, grokApiKey }) {
   try {
     return await runProvider(primary, { filePath, settings, apiKey, grokApiKey });
   } catch (error) {
-    if (primary !== 'openai' && settings.fallback_to_openai) {
-      try {
-        return await runProvider('openai', { filePath, settings, apiKey, grokApiKey });
-      } catch (fallbackError) {
-        fallbackError.message = `${error.message}; fallback failed: ${fallbackError.message}`;
-        throw fallbackError;
-      }
+    const fallback = getFallbackSettings(settings);
+    if (!fallback) throw error;
+    try {
+      return await runProvider(fallback.active_provider, { filePath, settings: fallback, apiKey, grokApiKey });
+    } catch (fallbackError) {
+      fallbackError.message = `${error.message}; fallback failed: ${fallbackError.message}`;
+      throw fallbackError;
     }
-    throw error;
   }
 }
 

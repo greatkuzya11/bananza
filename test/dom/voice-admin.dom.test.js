@@ -87,12 +87,31 @@ test('voice admin switches to Whisper and saves its selected model', async () =>
   assert.equal(dom.window.document.getElementById('voiceProviderVosk').classList.contains('hidden'), true);
 
   modelSelect.value = 'ggml-tiny-q5_1.bin';
+  modelSelect.dispatchEvent(new dom.window.Event('change'));
+  const toggle = dom.window.document.getElementById('voiceFallbackToggle');
+  const fallback = dom.window.document.getElementById('voiceFallbackModel');
+  assert.ok(fallback.parentElement.classList.contains('hidden'));
+  toggle.click();
+  assert.equal(fallback.parentElement.classList.contains('hidden'), false);
+  assert.ok(![...fallback.options].some((item) => item.value === modelSelect.value));
+  fallback.value = 'ggml-base.bin';
+  modelSelect.value = 'ggml-base.bin';
+  modelSelect.dispatchEvent(new dom.window.Event('change'));
+  assert.notEqual(fallback.value, modelSelect.value);
+  modelSelect.value = 'ggml-tiny-q5_1.bin';
+  modelSelect.dispatchEvent(new dom.window.Event('change'));
+  fallback.value = 'gpt-4o-transcribe';
   dom.window.document.getElementById('voiceWhisperModelsDir').value = '/opt/bananza/voice/models';
   dom.window.document.getElementById('voiceSaveSettingsBtn').click();
   await waitTick();
   await waitTick();
 
   assert.equal(savedBody.active_provider, 'whisper');
+  assert.equal(savedBody.fallback_to_openai, true);
+  assert.equal(savedBody.fallback_model, 'gpt-4o-transcribe');
+  assert.equal(fallback.value, savedBody.fallback_model);
+  toggle.click();
+  assert.ok(fallback.disabled);
   assert.equal(savedBody.whisper_model, 'ggml-tiny-q5_1.bin');
   assert.equal(savedBody.whisper_models_dir, '/opt/bananza/voice/models');
 });
