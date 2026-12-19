@@ -202,6 +202,7 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     assert.match(preview.data.restore_id, /^[a-f0-9]{32}$/);
     assert.equal(preview.data.manifest.included.database, 'bananza.db');
     assert.ok(preview.data.manifest.notes.some(line=>line.includes('Billiards')));
+    assert.ok(preview.data.manifest.notes.some(line=>line.includes('bananzaBotResponse')));
     assert.equal(preview.data.includes.database, true);
     assert.equal(preview.data.includes.uploads, true);
     assert.equal(preview.data.database.users >= 2, true);

@@ -90,6 +90,24 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await profile.evaluate(el => el.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: info.outputPath('editor.png'), scale: 'css' });
+  await page.route('**/api/admin/openai-voice-bots/models', route =>
+    route.fulfill({ json: ['gpt-6-luna', 'gpt-4.1', 'o3'] })
+  );
+  const backend = profile.locator('select[name=backend]');
+  const panel = profile.locator('details').filter({ has: page.locator('select[name=backend]') });
+  await panel.locator('summary').click();
+  await expect(backend.locator('option[value="o3"]')).toHaveCount(1);
+  const originalModel = await backend.inputValue();
+  await backend.selectOption('gpt-4.1');
+  await panel.locator('button').click();
+  await expect(panel.locator('button')).toBeEnabled();
+  await expect(backend).toHaveValue('gpt-4.1');
+  await backend.selectOption({ value: '' });
+  await panel.locator('[name=customModel]').fill('gpt-6-sol');
+  await expect(panel.locator('[name=effort] option[value=minimal]')).toHaveJSProperty('disabled', true);
+  await backend.selectOption(originalModel);
+  await expect(panel.locator('[name=customModel]')).toBeHidden();
+  await page.screenshot({ path: info.outputPath('responses.png'), scale: 'css' });
   if (info.project.name.includes('mobile')) {
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 320, height: 680 });
@@ -157,8 +175,7 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   expect(
     await voice.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1)
   ).toBe(true);
-  await page.screenshot({ path: info.outputPath('ready.png'), scale: 'css' });
-  await voice.locator('footer .btn-primary').click();
+  await expect(voice.locator('footer .btn-primary')).toHaveCount(0);
   await expect(page.locator('#chatView > .lv-call section.lv-turns')).toContainText('Test caption');
   await expect(page.locator('.lv-approval')).toContainText('Approved message');
   await page.locator('.lv-approval button').last().click();
@@ -228,6 +245,7 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   await expect(page.locator('#msgInput')).toHaveValue('Draft');
   const floatingButton = page.locator('#chatView .input-area .lv-mini');
   await expect(floatingButton).toBeVisible();
+  await expect(floatingButton).toHaveCSS('transform', 'none');
   await page.locator('#scrollBottomBtn').evaluate((btn) => btn.classList.add('visible'));
   await expect(page.locator('#scrollBottomBtn')).toHaveCSS('opacity', '1');
   expect(
@@ -245,6 +263,27 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   ).toBe(true);
   await page.screenshot({ path: info.outputPath('minimized.png'), scale: 'css' });
   await page.locator('#scrollBottomBtn').evaluate((btn) => btn.classList.remove('visible'));
+  const before = await floatingButton.boundingBox();
+  const x = before.x + 24;
+  const y = before.y + 16;
+  if (info.project.name.includes('mobile')) {
+    const session = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await touch('touchStart', [{ x, y }]);
+    await touch('touchMove', [{ x: x - 20, y: y - 60 }]);
+    await touch('touchMove', [{ x: x - 40, y: y - 120 }]);
+    await touch('touchEnd', []);
+    await session.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 40, y - 120, { steps: 8 });
+    await page.mouse.up();
+  }
+  await expect(voice).toBeHidden();
+  const moved = await page.locator('.lv-mini').boundingBox();
+  expect(moved.y).toBeCloseTo(before.y - 120, 0);
+  expect(moved.x).toBeCloseTo(before.x - 40, 0);
   await page.locator('.lv-mini').click();
   await expect(voice).toBeVisible();
   if (info.project.name.includes('mobile')) {
@@ -265,6 +304,9 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   await expect(page.locator('.lv-card')).toContainText('Hello world');
   await expect(page.locator('.lv-card')).toHaveCount(1);
   expect(await page.evaluate(() => window.mockTrack.readyState)).toBe('ended');
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => new Promise(() => {});
+  });
   await page.locator('#messages [data-is-ai-bot="1"]').last().click();
   await page.locator('#avatarUserMenu .lv-conversation').click();
   await expect(voice).toBeVisible();
@@ -274,7 +316,7 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   expect(errors).toEqual([]);
 });
 
-test('universal bot opens directly in its own chat, without starting the mic', async ({ page }, info) => {
+test('voice button connects immediately and retries after microphone denial', async ({ page }, info) => {
   const { adminUser } = getContext();
   const api = createApiSession();
   await api.login(adminUser);
@@ -309,20 +351,35 @@ test('universal bot opens directly in its own chat, without starting the mic', a
   expect(bot.voice.config.voice).toBe('coral');
   await api.request('/api/chats/private', { method: 'POST', json: { targetUserId: bot.user_id } });
   await page.reload();
+  await page.evaluate(() => {
+    window.micRequests = 0;
+    document.documentElement.dataset.modalAnimation = 'zoom';
+    document.documentElement.style.setProperty('--modal-animation-speed-factor', '2');
+    navigator.mediaDevices.getUserMedia = () => {
+      window.micRequests++;
+      return new Promise((_, reject) => {
+        window.denyMic = () => reject(new DOMException('Denied', 'NotAllowedError'));
+      });
+    };
+  });
   await openExistingChat(page, name);
   await page.locator('#chatInfoBtn').click();
+  expect(await page.evaluate(() => window.micRequests)).toBe(0);
   await page.locator('#liveVoiceBtn').click();
   const voice = page.locator('#chatView > section.lv-call');
   await expect(voice.locator('h2')).toHaveText(name);
-  await expect(voice.locator('footer .btn-primary')).toBeVisible();
+  await expect(voice).toHaveCSS('transition-duration', '0.48s, 0.48s');
+  await expect(voice.locator('footer .btn-primary')).toHaveCount(0);
   await expect(page.locator('.lv-picker')).toHaveCount(0);
-  await page.evaluate(() => {
-    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
-  });
-  await voice.locator('footer .btn-primary').click();
+  expect(await page.evaluate(() => window.micRequests)).toBe(1);
+  await page.evaluate(() => window.denyMic());
   await expect(page.locator('.lv-failure')).toBeVisible();
+  await expect(page.locator('.lv-failure')).toHaveCSS('transition-duration', '0.48s, 0.48s');
+  await page.evaluate(() => { document.documentElement.dataset.modalAnimation = 'none'; });
   await page.locator('.lv-failure .btn-primary').click();
   await expect(voice.locator('h2')).toHaveText(name);
+  await expect(voice).toHaveCSS('transition-duration', '0s, 0s');
+  expect(await page.evaluate(() => window.micRequests)).toBe(2);
   await voice.locator('header .icon-btn:visible').click();
   await expect(page.locator('#msgInput')).toBeVisible();
 });

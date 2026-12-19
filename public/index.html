@@ -172,19 +172,6 @@
             <button id="replyBarClose" class="reply-bar-close">✕</button>
           </div>
           <div id="pendingFile" class="pending-file hidden"></div>
-          <div id="composerAiOverride" class="composer-ai-override hidden">
-            <div class="composer-ai-override-head">
-              <strong id="composerAiOverrideLabel">AI mode</strong>
-              <span id="composerAiOverrideHint" class="composer-ai-override-hint"></span>
-            </div>
-            <div class="composer-ai-override-controls">
-              <label>Mode<select id="composerAiOverrideMode" class="modal-input"></select></label>
-              <label id="composerAiOverrideDocumentWrap" class="hidden">Document format<select id="composerAiOverrideDocumentFormat" class="modal-input">
-                <option value="md">Markdown (.md)</option>
-                <option value="txt">Plain text (.txt)</option>
-              </select></label>
-            </div>
-          </div>
           <div class="input-row">
             <div class="composer-tool-stack">
               <button id="attachBtn" class="icon-btn" title="Attach file">📎</button>
@@ -2783,6 +2770,21 @@
           </label>
         </div>
         <button id="chatPersonalBlockBtn" type="button" class="settings-item hidden" data-i18n="Manage contact">Manage contact</button>
+        <section id="composerAiOverride" class="chat-preferences-block hidden">
+          <h4 data-i18n="Bot responses">Bot responses</h4>
+          <div class="bot-response-list"></div>
+          <template>
+            <div class="composer-ai-override">
+              <div class="composer-ai-override-head">
+                <strong></strong><span class="composer-ai-override-hint"></span>
+              </div>
+              <div class="composer-ai-override-controls">
+                <label><span></span><select class="modal-input" name="mode"></select></label>
+                <label class="hidden"><span></span><select class="modal-input" name="format"></select></label>
+              </div>
+            </div>
+          </template>
+        </section>
         <div id="chatPreferencesSection" class="chat-preferences-block">
           <h4>Уведомления и звуки</h4>
           <div class="settings-item settings-toggle-item">

@@ -548,6 +548,7 @@ function buildBackupManifest({
     notes: [
       'Diagnostic logs in logs/ are excluded. Restore preserves the current server logs; new installations start a new log.',
       'User appearance preferences are stored in SQLite. The bananzaAppearance browser cache is device-local, contains only theme/mode IDs, and is not included in server backups.',
+      'Universal bot response modes and document formats (bananzaBotResponse) are browser-local preferences, excluded from server backups and unchanged by restore.',
       'Billiards tables, active matches, invitations, statistics, settings and rewards are included in bananza.db. Game assets are shipped with the application.',
       'SQLite includes schema_migrations: the one-time glass interface rollout preserves color themes and will not repeat after restoring a migrated backup. Older backups receive the rollout on startup.',
       '.env, .env.local, call recordings, and speech recognition models are opt-in backup components.',

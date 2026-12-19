@@ -92,12 +92,37 @@
   }
   const headerSize = new ResizeObserver(sizeWorkspace);
   live.covers = (id) => !!workspace && Number(workspace.chat) === Number(id);
-  function hideWorkspace(el, restore = true) {
-    if (workspace?.el !== el) return;
+  // Use modal transitions without putting the chat or mini button in the modal stack.
+  function reveal(el) {
+    el.hidden = false;
+    el.inert = false;
+    el.classList.remove('is-closing');
+    void el.offsetWidth;
+    el.classList.add('is-open');
+  }
+  function conceal(el, remove = false, immediate = false) {
+    const finish = () => {
+      if (el.classList.contains('is-open')) return;
+      el.hidden = true;
+      el.classList.remove('is-closing');
+      if (remove) el.remove();
+    };
+    el.inert = true;
+    el.classList.remove('is-open');
+    el.classList.add('is-closing');
+    const fade = !immediate && el.getAnimations?.().find((a) => a.transitionProperty === 'opacity');
+    if (fade) fade.finished.then(finish, finish);
+    else finish();
+  }
+  function hideWorkspace(el, restore = true, remove = false) {
+    if (workspace?.el !== el) {
+      if (remove) el.remove();
+      return;
+    }
     const chat = workspace.chat;
     workspace = null;
     headerSize.disconnect();
-    el.hidden = true;
+    conceal(el, remove, !restore);
     view.classList.remove('lv-open');
     trigger.classList.remove('is-active');
     if (restore && chat === bridge().getCurrentChatId()) {
@@ -115,7 +140,8 @@
     headerSize.observe(header);
     view.classList.add('lv-open');
     trigger.classList.add('is-active');
-    el.hidden = false;
+    el.classList.add('modal-motion');
+    reveal(el);
     el.tabIndex = -1;
     el.focus({ preventScroll: true });
   }
@@ -252,10 +278,57 @@
     const head = node('header'),
       info = node('div', 'lv-title');
     info.append(node('small', '', test ? t('test') : t('ai')), node('h2', '', bot.name));
-    const mini = action('return', 'mic', expand, 'btn-primary lv-mini');
+    let drag, position, dragged = false;
+    const mini = action('return', 'mic', (event) => {
+      // A pointer release after dragging can also generate a click.
+      if (!dragged || event.detail === 0) expand();
+    }, 'btn-primary lv-mini modal-motion');
     mini.hidden = true;
+    function fitMini() {
+      if (!position || mini.hidden) return;
+      const viewport = window.visualViewport;
+      const width = viewport?.width ?? window.innerWidth;
+      const height = viewport?.height ?? window.innerHeight;
+      const x = Math.max(8, Math.min(position.x, width - mini.offsetWidth - 8));
+      const y = Math.max(8, Math.min(position.y, height - mini.offsetHeight - 8));
+      mini.style.left = `${x + (viewport?.offsetLeft ?? 0)}px`;
+      mini.style.top = `${y + (viewport?.offsetTop ?? 0)}px`;
+    }
+    mini.onpointerdown = (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      dragged = false;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, rect: mini.getBoundingClientRect() };
+      mini.setPointerCapture(event.pointerId);
+    };
+    mini.onpointermove = (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!dragged && Math.hypot(dx, dy) < 6) return;
+      dragged = true;
+      if (!position) {
+        // Leave the composer's positioning context only on the first real drag.
+        mini.classList.add('lv-moved');
+        if (mini.parentElement !== document.body) document.body.append(mini);
+        mini.setPointerCapture(event.pointerId);
+      }
+      position = {
+        x: drag.rect.left + dx - (window.visualViewport?.offsetLeft ?? 0),
+        y: drag.rect.top + dy - (window.visualViewport?.offsetTop ?? 0),
+      };
+      fitMini();
+    };
+    mini.onpointerup = mini.onpointercancel = mini.onlostpointercapture = (event) => {
+      if (drag?.id === event.pointerId) drag = null;
+    };
+    const miniSize = new ResizeObserver(fitMini);
+    miniSize.observe(mini);
+    window.addEventListener('resize', fitMini);
+    window.visualViewport?.addEventListener('resize', fitMini);
+    window.visualViewport?.addEventListener('scroll', fitMini);
     function placeMini(current = bridge().getCurrentChat()) {
-      if (test || mini.hidden) return;
+      if (test || mini.hidden || mini.inert) return;
+      if (position) return fitMini();
       const inChat =
         current && !current.is_document && document.documentElement.dataset.mobileScene !== 'sidebar';
       const parent = inChat ? view.querySelector('.input-area') : document.body;
@@ -264,8 +337,9 @@
     function minimize(restore = true) {
       if (!s.id) return exit(null, restore);
       hideWorkspace(dlg, restore);
-      mini.hidden = false;
+      mini.hidden = mini.inert = false;
       placeMini();
+      reveal(mini);
     }
     const collapse = action('minimize', 'chevron-down', () => minimize(), 'icon-btn', true);
     const close = action('close', 'x', () => exit(), 'icon-btn', true);
@@ -334,7 +408,7 @@
     });
     captions.setAttribute('aria-pressed', 'true');
     const end = action('end', 'square', () => exit(), 'weather-action-btn lv-danger');
-    const start = action('start', 'wave', connect, 'btn-primary lv-primary');
+    const start = test && !preview ? action('start', 'wave', connect, 'btn-primary lv-primary') : null;
     const play = action('play', 'play', () =>
       remote
         .play()
@@ -343,7 +417,9 @@
     );
     play.classList.add('lv-play');
     play.hidden = true;
-    controls.append(devices, start, play, mute, captions, end);
+    controls.append(devices);
+    if (start) controls.append(start);
+    controls.append(play, mute, captions, end);
     sphere.append(orb, status, timer);
     const log = node('pre', 'lv-turns lv-json');
     log.hidden = true;
@@ -391,14 +467,15 @@
       )
         return;
       showWorkspace(dlg, chat, minimize);
-      mini.hidden = true;
+      if (!mini.hidden) conceal(mini);
       turns.scrollTop = turns.scrollHeight;
     }
     function running(on) {
       mute.hidden = end.hidden = captions.hidden = timer.hidden = !on;
       collapse.hidden = !on || test;
       turns.hidden = !on || !log.hidden;
-      close.hidden = start.hidden = notice.hidden = on;
+      close.hidden = notice.hidden = on;
+      if (start) start.hidden = on;
       if (!on) play.hidden = true;
     }
     active = Object.assign(s, { expand, placeMini });
@@ -555,7 +632,7 @@
     async function connect() {
       if (s.connecting || s.id || s.done) return;
       s.connecting = true;
-      start.disabled = true;
+      if (start) start.disabled = true;
       warn.textContent = '';
       status.textContent = t('connecting');
       try {
@@ -656,13 +733,16 @@
       remote.srcObject = null;
       s.ctx?.close().catch(() => {});
       disposeOrb();
-      mini.remove();
+      miniSize.disconnect();
+      window.removeEventListener('resize', fitMini);
+      window.visualViewport?.removeEventListener('resize', fitMini);
+      window.visualViewport?.removeEventListener('scroll', fitMini);
+      conceal(mini, true);
       const visible = workspace?.el === dlg;
       if (test) {
         if (restore && !error) bridge().closeManagedModal(testModal.id);
       } else {
-        hideWorkspace(dlg, restore && !error);
-        dlg.remove();
+        hideWorkspace(dlg, restore && !error, true);
       }
       const close = () => s.pc?.close();
       if (s.id)
@@ -674,8 +754,7 @@
         if (!visible) return bridge().showToast(error);
         const panel = node('section', 'lv lv-workspace lv-failure');
         const dismiss = (restore = true) => {
-          hideWorkspace(panel, restore);
-          panel.remove();
+          hideWorkspace(panel, restore, true);
         };
         panel.append(
           node('p', 'lv-warning', error),
@@ -691,6 +770,6 @@
         dlg.replaceChildren(node('p', 'lv-warning', error), retry);
       }
     }
-    if (preview) connect();
+    if (!start) connect();
   };
 })();

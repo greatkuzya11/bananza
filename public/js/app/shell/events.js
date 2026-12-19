@@ -647,14 +647,6 @@
         msgInput.addEventListener('blur', () => {
           mobileComposerGuard?.scheduleIosComposerBlur?.();
         });
-        composerAiOverrideModeEl?.addEventListener('change', () => {
-          composerAiOverrideState.mode = composerAiOverrideModeEl.value || 'auto';
-          renderComposerAiOverride();
-        });
-        composerAiOverrideDocumentFormatEl?.addEventListener('change', () => {
-          composerAiOverrideState.documentFormat = composerAiOverrideDocumentFormatEl.value || 'md';
-          renderComposerAiOverride();
-        });
         msgInput.addEventListener('click', () => {
           snapComposerSelectionToCustomEmojiBoundary();
           updateMentionPicker();
@@ -705,7 +697,6 @@
     
         // File attach and poll composer
         syncMentionOpenButton();
-        renderComposerAiOverride();
         composerFilesController?.bindAttachMenuEvents?.({
           openPollComposer: () => openPollComposer(),
           openLocationPicker: () => composerLocationController?.openLocationPicker?.(),

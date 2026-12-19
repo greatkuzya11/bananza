@@ -135,7 +135,7 @@
           syncMentionOpenButton: () => syncMentionOpenButton(),
           refreshVoiceComposerState,
           scheduleMobileViewportRecovery: () => scheduleMobileViewportRecovery(),
-          resolveComposerAiOverridePayload: () => getComposerAiOverridePayload(),
+          resolveComposerAiOverridePayload: (text, reply) => getComposerAiOverridePayload(text, reply),
           analyzeOutgoingGrokImageRisk: (messageText, replySnapshot, composerAiOverride) =>
             analyzeOutgoingGrokImageRisk(messageText, replySnapshot, composerAiOverride),
           openGrokImageRiskConfirm: (matches) => openGrokImageRiskConfirm(matches),

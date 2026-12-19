@@ -4430,7 +4430,7 @@ html[data-modal-animation="none"] .composer-context-convert-btn {
 }
 
 /* ── Modals ───────────────────────────────────────────────────────────────── */
-.modal {
+.modal, .modal-motion {
   --modal-backdrop-opacity: .74;
   --modal-underlay-backdrop-opacity: .48;
   --modal-duration-base: .26s;
@@ -4440,6 +4440,8 @@ html[data-modal-animation="none"] .composer-context-convert-btn {
   --modal-ease: cubic-bezier(.16, 1, .3, 1);
   --modal-enter-transform: translate3d(0, 28px, 0) scale(.94);
   --modal-close-transform: translate3d(0, 34px, 0) scale(.92);
+}
+.modal {
   position: fixed; inset: 0; z-index: var(--modal-layer-z, 150);
   display: flex; align-items: center; justify-content: center; padding: 20px;
   background: transparent;
@@ -4462,6 +4464,9 @@ html[data-modal-animation="none"] .composer-context-convert-btn {
   max-width: 420px; max-height: 80vh; display: flex; flex-direction: column;
   overflow: hidden;
   box-shadow: 0 24px 80px rgba(0,0,0,.38);
+}
+.modal-content,
+.modal-motion:not(.modal) {
   opacity: 0;
   transform: var(--modal-enter-transform);
   transform-origin: 50% 50%;
@@ -4481,7 +4486,8 @@ html[data-modal-animation="none"] .composer-context-convert-btn {
   opacity: 1;
 }
 .modal.is-open .modal-content,
-.modal.is-underlay .modal-content {
+.modal.is-underlay .modal-content,
+.modal-motion.is-open {
   opacity: 1;
   transform: none;
 }
@@ -4505,11 +4511,15 @@ html[data-modal-animation="none"] .composer-context-convert-btn {
 .modal.is-closing .modal-content {
   will-change: opacity, transform;
 }
-.modal.is-closing .modal-content {
+.modal.is-closing .modal-content,
+.modal-motion.is-closing {
   opacity: 0;
   transform: var(--modal-close-transform);
   pointer-events: none;
   transition-duration: var(--modal-close-duration), var(--modal-close-duration);
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-motion { transition: none !important; }
 }
 html.is-ios-webkit .modal-content {
   transform: var(--modal-enter-transform) translateZ(0);
@@ -4527,7 +4537,7 @@ html.is-ios-webkit .modal.is-closing .modal-content {
 .modal[inert] {
   pointer-events: none;
 }
-html[data-modal-animation="lift"] .modal {
+html[data-modal-animation="lift"] :is(.modal, .modal-motion) {
   --modal-backdrop-opacity: .78;
   --modal-underlay-backdrop-opacity: .54;
   --modal-duration-base: .3s;
@@ -4535,7 +4545,7 @@ html[data-modal-animation="lift"] .modal {
   --modal-enter-transform: translate3d(0, 46px, 0) scale(.9);
   --modal-close-transform: translate3d(0, 56px, 0) scale(.88);
 }
-html[data-modal-animation="zoom"] .modal {
+html[data-modal-animation="zoom"] :is(.modal, .modal-motion) {
   --modal-backdrop-opacity: .8;
   --modal-underlay-backdrop-opacity: .58;
   --modal-duration-base: .24s;
@@ -4543,7 +4553,7 @@ html[data-modal-animation="zoom"] .modal {
   --modal-enter-transform: translate3d(0, 8px, 0) scale(.82);
   --modal-close-transform: translate3d(0, 0, 0) scale(.78);
 }
-html[data-modal-animation="slide"] .modal {
+html[data-modal-animation="slide"] :is(.modal, .modal-motion) {
   --modal-backdrop-opacity: .76;
   --modal-underlay-backdrop-opacity: .52;
   --modal-duration-base: .28s;
@@ -4551,7 +4561,7 @@ html[data-modal-animation="slide"] .modal {
   --modal-enter-transform: translate3d(0, 64px, 0) scale(1);
   --modal-close-transform: translate3d(0, 78px, 0) scale(1);
 }
-html[data-modal-animation="fade"] .modal {
+html[data-modal-animation="fade"] :is(.modal, .modal-motion) {
   --modal-backdrop-opacity: .78;
   --modal-underlay-backdrop-opacity: .56;
   --modal-duration-base: .24s;
@@ -4560,7 +4570,7 @@ html[data-modal-animation="fade"] .modal {
   --modal-close-transform: translate3d(0, 0, 0) scale(1);
   --modal-ease: ease-out;
 }
-html[data-modal-animation="none"] .modal {
+html[data-modal-animation="none"] :is(.modal, .modal-motion) {
   --modal-duration-base: 0s;
   --modal-close-duration-base: 0s;
   --modal-enter-transform: translate3d(0, 0, 0) scale(1);

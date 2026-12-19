@@ -615,6 +615,8 @@
         const chat = chats.find(c => c.id === currentChatId), isDocument = isDocumentChat(chat), chatInfoTitle = $('#chatInfoTitle');
         if (chatInfoTitle) chatInfoTitle.textContent = chat ? (chat.document_title || chat.name) : t('Chat Info');
         chatInfoModal?.classList.toggle('is-document-settings', isDocument);
+        composerAiOverrideEl?.classList.add('hidden');
+        if (!isDocument) renderComposerAiOverride(currentChatId).catch(() => {});
         syncChatInfoStatusVisibility(chat);
         // Sync compact view toggle
         $('#chatCompactViewSection')?.classList.toggle('hidden', isDocument);

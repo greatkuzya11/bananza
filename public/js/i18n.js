@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
   'use strict';
 
   const STORAGE_KEY = 'bananza.uiLanguage';
@@ -337,6 +337,8 @@
     'Load earlier messages': 'Загрузить ранние сообщения',
     'Loading newer messages...': 'Загружаем новые сообщения...',
     'AI mode': 'AI-режим',
+    'Bot responses': 'Ответы ботов',
+    'Auto': 'Авто',
     'Mode': 'Режим',
     'Document format': 'Формат документа',
     'Markdown (.md)': 'Markdown (.md)',
@@ -3026,6 +3028,8 @@
   "lv_voiceConfirm": "Создать голос в проекте OpenAI? Подтвердите право использовать материалы и согласие владельца записи.",
   "lv_backendTab": "Модель и инструкции Responses API",
   "lv_backend": "Модель Responses",
+  "lv_manualModel": "Ввести ID вручную…",
+  "lv_customModel": "ID модели Responses",
   "lv_models": "Обновить модели",
   "lv_instructions": "Дополнительные инструкции для голосового режима",
   "lv_effort": "Глубина рассуждения",
@@ -3076,6 +3080,8 @@
   "lv_voiceConfirm": "Create a voice in your OpenAI project? Confirm your rights to the materials and speaker consent.",
   "lv_backendTab": "Responses API model and instructions",
   "lv_backend": "Responses model",
+  "lv_manualModel": "Enter ID manually…",
+  "lv_customModel": "Responses model ID",
   "lv_models": "Refresh models",
   "lv_instructions": "Additional instructions for voice conversations",
   "lv_effort": "Reasoning effort",

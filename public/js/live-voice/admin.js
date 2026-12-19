@@ -444,33 +444,51 @@
         )
       );
       const backend = section(body, 'backendTab');
-      const backendModel = add(backend, 'backend');
-      const options = node('datalist');
-      options.id = prefix + 'VoiceModels';
-      const rebuild = () =>
-        options.replaceChildren(
-          ...[...new Set([c.backend, ...modelList, 'gpt-6-luna', 'gpt-6-sol'])].map((m) => new Option(m, m))
+      const backendModel = add(backend, 'backend', [c.backend]);
+      const refresh = button('models', run(loadModels));
+      backend.append(refresh);
+      const customModel = field(backend, 'customModel', makeInput('text', c.backend), true);
+      customModel.parentElement.hidden = true;
+      function rebuild() {
+        const selected = backendModel.value;
+        const models = new Set([c.backend, selected, ...modelList, 'gpt-6-luna', 'gpt-6-sol']);
+        backendModel.replaceChildren(
+          ...[...models].filter(Boolean).map((id) => new Option(id, id)),
+          new Option(t('manualModel'), '')
         );
+        backendModel.value = selected;
+      }
+      async function loadModels() {
+        refresh.disabled = true;
+        try {
+          modelList = await api(base + '/models');
+          if (!closed && backend.isConnected) rebuild();
+        } finally {
+          refresh.disabled = false;
+        }
+      }
       rebuild();
-      backendModel.setAttribute('list', options.id);
-      backend.append(
-        options,
-        button(
-          'models',
-          run(async () => {
-            modelList = await api(base + '/models');
-            rebuild();
-            backendModel.focus();
-          })
-        )
-      );
+      backend.parentElement.addEventListener('toggle', () => {
+        if (backend.parentElement.open && data.available && !modelList.length && !refresh.disabled) {
+          loadModels().catch(() => {}); // Keep saved and manual choices available offline.
+        }
+      });
       add(backend, 'instructions', 'area', true);
       add(backend, 'effort', ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
-      (backendModel.oninput = () => {
-        const hide = /^gpt-6/.test(backendModel.value);
+      function syncEffort() {
+        const hide = /^gpt-6/.test(get('backend'));
         fields.effort.querySelector('option[value=minimal]').disabled = hide;
         if (hide && fields.effort.value === 'minimal') fields.effort.value = 'medium';
-      })();
+      }
+      backendModel.onchange = () => {
+        const manual = !backendModel.value;
+        customModel.parentElement.hidden = !manual;
+        fields.backend = manual ? customModel : backendModel;
+        if (manual) customModel.select();
+        syncEffort();
+      };
+      customModel.oninput = syncEffort;
+      syncEffort();
       add(backend, 'summary', ['', 'auto', 'concise', 'detailed']);
       add(backend, 'verbosity', ['', 'low', 'medium', 'high']);
       add(backend, 'tier', ['', 'auto', 'default', 'priority', 'flex', 'ultrafast']);

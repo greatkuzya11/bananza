@@ -134,7 +134,14 @@
         return;
       }
       const replySnapshot = replyEdit.getReplySnapshot?.() || null;
-      const composerAiOverride = (actions.resolveComposerAiOverridePayload || actions.getComposerAiOverridePayload || (() => ({})))() || {};
+      let composerAiOverride = {};
+      try {
+        const resolveOverride = actions.resolveComposerAiOverridePayload || actions.getComposerAiOverridePayload;
+        composerAiOverride = await resolveOverride?.(messageText, replySnapshot) || {};
+      } catch (error) {
+        console.warn('[bot-response] could not resolve mode:', error?.message || error);
+      }
+      if (getCurrentChatId() !== currentChatId) return;
       let aiImageRiskAccepted = false;
       if (messageText) {
         try {

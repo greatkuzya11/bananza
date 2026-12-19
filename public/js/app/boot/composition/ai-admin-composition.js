@@ -331,15 +331,6 @@
         });
       }
 
-      function fallbackHideComposerAiOverride() {
-        if (composerAiOverrideEl) composerAiOverrideEl.classList.add('hidden');
-        if (composerAiOverrideState) {
-          composerAiOverrideState.target = null;
-          composerAiOverrideState.mode = 'auto';
-          composerAiOverrideState.documentFormat = 'md';
-        }
-      }
-
       function shouldPrimeComposerAiRuntime() {
         const text = typeof getComposerTextValue === 'function' ? getComposerTextValue({ trim: true }) : '';
         if (/@[A-Za-z0-9_][A-Za-z0-9_-]*/.test(String(text || ''))) return true;
@@ -348,14 +339,10 @@
       }
 
       async function fallbackUpdateComposerAiOverrideState() {
-        if (!shouldPrimeComposerAiRuntime()) {
-          fallbackHideComposerAiOverride();
-          return;
-        }
+        if (!shouldPrimeComposerAiRuntime()) return;
         await ensureGrokRiskRuntime();
         const fn = runtimeFunction('updateComposerAiOverrideState');
         if (fn) return fn();
-        fallbackHideComposerAiOverride();
       }
 
       function fallbackSyncContextConvertComposerButton() {
@@ -498,9 +485,15 @@
         currentGrokTextBotFormFingerprint: () => '',
         refreshGrokTextBotDirtyState: () => {},
         syncGrokTextBotFormFingerprint: () => {},
-        renderComposerAiOverride: fallbackHideComposerAiOverride,
+        renderComposerAiOverride: async (chatId) => {
+          await ensureGrokRiskRuntime();
+          return runtimeFunction('renderComposerAiOverride')?.(chatId);
+        },
         updateComposerAiOverrideState: fallbackUpdateComposerAiOverrideState,
-        getComposerAiOverridePayload: () => ({}),
+        getComposerAiOverridePayload: async (...args) => {
+          await ensureGrokRiskRuntime();
+          return runtimeFunction('getComposerAiOverridePayload')?.(...args) || {};
+        },
         analyzeOutgoingGrokImageRisk: async (...args) => {
           await ensureGrokRiskRuntime();
           return runtimeFunction('analyzeOutgoingGrokImageRisk')?.(...args) || { risky: false, matches: [], prompt: '', target: null };

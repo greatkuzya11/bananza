@@ -188,81 +188,75 @@
         return null;
       }
     
-      function renderComposerAiOverride() {
-        if (!composerAiOverrideEl || !composerAiOverrideModeEl) return;
-        const target = composerAiOverrideState.target;
-        if (!isUniversalBotTarget(target)) {
-          composerAiOverrideEl.classList.add('hidden');
-          composerAiOverrideState.mode = 'auto';
-          composerAiOverrideState.documentFormat = 'md';
-          return;
-        }
+      const localModes = new Map();
+      function responsePreference(chatId, target) {
+        const key = `bananzaBotResponse:${currentUser.id}:${chatId}:${target.bot_provider}:${target.bot_id}`;
+        let saved = localModes.get(key);
+        try { saved = JSON.parse(localStorage.getItem(key)) || saved; } catch {}
         const modes = getUniversalBotModes(target);
-        composerAiOverrideEl.classList.remove('hidden');
-        if (composerAiOverrideLabel) {
-          const name = target.display_name || target.token || target.mention || 'AI bot';
-          composerAiOverrideLabel.textContent = `${name} response`;
+        return {
+          key, modes,
+          mode: modes.includes(saved?.mode) ? saved.mode : 'auto',
+          format: (saved?.format || target.document_default_format) === 'txt' ? 'txt' : 'md',
+        };
+      }
+
+      let settingsRequest = 0;
+      async function renderComposerAiOverride(chatId) {
+        const section = composerAiOverrideEl;
+        if (!section || chatId !== currentChatId) return;
+        const request = ++settingsRequest;
+        const list = section.querySelector('.bot-response-list');
+        list.replaceChildren();
+        const targets = await loadMentionTargets(chatId, { force: true });
+        if (request !== settingsRequest || chatId !== currentChatId) return;
+        const labels = { auto: 'Auto', text: 'Text', image: 'Image', document: 'Document' };
+        for (const target of targets.filter(isUniversalBotTarget)) {
+          const pref = responsePreference(chatId, target);
+          const card = section.querySelector('template').content.firstElementChild.cloneNode(true);
+          card.querySelector('strong').textContent = target.display_name || target.token;
+          card.querySelector('.composer-ai-override-hint').textContent = '@' + target.token;
+          const mode = card.querySelector('[name=mode]');
+          const format = card.querySelector('[name=format]');
+          mode.previousElementSibling.textContent = t('Mode');
+          format.previousElementSibling.textContent = t('Document format');
+          for (const value of pref.modes) mode.add(new Option(t(labels[value]), value));
+          format.add(new Option(t('Markdown (.md)'), 'md'));
+          format.add(new Option(t('Plain text (.txt)'), 'txt'));
+          mode.value = pref.mode;
+          format.value = pref.format;
+          const sync = () => format.parentElement.classList.toggle('hidden', mode.value !== 'document');
+          sync();
+          card.onchange = () => {
+            sync();
+            const value = { mode: mode.value, format: format.value };
+            localModes.set(pref.key, value);
+            try { localStorage.setItem(pref.key, JSON.stringify(value)); } catch {}
+          };
+          list.append(card);
         }
-        if (composerAiOverrideHint) {
-          const provider = String(target.bot_provider || '').toLowerCase();
-          composerAiOverrideHint.textContent = provider === 'openai' ? 'Text, image, document' : 'Text or image';
-        }
-        composerAiOverrideModeEl.innerHTML = modes.map((mode) => {
-          const label = mode === 'auto'
-            ? 'Auto'
-            : mode === 'text'
-              ? 'Text'
-              : mode === 'image'
-                ? 'Image'
-                : 'Document';
-          return `<option value="${mode}">${label}</option>`;
-        }).join('');
-        if (!modes.includes(composerAiOverrideState.mode)) composerAiOverrideState.mode = 'auto';
-        composerAiOverrideModeEl.value = composerAiOverrideState.mode;
-        const showDocument = composerAiOverrideState.mode === 'document' && modes.includes('document');
-        composerAiOverrideDocumentWrap?.classList.toggle('hidden', !showDocument);
-        if (composerAiOverrideDocumentFormatEl) {
-          const nextFormat = String(composerAiOverrideState.documentFormat || target.document_default_format || 'md').toLowerCase() === 'txt' ? 'txt' : 'md';
-          composerAiOverrideState.documentFormat = nextFormat;
-          composerAiOverrideDocumentFormatEl.value = nextFormat;
-        }
+        section.classList.toggle('hidden', !list.childElementCount);
       }
     
       async function updateComposerAiOverrideState() {
-        if (!composerAiOverrideEl) return;
-        const seq = ++composerAiOverrideSeq;
-        const text = getComposerTextValue();
-        const replySnapshot = getReplySnapshot();
-        try {
-          const target = await resolveComposerUniversalBotTarget(text, replySnapshot);
-          if (seq !== composerAiOverrideSeq) return;
-          const previousTargetId = Number(composerAiOverrideState.target?.bot_id || 0);
-          const nextTargetId = Number(target?.bot_id || 0);
-          if (previousTargetId !== nextTargetId) {
-            composerAiOverrideState.mode = 'auto';
-            composerAiOverrideState.documentFormat = target?.document_default_format || 'md';
-          }
-          composerAiOverrideState.target = target;
-        } catch (e) {
-          if (seq !== composerAiOverrideSeq) return;
-          composerAiOverrideState.target = null;
-          composerAiOverrideState.mode = 'auto';
-          composerAiOverrideState.documentFormat = 'md';
+        // Warm the shared mention cache; resolve the actual recipient at send time.
+        if (currentChatId && (getComposerTextValue().includes('@') || getReplySnapshot()?.is_ai_bot)) {
+          await loadMentionTargets(currentChatId);
         }
-        renderComposerAiOverride();
       }
     
-      function getComposerAiOverridePayload() {
-        const target = composerAiOverrideState.target;
-        if (!isUniversalBotTarget(target)) return {};
-        const modes = getUniversalBotModes(target);
-        const mode = modes.includes(composerAiOverrideState.mode) ? composerAiOverrideState.mode : 'auto';
+      async function getComposerAiOverridePayload(text, reply) {
+        const chatId = currentChatId;
+        if (!text?.includes('@') && !isUniversalBotTarget(reply) && !isUniversalBotTarget(getDirectPrivateAiBotTarget())) return {};
+        const target = await resolveComposerUniversalBotTarget(text, reply);
+        if (chatId !== currentChatId || !isUniversalBotTarget(target)) return {};
+        const { mode, format } = responsePreference(chatId, target);
         const payload = {
           ai_response_mode_hint: mode,
           ai_override_target: target,
         };
         if (mode === 'document') {
-          payload.ai_document_format_hint = String(composerAiOverrideState.documentFormat || target.document_default_format || 'md').toLowerCase() === 'txt' ? 'txt' : 'md';
+          payload.ai_document_format_hint = format;
         }
         return payload;
       }
