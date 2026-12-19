@@ -583,6 +583,7 @@ function initAiSchema(db) {
     WHERE NOT EXISTS (SELECT 1 FROM ai_news_sources)
   `).run();
   db.prepare("UPDATE ai_bot_initiative_rules SET prompt_mode='news_hook' WHERE prompt_mode='date_holiday'").run();
+  require('./live/schema')(db);
   backfillInitiativeRuleNames(db);
   db.prepare("UPDATE chats SET chatshot_enabled=0 WHERE chatshot_enabled IS NULL").run();
   db.prepare("UPDATE chats SET chatshot_style='comic' WHERE chatshot_style IS NULL OR chatshot_style NOT IN ('comic','illustration','photo')").run();

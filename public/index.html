@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/css/calls.css?v=20260621-call-mobile-controls">
   <link rel="stylesheet" href="/css/voice.css?v=glass-voice-play-2">
   <link rel="stylesheet" href="/css/telegram-transcription.css?v=20260915-settings-spacing">
+  <link rel="stylesheet" href="/css/live-voice.css?v=voice-admin-2">
   <link rel="stylesheet" href="/css/video-notes.css?v=glass-video-controls-3">
   <script src="/js/dialogs.js"></script>
 </head>
@@ -118,6 +119,9 @@
             <div id="chatHeaderActions" class="chat-header-actions" aria-hidden="true" inert>
               <button id="searchBtn" class="icon-btn chat-header-action-btn" title="Search messages" aria-label="Search messages" type="button">🔍</button>
               <button id="chatShotBtn" class="icon-btn chat-header-action-btn chat-shot-btn hidden" title="ChatShot" aria-label="ChatShot" type="button">&#128247;</button>
+              <button id="liveVoiceBtn" type="button" class="icon-btn chat-header-action-btn hidden" data-i18n-title="lv_bots" data-i18n-aria-label="lv_bots">
+                <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+              </button>
               <button id="poolAction" class="icon-btn chat-header-action-btn hidden" type="button" aria-label="Pool" title="Pool" data-i18n-title="Pool" data-i18n-aria-label="Pool">&#127921;</button>
               <button id="chatSettingsActionBtn" class="icon-btn chat-header-action-btn" title="Chat settings" aria-label="Chat settings" type="button">&#128736;&#65039;</button>
             </div>
@@ -1035,13 +1039,14 @@
 
           <div class="ai-bot-panel">
             <h4>Bot settings</h4>
-            <div class="settings-hint">Open separate windows for OpenAI text bots, universal bots, image bots, and context convert bots.</div>
+            <div class="settings-hint" data-i18n="lv_adminHint"></div>
             <div class="provider-ai-nav-grid">
               <button id="openAiOpenTextBots" type="button" class="weather-action-btn">Open text bots</button>
               <button id="openAiOpenUniversalBots" type="button" class="weather-action-btn">Open universal bots</button>
               <button id="openAiOpenImageBots" type="button" class="weather-action-btn">Open image bots</button>
               <button id="openAiOpenConvertBots" type="button" class="weather-action-btn">Open convert bots</button>
               <button id="openAiOpenChatShotBots" type="button" class="weather-action-btn">Open ChatShot bots</button>
+              <button id="openAiOpenVoiceBots" type="button" class="weather-action-btn" data-i18n="lv_open"></button>
             </div>
           </div>
 
@@ -1176,6 +1181,37 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- OpenAI Voice Bot Settings -->
+  <div id="openAiVoiceBotsModal" class="modal hidden" aria-labelledby="openAiVoiceBotsTitle">
+    <div class="modal-content wide">
+      <div class="modal-header">
+        <h3 id="openAiVoiceBotsTitle" data-i18n="lv_adminTitle"></h3>
+        <button type="button" class="modal-close" data-i18n-aria-label="lv_close">&#10005;</button>
+      </div>
+      <div class="modal-body"><div id="openAiVoiceBotsBlock" class="ai-bot-settings-block"></div></div>
+    </div>
+  </div>
+
+  <div id="openAiVoiceDetailsModal" class="modal hidden" aria-labelledby="openAiVoiceDetailsTitle">
+    <div class="modal-content wide">
+      <div class="modal-header">
+        <h3 id="openAiVoiceDetailsTitle"></h3>
+        <button type="button" class="modal-close" data-i18n-aria-label="lv_close">&#10005;</button>
+      </div>
+      <div class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="openAiVoiceTestModal" class="modal hidden" aria-labelledby="openAiVoiceTestTitle">
+    <div class="modal-content wide">
+      <div class="modal-header">
+        <h3 id="openAiVoiceTestTitle" data-i18n="lv_test"></h3>
+        <button type="button" class="modal-close" data-i18n-aria-label="lv_close">&#10005;</button>
+      </div>
+      <div class="modal-body"></div>
     </div>
   </div>
 
@@ -3128,7 +3164,7 @@
   <script src="/js/sounds.js"></script>
   <script src="/js/messageCache.js"></script>
   <script src="/js/ai-image-risk.js"></script>
-  <script src="/js/i18n.js?v=20261213-intro"></script>
+  <script src="/js/i18n.js?v=voice-admin-2"></script>
   <script src="/vendor/leaflet/leaflet.js?v=1.9.4"></script>
   <script src="/js/document-editor.bundle.js?v=20260620-doc-image-handles1"></script>
   <script src="/js/qip-infium-original.js?v=20260523-qip-infium-original"></script>
@@ -3151,7 +3187,7 @@
     <script src="/js/app/chat-header-actions.js?v=20261107-capsule-overflow"></script>
     <script src="/js/app/shell/mobile-composer-guard.js?v=20261128-longpress-keyboard"></script>
     <script src="/js/app/shell/events.js?v=20261129-group-roles-polish"></script>
-    <script src="/js/app/shell/ui-runtime.js?v=20261212-pool"></script>
+    <script src="/js/app/shell/ui-runtime.js?v=20261215-live"></script>
     <script src="/js/app/shell/shell-runtime.js?v=20261206-privacy"></script>
     <script src="/js/app/shell/mobile-runtime-adapters.js?v=20260601-runtime-final"></script>
     <script src="/js/app/modal-manager.js?v=20261107-chat-capsule"></script>
@@ -3186,7 +3222,7 @@
   <script src="/js/app/messages/call-cards.js?v=20260531-messages"></script>
   <script src="/js/app/messages/outbox.js?v=20261206-blocks"></script>
   <script src="/js/app/messages/updates.js?v=20261206-hide"></script>
-  <script src="/js/app/messages/render.js?v=20261212-pool"></script>
+  <script src="/js/app/messages/render.js?v=20261215-live"></script>
   <script src="/js/app/composer/state.js?v=20260531-composer"></script>
   <script src="/js/app/composer/text.js?v=20261213-qip-composer"></script>
   <script src="/js/app/composer/reply-edit.js?v=20261025-compact-media-edit"></script>
@@ -3208,7 +3244,7 @@
   <script src="/js/app/boot/api.js?v=20261206-hide"></script>
   <script src="/js/app/boot/auth.js?v=20260531-runtime-split"></script>
   <script src="/js/app/boot/websocket.js?v=20260531-runtime-split"></script>
-  <script src="/js/app/boot/ws-dispatch.js?v=20261212-pool"></script>
+  <script src="/js/app/boot/ws-dispatch.js?v=20261215-voice-chat"></script>
   <script src="/js/app/boot/runtime-core.js?v=20260601-runtime-final"></script>
   <script src="/js/app/boot/composition/export-utils.js?v=20260601-feature-composition-final"></script>
   <script src="/js/app/boot/composition/feature-primitives.js?v=20260601-feature-composition-final"></script>
@@ -3226,7 +3262,7 @@
   <script src="/js/app/boot/composition/interactions-composition.js?v=20261206-blocks"></script>
   <script src="/js/app/boot/feature-composition.js?v=20260601-runtime-final"></script>
   <script src="/js/app/boot/events.js?v=20260531-runtime-split"></script>
-  <script src="/js/app/boot/public-bridge.js?v=20261212-pool"></script>
+  <script src="/js/app/boot/public-bridge.js?v=20261215-voice-chat"></script>
   <script src="/js/app/boot/chat-list-service.js?v=20261206-privacy"></script>
   <script src="/js/app/boot/open-chat-service.js?v=20260601-open-chat-service"></script>
   <script src="/js/app/boot/messages-service.js?v=20260601-messages-service"></script>
@@ -3251,6 +3287,9 @@
   <script src="/js/video-notes/VideoNoteAdminSettings.js"></script>
   <script src="/js/video-notes/VideoNoteFeature.js"></script>
   <script src="/js/voice.js"></script>
+  <script src="/js/live-voice/orb.js"></script>
+  <script src="/js/live-voice/chat.js?v=voice-admin-2"></script>
+  <script src="/js/live-voice/admin.js?v=voice-admin-2"></script>
   <script src="/js/telegram-transcription.js?v=20261025-telegram-groups"></script>
 </body>
 </html>

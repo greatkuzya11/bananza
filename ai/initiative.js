@@ -694,7 +694,7 @@ function createAiInitiativeFeature({
     LEFT JOIN users u ON u.id=b.user_id
     WHERE b.enabled=1
       AND b.user_id IS NOT NULL
-      AND COALESCE(b.kind,'text') NOT IN ('image','convert','chatshot')
+      AND COALESCE(b.kind,'text') NOT IN ('image','convert','chatshot','voice')
     ORDER BY b.provider ASC, b.name COLLATE NOCASE ASC
   `);
   const chatsStmt = db.prepare('SELECT id, name, type, created_by, is_notes FROM chats ORDER BY type ASC, name COLLATE NOCASE ASC, id ASC');

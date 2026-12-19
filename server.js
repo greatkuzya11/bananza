@@ -670,6 +670,7 @@ createForwardingFeature({
 });
 
 aiBotFeature = createAiBotFeature({
+  liveServices: { personalBlocks, hiddenMessages, attachments: () => messageAttachments, msgLimiter, unpin: removeChatPin },
   app,
   db,
   auth,
@@ -4011,9 +4012,8 @@ app.post('/api/messages/:id/pin', auth, msgLimiter, (req, res) => {
   }
 });
 
-app.delete('/api/messages/:id/pin', auth, (req, res) => {
-  const mid = +req.params.id;
-  if (!mid) return res.status(400).json({ error: 'Invalid message' });
+function removeChatPin(user, mid) {
+  if (!mid) throw Object.assign(new Error('Invalid message'), {status: 400});
 
   const pin = db.prepare(`
     SELECT p.*, c.allow_unpin_any_pin, c.created_by
@@ -4021,27 +4021,35 @@ app.delete('/api/messages/:id/pin', auth, (req, res) => {
     JOIN chats c ON c.id=p.chat_id
     WHERE p.message_id=?
   `).get(mid);
-  if (!pin) return res.status(404).json({ error: 'Pin not found' });
+  if (!pin) throw Object.assign(new Error('Pin not found'), {status: 404});
 
-  const member = isChatMember(pin.chat_id, req.user.id);
-  if (!req.user.is_admin && !member)
-    return res.status(403).json({ error: 'Not a member' });
+  const member = isChatMember(pin.chat_id, user.id);
+  if (!user.is_admin && !member)
+    throw Object.assign(new Error('Not a member'), {status: 403});
 
-  const canUnpin = req.user.is_admin ||
-    Number(pin.pinned_by) === Number(req.user.id) ||
-    ['owner', 'admin'].includes(chatRoles.getMemberRole(pin.chat_id, req.user.id)) ||
+  const canUnpin = user.is_admin ||
+    Number(pin.pinned_by) === Number(user.id) ||
+    ['owner', 'admin'].includes(chatRoles.getMemberRole(pin.chat_id, user.id)) ||
     (member && pin.allow_unpin_any_pin !== 0);
-  if (!canUnpin) return res.status(403).json({ error: 'Not allowed to unpin this message' });
+  if (!canUnpin) throw Object.assign(new Error('Not allowed to unpin this message'), {status: 403});
 
   db.prepare('DELETE FROM message_pins WHERE id=?').run(pin.id);
   const pinEvent = recordPinEvent({
     chatId: pin.chat_id,
     messageId: mid,
     action: 'unpinned',
-    actor: req.user,
+    actor: user,
   });
-  const payload = broadcastPinsUpdated(pin.chat_id, { action: 'unpinned', actorId: req.user.id, messageId: mid, pinEvent });
-  res.json({ ok: true, ...payload });
+  const payload = broadcastPinsUpdated(pin.chat_id, { action: 'unpinned', actorId: user.id, messageId: mid, pinEvent });
+  return { ok: true, ...payload };
+}
+
+app.delete('/api/messages/:id/pin', auth, (req, res) => {
+  try { res.json(removeChatPin(req.user, +req.params.id)); }
+  catch (error) {
+    if (!error.status) throw error;
+    res.status(error.status).json({ error: error.message });
+  }
 });
 
 app.patch('/api/messages/:id', auth, msgLimiter, (req, res) => {

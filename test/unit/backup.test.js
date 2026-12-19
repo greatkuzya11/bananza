@@ -132,6 +132,7 @@ test('buildBackupManifest records included and excluded backup parts', () => {
   assert.deepEqual(manifest.included.secrets, ['.secret', '.vapid.json']);
   assert.equal(manifest.included.manifest, 'backup-manifest.json');
   assert.deepEqual(manifest.uploads, { files: 3, bytes: 42 });
+  assert.ok(manifest.notes.some(note=>note.includes('GPT-Live') && note.includes('.secret')));
   assert.ok(manifest.excluded.includes('.env'));
   assert.ok(manifest.excluded.includes('node_modules/'));
   assert.ok(manifest.excluded.includes('.git/'));

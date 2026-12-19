@@ -36,7 +36,13 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     const pool = (await bob.request('/api/billiards/solo', {method:'POST',
       json:{chatId:poolNotes.id,bot:'max',rules:'classic',theme:'emerald',level:'pro'}})).data;
     await bob.request('/api/billiards/profile',{method:'POST',json:{action:'prefs',prefs:{music:false,swipeSensitivity:65}}});
+    const liveBot=(await admin.request('/api/admin/openai-voice-bots',{method:'POST',json:{
+      name:'Backup voice',color:'#8844ac',enabled:true,chats:[scenario.groupChat.id],
+      config:{extraTools:[{type:'mcp',server_label:'docs',server_url:'https://example.com/mcp'}]},tokens:{docs:'fixture'}
+    }})).data;
     const liveDb = new Database(path.join(sandbox.appDir, 'bananza.db'));
+    liveDb.prepare("INSERT INTO ai_voice_sessions(id,bot_id,user_id,chat_id,started,ended,state) VALUES('backup-test',?,?,?,1,2,'complete')").run(liveBot.id,bob.user.id,scenario.groupChat.id);
+    liveDb.prepare("INSERT INTO ai_voice_transcripts VALUES('backup-test',1,'user',0,50,'Test')").run();
     const profile=JSON.parse(liveDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data);
     profile.lessons=Array.from({length:36},(_,i)=>i);
     profile.stars=Object.fromEntries(profile.lessons.map(i=>[i,i%3+1]));
@@ -285,8 +291,13 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
         FROM ai_bot_initiative_rules WHERE id=?
       `).get(initiativeRuleId);
       const telegramImageJob = restoredDb.prepare('SELECT * FROM telegram_image_generation_jobs WHERE update_id=?').get(telegramImageUpdateId);
+      assert.equal(restoredDb.prepare("SELECT fragment FROM ai_voice_transcripts WHERE session_id='backup-test'").pluck().get(),'Test');
+      const restoredLive = restoredDb.prepare('SELECT * FROM ai_voice_bot_settings WHERE bot_id=?').get(liveBot.id);
+      assert.equal(JSON.parse(restoredLive.config).model,'gpt-live-1.1');
+      assert.equal(restoredDb.prepare('SELECT chat_id FROM ai_voice_chats WHERE bot_id=?').get(liveBot.id).chat_id,scenario.groupChat.id);
       const telegramSettings = readTelegramBot(restoredDb, telegramBotId);
       const restoredSecret = fs.readFileSync(path.join(sandbox.appDir, '.secret'), 'utf8').trim();
+      assert.ok(JSON.parse(require('../../voice/crypto').decryptText(restoredLive.credentials,restoredSecret)).docs.token==='fixture');
       assert.ok(fileRow);
       assert.equal(fs.existsSync(path.join(sandbox.appDir, 'uploads', fileRow.stored_name)), true);
       assert.ok(documentAssetRow);

@@ -68,6 +68,17 @@ globalThis.fetch = async function mockedFetch(input, init = {}) {
   }
 
   if (url.hostname === 'api.openai.com') {
+    if (url.pathname === '/v1/containers/cntr_mock/files/cfile_mock/content') {
+      if (init.method !== 'GET' || init.body !== undefined) return jsonResponse({}, 400);
+      return textResponse('mock contents');
+    }
+    if(url.pathname==='/v1/live/sessions'){
+      const {session,transport}=JSON.parse(init.body);
+      if(!session.delegation.responses || session.store || session.client.data_channel.allowed_client_events.length) return jsonResponse({},400);
+      if (transport.sdp==='v=0-context' && (!JSON.stringify(session.input).includes('read me')||JSON.stringify(session.input).includes('not visible'))) return jsonResponse({},400);
+      return jsonResponse({session:{id:'mock-live'},transport:{sdp:'mock-answer'}});
+    }
+    if(url.pathname==='/v1/responses'&&init.body.includes('"live_prompts"'))return jsonResponse({output:[{content:[{type:'output_text',text:JSON.stringify({voicePrompt:'Voice',instructions:'Tasks'})}]}]});
     if (url.pathname.endsWith('/audio/transcriptions')) {
       await testDelay(process.env.BANANZA_TEST_OPENAI_TRANSCRIPTION_DELAY_MS);
       return jsonResponse({ text: 'Mock OpenAI transcript' });
@@ -233,6 +244,7 @@ https.get = function mockedHttpsGet(url, options, callback) {
 };
 
 Module._load = function patchedLoad(request, parent, isMain) {
+  if (request==='ws' && /[\\/]live[\\/]provider\.js$/.test(parent?.filename)) return require('./liveMock');
   if (request === 'web-push') {
     return {
       generateVAPIDKeys() {

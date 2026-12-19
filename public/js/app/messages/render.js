@@ -972,8 +972,11 @@
           html += callCardRenderer.renderCallArtifactBatchCard(msg);
         }
     
+        if (msg.ai_notice_type === 'live_voice' && !msg.is_deleted) {
+          html += `<details class="lv-card" data-live-mid="${Number(msg.id)}"><summary><strong>${esc(t('lv_card'))}</strong><span>${esc(msg.text || '')}</span></summary><div class="lv-body"></div></details>`;
+        }
         // Text
-        if (msg.text && !isCallMessage && !isCallTranscriptMessage && !isCallArtifactMessage) {
+        if (msg.ai_notice_type !== 'live_voice' && msg.text && !isCallMessage && !isCallTranscriptMessage && !isCallArtifactMessage) {
           const hasBlockFormatting = Boolean(markdown.render?.(msg.text).hasBlockFormatting);
           const textClasses = (isPulsePollMessage ? 'msg-text poll-question-block' : 'msg-text')
             + (hasBlockFormatting ? ' markdown-content' : '');

@@ -406,6 +406,7 @@ function normalizeBotKind(value, provider = 'openai', fallback = 'text') {
   if (provider === 'local-image') return 'image';
   const kind = String(value || fallback).trim().toLowerCase();
   if (kind === 'convert') return 'convert';
+  if (provider === 'openai' && kind === 'voice') return 'voice';
   if ((provider === 'openai' || provider === 'grok') && kind === 'chatshot') return 'chatshot';
   if ((provider === 'openai' || provider === 'grok') && kind === 'universal') return 'universal';
   if ((provider === 'openai' || provider === 'grok') && kind === 'image') return 'image';
@@ -427,7 +428,7 @@ function userFacingBotModel(bot) {
 }
 
 function isChatSelectableBotKind(bot) {
-  return !isContextTransformBot(bot) && !isChatShotBot(bot);
+  return bot?.kind !== 'voice' && !isContextTransformBot(bot) && !isChatShotBot(bot);
 }
 
 function serializeContextConvertBot(bot) {
@@ -746,6 +747,7 @@ function createAiBotFeature({
   messageActions,
   canChat = null,
   onBotMembershipChanged,
+  liveServices,
   getDocumentPlainText = null,
 }) {
   const botByIdStmt = db.prepare(`
@@ -943,7 +945,7 @@ function createAiBotFeature({
     JOIN users u ON u.id=cm.user_id
     JOIN ai_bots b ON b.user_id=u.id
     WHERE cm.chat_id=? AND COALESCE(u.is_ai_bot,0)=1
-      AND COALESCE(b.kind,'text')!='chatshot'
+      AND COALESCE(b.kind,'text') NOT IN ('chatshot','voice')
     ORDER BY b.id ASC
     LIMIT 1
   `);
@@ -966,7 +968,7 @@ function createAiBotFeature({
     WHERE u.id=?
       AND b.user_id IS NOT NULL
       AND b.enabled=1
-      AND COALESCE(b.kind,'text') NOT IN ('convert','chatshot')
+      AND COALESCE(b.kind,'text') NOT IN ('convert','chatshot','voice')
     LIMIT 1
   `);
   const selectableBotDirectoryStmt = db.prepare(`
@@ -982,7 +984,7 @@ function createAiBotFeature({
     JOIN users u ON u.id=b.user_id
     WHERE b.user_id IS NOT NULL
       AND b.enabled=1
-      AND COALESCE(b.kind,'text') NOT IN ('convert','chatshot')
+      AND COALESCE(b.kind,'text') NOT IN ('convert','chatshot','voice')
     ORDER BY COALESCE(b.visible_to_users,0) DESC, u.display_name COLLATE NOCASE ASC, b.id ASC
   `);
   const activeDirectoryBotsForChatStmt = db.prepare(`
@@ -1001,7 +1003,7 @@ function createAiBotFeature({
       AND cb.enabled=1
       AND b.enabled=1
       AND b.user_id IS NOT NULL
-      AND COALESCE(b.kind,'text') NOT IN ('convert','chatshot')
+      AND COALESCE(b.kind,'text') NOT IN ('convert','chatshot','voice')
     ORDER BY u.display_name COLLATE NOCASE ASC, b.id ASC
   `);
   const insertBotAddAuditStmt = db.prepare(`
@@ -1050,7 +1052,7 @@ function createAiBotFeature({
     FROM ai_chat_bots cb
     JOIN ai_bots b ON b.id=cb.bot_id
     WHERE cb.chat_id=? AND cb.enabled=1 AND b.enabled=1
-      AND COALESCE(b.kind,'text')!='chatshot'
+      AND COALESCE(b.kind,'text') NOT IN ('chatshot','voice')
     ORDER BY b.id ASC
   `);
   const activeContextConvertBotsStmt = db.prepare(`
@@ -11378,6 +11380,14 @@ function createAiBotFeature({
     }
     const bot = sanitizeBot(createBotTx(input));
     res.json({ bot, warnings, state: serializeGrokUniversalAdminState() });
+  });
+
+  if (liveServices) require('./live')({
+    app, db, auth, adminOnly, secret, avatarUpload, upLimiter, uploadsDir, getApiKey, getGlobalSettings,
+    createBackingUser, removeAvatarFile, notifyUserUpdated, messageActions, canChat,
+    generateChatShotImageForContext, publishBotTextMessage, hydrateMessageById,
+    publish: message => finalizePublishedBotMessage(message, { enqueueMemoryMessage: false }),
+    ...liveServices,
   });
 
   return {

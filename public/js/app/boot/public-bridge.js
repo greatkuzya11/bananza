@@ -35,6 +35,12 @@
         ? appRuntime.createBridge(appContext)
         : (window.BananzaAppBridge = window.BananzaAppBridge || {});
       if (appContext) appContext.bridge = appBridge;
+      const refreshChatTimeline = (returning = true) => {
+        renderChatList(chatSearch?.value || '');
+        if (returning && !window.BananzaBilliards?.covers(currentChatId) && !window.BananzaLiveVoice?.covers(currentChatId)) {
+          markCurrentChatReadIfAtBottom(false);
+        }
+      };
       Object.assign(appBridge, {
         api: (url, opts) => api(url, opts),
         animateSendButton: () => animateSendButton(),
@@ -63,10 +69,8 @@
         tx: (text, params) => tx(text, params),
         onLanguageChange: (listener) => i18n?.onChange?.(listener) || (() => {}),
         applyLocalizedDom: (root) => i18n?.applyStaticDom?.(root || document),
-        refreshPoolChat: (returning = true) => {
-          renderChatList(chatSearch?.value || '');
-          if (returning && !window.BananzaBilliards?.covers(currentChatId)) markCurrentChatReadIfAtBottom(false);
-        },
+        refreshChatTimeline,
+        refreshPoolChat: refreshChatTimeline,
         refreshCallIndicators: () => {
           if (chatList) renderChatList(chatSearch?.value || '');
         },

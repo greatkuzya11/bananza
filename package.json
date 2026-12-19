@@ -25,6 +25,7 @@
     "express": "^4.21.0",
     "express-rate-limit": "^7.4.0",
     "fast-xml-parser": "^5.8.0",
+    "gpt-tokenizer": "^3.4.0",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "livekit-client": "^2.18.9",
