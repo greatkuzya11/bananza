@@ -300,9 +300,27 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   await expect(voice).toHaveCount(0);
   await expect(page.locator('.lv-card summary')).toBeVisible();
   await page.screenshot({ path: info.outputPath('card.png'), scale: 'css' });
+  const row = page.locator('.msg-row:has(.lv-card)');
+  await page.evaluate(() => {
+    window.copiedTranscripts = [];
+    navigator.clipboard.writeText = async (text) => { window.copiedTranscripts.push(text); };
+  });
+  const copy = page.locator('.msg-actions.actions-floating-open .msg-copy-btn');
+  await row.locator('.msg-time').click();
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => window.copiedTranscripts[0])).toMatch(
+    /00:00\nHello world[\s\S]*00:00\nHi[\s\S]*00:03\nDone[\s\S]*https:\/\/example\.com\/doc/
+  );
+  await expect(page.locator('.lv-card')).toHaveJSProperty('open', false);
   await page.locator('.lv-card summary').click();
   await expect(page.locator('.lv-card')).toContainText('Hello world');
   await expect(page.locator('.lv-card')).toHaveCount(1);
+  await expect(page.locator('.lv-card button')).toHaveCount(0);
+  if (!(await copy.isVisible())) await row.locator('.msg-time').click();
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => window.copiedTranscripts[1])).toBe(
+    await page.evaluate(() => window.copiedTranscripts[0])
+  );
   expect(await page.evaluate(() => window.mockTrack.readyState)).toBe('ended');
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = () => new Promise(() => {});

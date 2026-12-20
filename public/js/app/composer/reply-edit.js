@@ -174,11 +174,14 @@
 
     async function copyMessageFromRow(row) {
       if (!row) return;
-      const selectedText = getSelectedMessageFragment(row);
-      const copyText = selectedText || getMessageCopyText(row);
-      if (!copyText) return;
+      const card = row.querySelector('details.lv-card');
+      const selectedText = card ? '' : getSelectedMessageFragment(row);
       (actions.hideFloatingMessageActions || noop)();
-      const copied = await (actions.copyTextToClipboard || (() => false))(copyText);
+      const copyText = card
+        ? await win.BananzaLiveVoice?.getTranscriptText(card).catch(() => '')
+        : selectedText || getMessageCopyText(row);
+      if (!card && !copyText) return;
+      const copied = copyText && await actions.copyTextToClipboard?.(copyText);
       (actions.showCenterToast || noop)(copied
         ? (selectedText ? '\u0424\u0440\u0430\u0433\u043c\u0435\u043d\u0442 \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d' : '\u0421\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435 \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u043e')
         : '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c');

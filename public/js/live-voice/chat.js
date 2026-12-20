@@ -26,14 +26,39 @@
   const clock = (seconds) =>
     String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   Object.assign(live, { node, button, t, api, err });
-  function addTurn(parent, who, bot, text, time) {
+  function addTurn(parent, who, bot, text) {
     const p = node('div', 'lv-turn ' + (bot ? '' : 'lv-own'));
     const content = node('div', '', text);
     content.setAttribute('data-i18n-skip', '');
-    p.append(node('b', '', who + (time ? '  ·  ' + time : '')), content);
+    p.append(node('b', '', who), content);
     parent.append(p);
     return content;
   }
+  const transcripts = new WeakMap();
+  function loadTranscript(card) {
+    if (!transcripts.has(card)) {
+      const request = api('/api/messages/' + Number(card.dataset.liveMid) + '/voice-transcript')
+        .then((data) => ({
+          state: data.state,
+          turns: data.turns.map((row) => {
+            const bot = row.speaker === 'bot';
+            const label = (bot ? data.bot : data.caller) + '  ·  ' + clock(Math.floor(row.start / 1000));
+            return { label, bot, text: row.text };
+          }),
+          sources: data.sources.filter((url) => /^https?:\/\//i.test(url)),
+        }))
+        .catch((error) => {
+          transcripts.delete(card);
+          throw error;
+        });
+      transcripts.set(card, request);
+    }
+    return transcripts.get(card);
+  }
+  live.getTranscriptText = async (card) => {
+    const { turns, sources } = await loadTranscript(card);
+    return [...turns.map(({ label, text }) => label + '\n' + text), ...sources].join('\n\n');
+  };
   document.addEventListener(
     'toggle',
     async (e) => {
@@ -42,39 +67,20 @@
       const body = card.querySelector('.lv-body');
       body.textContent = t('loading');
       try {
-        const data = await api('/api/messages/' + Number(card.dataset.liveMid) + '/voice-transcript');
+        const data = await loadTranscript(card);
         card.dataset.loaded = 1;
         body.replaceChildren();
         const list = node('div', 'lv-turns');
         if (data.state !== 'complete') body.append(node('small', '', t('interrupted')));
-        for (const row of data.turns)
-          addTurn(
-            list,
-            row.speaker === 'bot' ? data.bot : data.caller,
-            row.speaker === 'bot',
-            row.text,
-            clock(Math.floor(row.start / 1000))
-          );
-        for (const url of data.sources)
-          if (/^https?:\/\//i.test(url)) {
-            const a = node('a', '', url);
-            a.href = url;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            list.append(a);
-          }
-        body.append(
-          list,
-          button('copy', async (e) => {
-            const target = e.currentTarget;
-            try {
-              await navigator.clipboard.writeText(list.innerText);
-              target.textContent = t('copied');
-            } catch {
-              target.textContent = t('error');
-            }
-          })
-        );
+        for (const row of data.turns) addTurn(list, row.label, row.bot, row.text);
+        for (const url of data.sources) {
+          const a = node('a', '', url);
+          a.href = url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          list.append(a);
+        }
+        body.append(list);
       } catch (e) {
         body.textContent = err(e);
       }

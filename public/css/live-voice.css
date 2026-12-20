@@ -64,8 +64,7 @@
   padding: 11px 15px;
   min-height: 42px;
 }
-.lv button:hover,
-.lv-card button:hover {
+.lv button:hover {
   border-color: var(--accent);
 }
 .lv button:disabled {
@@ -769,9 +768,6 @@ button.lv-mini.btn-primary.lv-moved {
 }
 .lv-card .lv-turns {
   max-height: 42vh;
-}
-.lv-card .lv-btn {
-  margin: 8px;
 }
 @media (max-width: 700px) {
   .lv h2 {
