@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { v4: uuidv4 } = require('uuid');
 
 const { createTelegramClient, TelegramApiError } = require('./client');
@@ -74,21 +75,6 @@ function safeErrorMessage(error, fallback = 'Telegram transcription failed') {
     .replace(/https:\/\/api\.telegram\.org\/(?:file\/)?bot[^\s/]+/gi, 'Telegram API')
     .slice(0, 1000);
   return message || fallback;
-}
-
-function delay(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-      return;
-    }
-    const timer = setTimeout(resolve, Math.max(0, ms));
-    timer.unref?.();
-    signal?.addEventListener('abort', () => {
-      clearTimeout(timer);
-      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-    }, { once: true });
-  });
 }
 
 function createTelegramTranscriptionFeature({
@@ -679,7 +665,7 @@ function createTelegramTranscriptionFeature({
           || Number(error?.status || 0) >= 500
           || (!error?.status && error instanceof TelegramApiError);
         if (!transient || attempt === attempts - 1) throw error;
-        await delay(retryAfter > 0 ? retryAfter * 1000 : 500 * (2 ** attempt));
+        await delay(retryAfter > 0 ? retryAfter * 1000 : 500 * (2 ** attempt), undefined, { ref: false });
       }
     }
     throw lastError;
@@ -1410,17 +1396,21 @@ function createTelegramTranscriptionFeature({
     });
   }
 
-  async function runPollLoop(botId, generation, controller) {
+  async function runPollLoop(botId, generation) {
     const runtime = runtimeFor(botId);
     let retryMs = 1000;
-    while (!stopped && generation === pollGenerations.get(botId) && !controller.signal.aborted) {
+    while (!stopped && generation === pollGenerations.get(botId)) {
       const settings = readBot(db, botId);
       const token = currentToken(botId);
       if (!settings || (!settings.transcription_enabled && !settings.image_generation_enabled && !settings.universal_enabled) || !token) break;
       const client = createClient(token);
+      // Keep fetch's abort listeners scoped to one poll and its retry delay.
+      const controller = new AbortController();
+      pollControllers.set(botId, controller);
       try {
         const offset = Number(stateStmt.get(botId)?.next_update_id || 0);
         const updates = await client.getUpdates({ offset, timeout: 25, signal: controller.signal });
+        if (controller.signal.aborted) break;
         rememberPoll(botId, '');
         runtime.state = 'polling';
         runtime.retry_in_ms = 0;
@@ -1445,8 +1435,10 @@ function createTelegramTranscriptionFeature({
         const waitMs = retryAfter > 0 ? retryAfter * 1000 : retryMs;
         runtime.state = 'backoff';
         runtime.retry_in_ms = waitMs;
-        try { await delay(waitMs, controller.signal); } catch { break; }
+        try { await delay(waitMs, undefined, { signal: controller.signal, ref: false }); } catch { break; }
         retryMs = Math.min(30000, Math.max(1000, retryMs * 2));
+      } finally {
+        if (pollControllers.get(botId) === controller) pollControllers.delete(botId);
       }
     }
     if (generation === pollGenerations.get(botId)) {
@@ -1485,13 +1477,11 @@ function createTelegramTranscriptionFeature({
         return;
       }
     }
-    const controller = new AbortController();
-    pollControllers.set(id, controller);
     const generation = Number(pollGenerations.get(id) || 0) + 1;
     pollGenerations.set(id, generation);
     runtime.running = true;
     runtime.state = 'polling';
-    runPollLoop(id, generation, controller).catch((error) => {
+    runPollLoop(id, generation).catch((error) => {
       runtime.running = false;
       runtime.state = 'error';
       runtime.last_error = safeErrorMessage(error);

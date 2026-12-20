@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { getEventListeners } = require('node:events');
+const { setTimeout: sleep } = require('node:timers/promises');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -53,6 +55,63 @@ function setSettings(db, incoming, secret) {
     transcription_enabled: incoming.enabled ?? incoming.transcription_enabled ?? false,
   }, secret);
 }
+
+async function startTestPoller(t, getUpdates) {
+  const db = createDb();
+  const bot = setSettings(db, { enabled: true, bot_token: '123456:test' }, 'secret');
+  const feature = createTelegramTranscriptionFeature({
+    app: fakeApp(), db, secret: 'secret',
+    fetchImpl: async (url, { signal }) => {
+      if (url.endsWith('/getWebhookInfo')) return Response.json({ ok: true, result: {} });
+      return getUpdates(signal);
+    },
+  });
+  t.after(() => {
+    feature.stop();
+    db.close();
+  });
+  await feature.start(bot.id);
+  return { feature, bot };
+}
+
+test('Telegram polling isolates repeated requests and releases expired retry timers', { timeout: 5000 }, async (t) => {
+  const signals = [];
+  const { feature } = await startTestPoller(t, (signal) => {
+    signals.push(signal);
+    if (signals.length <= 2) {
+      return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 0.001 } });
+    }
+    if (signals.length <= 202) return Response.json({ ok: true, result: [] });
+    return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  while (signals.length < 203) await sleep(5, undefined, { signal: t.signal });
+  assert.equal(new Set(signals).size, signals.length);
+  for (const signal of signals.slice(0, -1)) {
+    assert.equal(getEventListeners(signal, 'abort').length, 0);
+  }
+  const active = signals.at(-1);
+  assert.equal(active.aborted, false);
+  feature.stop();
+  assert.equal(active.aborted, true);
+  assert.equal(getEventListeners(active, 'abort').length, 0);
+});
+
+test('Telegram stop cancels the pending retry after a failed poll', { timeout: 5000 }, async (t) => {
+  let pending;
+  const { feature, bot } = await startTestPoller(t, (signal) => {
+    pending = signal;
+    return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 60 } });
+  });
+  while (feature.getRuntimeState(bot.id).state !== 'backoff') await sleep(5, undefined, { signal: t.signal });
+  assert.equal(getEventListeners(pending, 'abort').length, 1);
+  feature.stop();
+  await sleep(0);
+  assert.equal(pending.aborted, true);
+  assert.equal(getEventListeners(pending, 'abort').length, 0);
+  assert.equal(feature.getRuntimeState(bot.id).state, 'stopped');
+});
 
 test('Telegram groups automatically queue only authorized audio when the option is enabled', async (t) => {
   const db = createDb();
