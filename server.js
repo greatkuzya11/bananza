@@ -57,6 +57,7 @@ const { createHiddenMessagesService } = require('./hiddenMessages');
 const hiddenMessages = createHiddenMessagesService(db);
 const { createSoundSettingsFeature } = require('./soundSettings');
 const { createAiBotFeature } = require('./ai');
+const { createLiveCardHydrator } = require('./ai/live/card');
 const { createAiInitiativeFeature } = require('./ai/initiative');
 const { createChatFoldersFeature } = require('./chatFolders');
 const { createCallFeature } = require('./calls');
@@ -698,6 +699,8 @@ aiBotFeature = createAiBotFeature({
   getDocumentPlainText: (chatId) => documentsFeature?.getDocumentPlainText?.(chatId) || '',
 });
 
+const attachLiveCards = createLiveCardHydrator(db);
+
 createTelegramTranscriptionFeature({
   app,
   db,
@@ -1297,6 +1300,7 @@ function hydrateMessageById(messageId, viewerUserId = null) {
   ).get(row.chat_id, row.user_id);
   const minRead = readInfo && readInfo.min_read != null ? readInfo.min_read : row.id;
   row.is_read = row.id <= minRead;
+  attachLiveCards([row]);
   const withVoice = voiceFeature.attachVoiceMetadata([row])[0];
   const withPoll = pollFeature.attachPollMetadata([withVoice], viewerUserId, { ensureClosed: false, broadcastOnClose: false })[0];
   const withCall = callFeature?.attachCallMetadata?.([withPoll])?.[0] || withPoll;
@@ -3408,6 +3412,7 @@ app.get('/api/chats/:chatId/messages', auth, (req, res) => {
   ).get(chatId, req.user.id);
   const minRead = readInfo && readInfo.min_read != null ? readInfo.min_read : Number.MAX_SAFE_INTEGER;
 
+  attachLiveCards(msgs);
   const decoratedMessages = pollFeature.attachPollMetadata(
     voiceFeature.attachVoiceMetadata(
       msgs.map(m => attachMessageMentions({ ...m, previews: previews.get(m.id) || [], reactions: reactions.get(m.id) || [], is_read: m.id <= minRead }))

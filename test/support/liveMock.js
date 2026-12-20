@@ -34,13 +34,24 @@ module.exports = class LiveSocket extends EventEmitter {
         type: 'response.event',
         delegation_id: 'job',
         event: {
+          type: 'response.output_text.annotation.added',
+          annotation: { type: 'url_citation', url: 'https://example.com/doc', title: 'Product details' },
+        },
+      });
+      this.event({
+        type: 'response.event',
+        delegation_id: 'job',
+        event: {
           type: 'response.output_item.done',
           item: {
             type: 'message',
             content: [
               {
+                type: 'output_text',
+                text: 'Not for display\n📌 Price 125 €\n📌 Price 125 €',
                 annotations: [
                   { type: 'url_citation', url: 'https://example.com/doc' },
+                  { type: 'url_citation', url: 'javascript:alert(1)' },
                   {
                     type: 'container_file_citation',
                     container_id: 'cntr_mock',
@@ -77,8 +88,24 @@ module.exports = class LiveSocket extends EventEmitter {
   send(raw) {
     const e = JSON.parse(raw);
     if (e.type === 'response.item.create') this.item = e.item;
-    if (e.type === 'response.create' && this.item?.call_id === 'abc')
+    if (e.type === 'response.create' && this.item?.call_id === 'abc') {
+      this.event({
+        type: 'response.event',
+        delegation_id: 'followup',
+        event: {
+          type: 'response.output_item.done',
+          item: {
+            type: 'message',
+            role: 'assistant',
+            content: [{
+              type: 'output_text',
+              text: '📌 [Store](https://example.com/store)\n📌 https://example.com/doc',
+            }],
+          },
+        },
+      });
       this.event({ type: 'session.output_transcript.delta', start_ms: 3700, end_ms: 4300, delta: 'Done' });
+    }
     if (e.type === 'session.close')
       setImmediate(() => this.event({ type: 'session.closed', usage: { seconds: 9 } }));
   }

@@ -23,6 +23,39 @@ function usage(s, u) {
   for (const key of ['input_tokens', 'output_tokens'])
     s.usage[key] = (s.usage[key] || 0) + (Number(u[key]) || 0);
 }
+// Only citations and explicitly marked, caller-facing lines go to the call UI.
+// Keep this list append-only so the status poll can request just the new entries.
+function highlightLink(s, url, title) {
+  if (typeof url !== 'string' || url.length > 4096 || !/^https?:\/\/[^\s]+$/i.test(url)) return;
+  if (!URL.canParse(url) || s.highlights.some(row => row.url === url)) return;
+  const parsed = new URL(url);
+  if (parsed.username || parsed.password || s.highlights.filter(row => row.url).length >= 30) return;
+  s.highlights.push({ url, title: typeof title === 'string' ? title.trim().slice(0, 180) : '' });
+}
+function collectHighlights(s, item) {
+  if (item?.type !== 'message' || (item.role && item.role !== 'assistant')) return;
+  for (const part of item.content || []) {
+    for (const a of part.annotations || []) {
+      if (a.type === 'url_citation') highlightLink(s, a.url, a.title);
+    }
+    if (part.type !== 'output_text' || typeof part.text !== 'string') continue;
+    for (const line of part.text.split('\n')) {
+      const marked = line.trim();
+      if (!marked.startsWith('📌')) continue;
+      const text = marked.slice('📌'.length).trim();
+      const link = text.match(/^\[([^\]]+)\]\((https?:\/\/\S+)\)$/i);
+      if (link) highlightLink(s, link[2], link[1]);
+      else if (/^https?:\/\//i.test(text)) highlightLink(s, text);
+      else if (
+        text && text.length <= 350 &&
+        !s.highlights.some(row => row.text === text) &&
+        s.highlights.filter(row => row.text).length < 30
+      ) {
+        s.highlights.push({ text });
+      }
+    }
+  }
+}
 function createTools(services, store) {
   const { db, messageActions, canChat, hiddenMessages } = services;
   function actorFor(s) {
@@ -221,11 +254,15 @@ function createTools(services, store) {
     const key = envelope.delegation_id || event.response_id || event.response?.id;
     const group = s.groups.get(key) || [];
     if (event.type === 'response.created') s.busy.add(key);
+    if (event.type === 'response.output_text.annotation.added' && event.annotation?.type === 'url_citation') {
+      highlightLink(s, event.annotation.url, event.annotation.title);
+    }
     if (event.type === 'response.output_item.added' && event.item?.type !== 'message') {
       s.activity = event.item?.type === 'web_search_call' ? 'searching' : 'toolBusy';
     }
     if (event.type === 'response.output_item.done') {
       const item = event.item;
+      collectHighlights(s, item);
       if (['function_call', 'mcp_approval_request', 'custom_tool_call'].includes(item.type) && !s.closing) {
         group.push(call(s, item, key));
         s.groups.set(key, group);

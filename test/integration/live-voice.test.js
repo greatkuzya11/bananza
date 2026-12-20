@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSandbox } = require('../support/runtimeSandbox');
-const { createSession } = require('../support/api');
+const { createSession, waitForSocketMessage } = require('../support/api');
 const { createBasicChatScenario, waitFor } = require('../support/scenario');
 const { validate, buildSession } = require('../../ai/live/config');
 const base = '/api/admin/openai-voice-bots';
@@ -109,19 +109,41 @@ test('one private Live session with public transcript, approvals and no duplicat
     const url = '/api/voice-sessions/' + session.id;
     await post(bob, chat + '/voice-sessions', offer, 409);
     await carol.request(url, { expectedStatus: 403 });
-    const approvals = (await bob.request(url)).data.approvals;
+    const { approvals, highlights } = (await bob.request(url)).data;
+    assert.deepEqual(highlights, [
+      { url: 'https://example.com/doc', title: 'Product details' },
+      { text: 'Price 125 €' },
+    ]);
+    assert.deepEqual((await bob.request(url + '?after=1')).data.highlights, highlights.slice(1));
+    assert.deepEqual((await bob.request(url + '?after=2')).data.highlights, []);
     assert.equal(approvals.length, 1);
     const answer = { id: approvals[0].id, approved: true };
     await post(carol, url + '/approvals', answer, 403);
     await post(bob, url + '/approvals', answer);
     await post(bob, url + '/approvals', answer, 409);
-    const result = await post(bob, url + '/close', {});
+    await waitFor(async () => {
+      assert.deepEqual((await bob.request(url + '?after=2')).data.highlights, [
+        { url: 'https://example.com/store', title: 'Store' },
+      ]);
+    });
+    const socket = await carol.openWebSocket();
+    const [event, result] = await Promise.all([
+      waitForSocketMessage(socket, e => e.type === 'message' && e.message?.ai_notice_type === 'live_voice'),
+      post(bob, url + '/close', {}),
+    ]).finally(() => socket.close());
     assert.equal(result.state, 'complete');
     await post(bob, url + '/close', {});
     const rows = (await carol.request(chat + '/messages')).data.messages;
     assert.equal(rows.filter((x) => x.ai_notice_type === 'live_voice').length, 1);
+    const meta = rows.find(x => x.id === result.messageId).live_voice_meta;
+    assert.deepEqual(Object.keys(meta).sort(), ['caller', 'duration', 'waveform']);
+    assert.equal(meta.caller, bob.user.display_name);
+    assert.equal(meta.waveform.length, 48);
+    assert.deepEqual(event.message.live_voice_meta, meta);
+    assert.ok(rows.every(x => x.ai_notice_type === 'live_voice' || !x.live_voice_meta));
     assert.equal(rows.filter((x) => x.text === 'Approved message').length, 1);
     const transcript = (await carol.request('/api/messages/' + result.messageId + '/voice-transcript')).data;
+    assert.equal(meta.duration, transcript.duration);
     assert.deepEqual(
       transcript.turns.map((r) => r.text),
       ['Hello world', 'Hi', 'Done']
@@ -142,9 +164,12 @@ test('one private Live session with public transcript, approvals and no duplicat
     const retry = await post(carol, chat + '/voice-sessions', { ...offer, sdp: 'v=0-repeat' });
     await post(carol, '/api/voice-sessions/' + retry.id + '/close', {});
     const beforeDisable = (await carol.request(chat + '/messages')).data.messages;
+    assert.deepEqual(beforeDisable.find(m => m.id === result.messageId).live_voice_meta, meta);
+    assert.equal(beforeDisable.filter(m => m.live_voice_meta?.waveform.length === 48).length, 2);
     await post(bob, chat + '/messages/hide', {
       messageIds: beforeDisable.filter(m => m.ai_notice_type === 'live_voice').map(m => m.id),
     });
+    assert.ok(!(await bob.request(chat + '/messages')).data.messages.some(m => m.live_voice_meta));
     const interrupted = await post(bob, chat + '/voice-sessions', { ...offer, sdp: 'v=0-hidden' });
     const disabled = await admin.request(bots + '/' + bot.id, {
       method: 'PUT', json: { ...bot, voice: { enabled: false } },
@@ -179,6 +204,7 @@ test('one private Live session with public transcript, approvals and no duplicat
     assert.deepEqual((await carol.request(chat + '/voice-bots')).data, []);
     assert.ok((await carol.request('/api/messages/' + result.messageId + '/voice-transcript')).data.turns.length);
     await admin.request('/api/messages/' + result.messageId, { method: 'DELETE' });
+    assert.ok(!(await carol.request(chat + '/messages')).data.messages.find(m => m.id === result.messageId)?.live_voice_meta);
     await carol.request('/api/messages/' + result.messageId + '/voice-transcript', { expectedStatus: 404 });
   } finally {
     await sandbox.stop();

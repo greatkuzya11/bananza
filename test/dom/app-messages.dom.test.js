@@ -345,6 +345,35 @@ test('message renderer mixes chat system events into an empty timeline and dedup
   dom.window.close();
 });
 
+test('live voice cards keep cached labels readable and use a neutral line without timestamps', (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  loadAppRuntimeScripts(dom);
+  const { window } = dom;
+  const renderer = window.BananzaApp.messages.render.createMessageRenderer({
+    document: window.document,
+    state: { getCurrentUser: () => ({ id: 1 }), getCurrentChatId: () => 1 },
+    messageState: window.BananzaApp.messages.state.createMessageState(),
+    pollRenderer: { normalizePoll: () => null, bindPollControls() {}, hydratePulseInlineVoters() {} },
+    callCardRenderer: { bindCallMessageControls() {}, bindCallTranscriptMessageControls() {}, bindCallArtifactMessageControls() {} },
+  });
+  const msg = {
+    id: 10, chat_id: 1, user_id: 2, display_name: 'Luna', ai_notice_type: 'live_voice',
+    text: '🎙 Alice · Luna · 1:15', created_at: '2026-05-31T10:00:00Z',
+  };
+  const cached = renderer.createMessageEl(msg).querySelector('details.lv-card');
+  assert.equal(cached.querySelector('.lv-card-duration').textContent, '1:15');
+  assert.equal(cached.querySelector('.lv-card-caller').textContent, 'Alice');
+  assert.ok(cached.querySelector('.lv-wave-empty'));
+  const card = renderer.createMessageEl({
+    ...msg, live_voice_meta: { caller: 'Alice · <b>Admin</b>', duration: 63, waveform: [] },
+  }).querySelector('details.lv-card');
+  assert.equal(card.querySelector('.lv-card-duration').textContent, '1:03');
+  assert.equal(card.querySelector('.lv-card-caller').textContent, 'Alice · <b>Admin</b>');
+  assert.ok(card.querySelector('.lv-wave-empty'));
+  assert.equal(renderer.createMessageEl({ ...msg, is_deleted: 1 }).querySelector('.lv-card'), null);
+});
+
 test('background window reconciliation retains unchanged media and renders changed or removed messages', () => {
   const dom = createAppDom();
   try {

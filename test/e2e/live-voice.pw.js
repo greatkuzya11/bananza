@@ -180,6 +180,24 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   await expect(page.locator('.lv-approval')).toContainText('Approved message');
   await page.locator('.lv-approval button').last().click();
   await expect(page.locator('.lv-approval')).toBeEmpty();
+  const highlights = voice.locator('.lv-highlights');
+  const source = highlights.locator('a[href="https://example.com/doc"]');
+  await expect(source).toBeVisible();
+  await expect(source).toHaveAttribute('href', 'https://example.com/doc');
+  await expect(source).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(source).toHaveAttribute('target', '_blank');
+  await expect(source).toContainText('Product details');
+  await expect(highlights).toContainText('Price 125 €');
+  await expect(highlights).not.toContainText('Not for display');
+  await expect(highlights.locator('a[href="https://example.com/store"]')).toBeVisible();
+  const captionButton = voice.locator('footer [aria-pressed]');
+  await captionButton.click();
+  await expect(voice.locator('section.lv-turns')).toBeHidden();
+  await expect(source).toBeVisible();
+  await highlights.locator('button').click();
+  await expect(source).toBeHidden();
+  await highlights.locator('button').click();
+  await captionButton.click();
   await page.evaluate(() => {
     for (let i = 1; i <= 20; i++) {
       window.mockCaptions.send(
@@ -286,6 +304,8 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   expect(moved.x).toBeCloseTo(before.x - 40, 0);
   await page.locator('.lv-mini').click();
   await expect(voice).toBeVisible();
+  await expect(source).toHaveCount(1);
+  await expect(source).toBeVisible();
   if (info.project.name.includes('mobile')) {
     await page.locator('#backBtn').click();
     await expect(page.locator('body > .lv-mini')).toBeVisible();
@@ -296,9 +316,23 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   await page.locator('.lv-mini').click();
   await expect(page.locator('#chatTitle')).toContainText(name);
   await expect(voice).toBeVisible();
+  const transcriptRequests = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/voice-transcript')) transcriptRequests.push(request.url());
+  });
   await voice.locator('footer .lv-danger').click();
   await expect(voice).toHaveCount(0);
-  await expect(page.locator('.lv-card summary')).toBeVisible();
+  const summary = page.locator('.lv-card summary');
+  await expect(summary).toBeVisible();
+  await expect(summary.locator('.lv-card-caller')).toHaveText(adminUser.displayName);
+  await expect(summary.locator('.lv-card-duration')).toHaveText(/^\d+:\d\d$/);
+  await expect(summary.locator('.lv-card-toggle')).toHaveText(/Transcript|Расшифровка/);
+  await expect(summary.locator('.lv-wave')).toBeVisible();
+  expect((await summary.locator('.lv-wave path').getAttribute('d')).match(/M/g)).toHaveLength(48);
+  await expect(summary).not.toContainText(name);
+  await page.locator('html').evaluate(el => el.dataset.visualMode = 'glass');
+  expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(transcriptRequests).toHaveLength(0);
   await page.screenshot({ path: info.outputPath('card.png'), scale: 'css' });
   const row = page.locator('.msg-row:has(.lv-card)');
   await page.evaluate(() => {
@@ -312,8 +346,9 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
     /00:00\nHello world[\s\S]*00:00\nHi[\s\S]*00:03\nDone[\s\S]*https:\/\/example\.com\/doc/
   );
   await expect(page.locator('.lv-card')).toHaveJSProperty('open', false);
-  await page.locator('.lv-card summary').click();
+  await summary.locator('.lv-wave').click();
   await expect(page.locator('.lv-card')).toContainText('Hello world');
+  expect(transcriptRequests).toHaveLength(1);
   await expect(page.locator('.lv-card')).toHaveCount(1);
   await expect(page.locator('.lv-card button')).toHaveCount(0);
   if (!(await copy.isVisible())) await row.locator('.msg-time').click();
@@ -332,6 +367,59 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   await voice.locator('header .icon-btn:visible').click();
   await expect(voice).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('opening a long transcript reveals its end without jumping to newer messages', async ({ page }, info) => {
+  const { adminUser, bobUser, bobUserId } = getContext();
+  const api = createApiSession();
+  await api.login(adminUser);
+  const name = 'Transcript scroll ' + info.project.name;
+  const { data: group } = await api.request('/api/chats', {
+    method: 'POST', json: { type: 'group', name, memberIds: [bobUserId] },
+  });
+  const url = '/api/chats/' + group.id + '/messages';
+  const send = text => api.request(url, { method: 'POST', json: { text } });
+  await send('Earlier messages\n'.repeat(60));
+  await api.login(bobUser);
+  const { data: message } = await send('Voice conversation');
+  await send('Later messages\n'.repeat(60));
+  await page.route('**' + url + '?*', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const row of json.messages) {
+      if (row.id === message.id) row.ai_notice_type = 'live_voice';
+    }
+    await route.fulfill({ response, json });
+  });
+  let requests = 0;
+  await page.route('**/api/messages/' + message.id + '/voice-transcript', route => {
+    requests++;
+    return route.fulfill({ json: {
+      state: 'complete', caller: 'Alice', bot: 'Bot', sources: [],
+      turns: Array.from({ length: 30 }, (_, i) => ({
+        speaker: i % 2 ? 'bot' : 'user', text: 'Turn ' + i, start: i * 1000,
+      })),
+    } });
+  });
+  await loginViaUi(page, adminUser);
+  await openExistingChat(page, name);
+  const summary = page.locator('.lv-card summary');
+  const turns = page.locator('.lv-card .lv-turns');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await summary.evaluate(el => el.scrollIntoView({ block: 'end' }));
+    await summary.click();
+    await expect(turns.locator('.lv-turn').last()).toBeInViewport({ ratio: 0.99 });
+    await expect.poll(() => turns.evaluate(el => {
+      const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+      const bottom = el.closest('.msg-bubble').getBoundingClientRect().bottom;
+      return el.scrollHeight > el.clientHeight && gap <= 1 &&
+        bottom <= document.querySelector('#chatView .input-area').getBoundingClientRect().top + 1;
+    })).toBe(true);
+    await turns.evaluate(el => el.scrollTop = 0);
+    await summary.click();
+    await expect(turns).toBeHidden();
+  }
+  expect(requests).toBe(1);
 });
 
 test('saving an existing universal bot immediately after enabling voice waits for its settings', async ({ page }, info) => {

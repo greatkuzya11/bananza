@@ -26,6 +26,13 @@
   const clock = (seconds) =>
     String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   Object.assign(live, { node, button, t, api, err });
+  function sourceLink(url) {
+    const a = node('a', '', url);
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
+  }
   function addTurn(parent, who, bot, text) {
     const p = node('div', 'lv-turn ' + (bot ? '' : 'lv-own'));
     const content = node('div', '', text);
@@ -59,11 +66,29 @@
     const { turns, sources } = await loadTranscript(card);
     return [...turns.map(({ label, text }) => label + '\n' + text), ...sources].join('\n\n');
   };
+  function revealTranscriptEnd(card) {
+    requestAnimationFrame(() => {
+      if (!card.open || !card.isConnected) return;
+      const messages = card.closest('#messages');
+      const list = card.querySelector('.lv-turns');
+      if (!messages || !list) return;
+      list.scrollTop = list.scrollHeight;
+
+      // Only move the timeline far enough to reveal this bubble, even in older history.
+      const viewport = messages.getBoundingClientRect();
+      const summary = card.querySelector('summary').getBoundingClientRect();
+      if (summary.bottom <= viewport.top || summary.top >= viewport.bottom) return;
+      const bubble = card.closest('.msg-bubble') || card;
+      const overflow = bubble.getBoundingClientRect().bottom + 8 - viewport.bottom;
+      if (overflow > 0) messages.scrollTop += Math.ceil(overflow);
+    });
+  }
   document.addEventListener(
     'toggle',
     async (e) => {
       const card = e.target;
-      if (!card.matches?.('details.lv-card') || !card.open || card.dataset.loaded) return;
+      if (!card.matches?.('details.lv-card') || !card.open) return;
+      if (card.dataset.loaded) return revealTranscriptEnd(card);
       const body = card.querySelector('.lv-body');
       body.textContent = t('loading');
       try {
@@ -73,14 +98,9 @@
         const list = node('div', 'lv-turns');
         if (data.state !== 'complete') body.append(node('small', '', t('interrupted')));
         for (const row of data.turns) addTurn(list, row.label, row.bot, row.text);
-        for (const url of data.sources) {
-          const a = node('a', '', url);
-          a.href = url;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          list.append(a);
-        }
+        for (const url of data.sources) list.append(sourceLink(url));
         body.append(list);
+        revealTranscriptEnd(card);
       } catch (e) {
         body.textContent = err(e);
       }
@@ -410,6 +430,7 @@
     const captions = action('captions', 'message-circle', () => {
       log.hidden = true;
       turns.hidden = !turns.hidden;
+      if (!turns.hidden) turns.scrollTop = turns.scrollHeight;
       captions.setAttribute('aria-pressed', String(!turns.hidden));
     });
     captions.setAttribute('aria-pressed', 'true');
@@ -438,7 +459,47 @@
         collapse
       );
     const transcript = node('div', 'lv-transcript');
-    transcript.append(turns);
+    const highlights = node('section', 'lv-highlights');
+    const items = node('div', 'lv-highlights-list');
+    const toggle = node('button');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'true');
+    const count = node('span');
+    toggle.append(node('span', '', t('highlights')), count, icon('chevron-down'));
+    highlights.hidden = true;
+    items.setAttribute('data-i18n-skip', '');
+    items.setAttribute('aria-live', 'polite');
+    highlights.append(toggle, items);
+    const following = el => el.scrollTop + el.clientHeight >= el.scrollHeight - 60;
+    toggle.onclick = () => {
+      const follow = following(turns);
+      items.hidden = !items.hidden;
+      toggle.setAttribute('aria-expanded', String(!items.hidden));
+      if (!items.hidden) items.scrollTop = items.scrollHeight;
+      if (follow) turns.scrollTop = turns.scrollHeight;
+    };
+    let received = 0;
+    function showHighlights(rows) {
+      if (!rows?.length) return;
+      const followTurns = following(turns), followItems = following(items);
+      for (const { url, title, text } of rows) {
+        if (url && /^https?:\/\//i.test(url)) {
+          const a = sourceLink(url);
+          if (!a.host || a.username || a.password) continue;
+          a.title = url;
+          a.replaceChildren(node('span', '', title || a.host + a.pathname + a.search + a.hash));
+          if (title) a.append(node('small', '', a.host));
+          a.append(icon('external-link'));
+          items.append(a);
+        } else if (text) items.append(node('div', '', text));
+      }
+      received += rows.length;
+      count.textContent = items.childElementCount;
+      highlights.hidden = !items.childElementCount;
+      if (followItems) items.scrollTop = items.scrollHeight;
+      if (followTurns) turns.scrollTop = turns.scrollHeight;
+    }
+    transcript.append(highlights, turns);
     if (test && !preview) transcript.append(log);
     stage.append(sphere, transcript);
     dlg.append(head, stage, approvals, notice, warn, controls, remote);
@@ -475,6 +536,7 @@
       showWorkspace(dlg, chat, minimize);
       if (!mini.hidden) conceal(mini);
       turns.scrollTop = turns.scrollHeight;
+      items.scrollTop = items.scrollHeight;
     }
     function running(on) {
       mute.hidden = end.hidden = captions.hidden = timer.hidden = !on;
@@ -549,7 +611,7 @@
     const last = {};
     function caption(event) {
       const botTurn = event.type.includes('output_');
-      const scroll = turns.scrollTop + turns.clientHeight >= turns.scrollHeight - 60;
+      const scroll = following(turns);
       let part = last[event.type];
       if (!part || event.start_ms - part.end > 1300) {
         part = last[event.type] = { el: addTurn(turns, botTurn ? bot.name : t('you'), botTurn, '') };
@@ -598,7 +660,8 @@
     async function poll() {
       if (s.done) return;
       try {
-        const state = await api(s.url, null, 'GET', { signal: AbortSignal.timeout(6000) });
+        const url = received ? s.url + '?after=' + received : s.url;
+        const state = await api(url, null, 'GET', { signal: AbortSignal.timeout(6000) });
         if (s.done) return;
         if (state?.closed || !state) return exit();
         s.busy = state.busy;
@@ -609,6 +672,7 @@
           log.scrollTop = log.scrollHeight;
         }
         if (state.problem) warn.textContent = t(state.problem);
+        showHighlights(state.highlights);
         renderApproval(state.approvals[0]);
       } catch (e) {
         if (++s.errors >= 3 || [401, 403].includes(e.status)) return fail(e);

@@ -3,6 +3,31 @@ const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const init = require('../../ai/live/schema');
 const { buildSession, validate } = require('../../ai/live/config');
+const { speechCoverage } = require('../../ai/live/card');
+
+test('live card measures speech across both speakers without double counting overlaps', () => {
+  const spans = [[3700, 4300], [0, 1200], [500, 1500], [1250, 2400]];
+  const bars = speechCoverage(6, spans);
+  assert.equal(bars.length, 48);
+  assert.deepEqual(bars, speechCoverage(6, [[0, 2400], [3700, 4300]]));
+  assert.deepEqual(bars, speechCoverage(6, spans));
+  assert.notDeepEqual(bars, speechCoverage(6, [[0, 2400], [3000, 3700]]));
+  assert.equal(bars[0], 100);
+  assert.equal(bars[24], 0);
+  assert.equal(bars[32], 100);
+  assert.equal(bars[47], 0);
+  assert.ok(bars.every(value => Number.isInteger(value) && value >= 0 && value <= 100));
+  assert.deepEqual(speechCoverage(48, [[0, 500], [250, 500]]).slice(0, 3), [42, 8, 0]);
+});
+
+test('live card handles short sessions, pauses and missing timing data', () => {
+  assert.deepEqual(speechCoverage(0, []), []);
+  assert.deepEqual(speechCoverage(5, [[0, 0], [100, 1], [-1, 200], [null, 100]]), []);
+  assert.deepEqual(speechCoverage(0, [[0, 150]]), Array(48).fill(100));
+  const paused = speechCoverage(3600, [[0, 2000], [3598000, 3600000]]);
+  assert.ok(paused[0] > 0 && paused[47] > 0);
+  assert.ok(paused.slice(2, 46).every(value => value === 0));
+});
 
 test('legacy voice migration is atomic and never re-enables a disabled voice feature', () => {
   const db = new Database(':memory:');

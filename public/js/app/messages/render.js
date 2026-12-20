@@ -794,6 +794,41 @@
     
     
     
+    function renderLiveVoiceCard(msg) {
+      const meta = msg.live_voice_meta;
+      const id = Number(msg.id);
+      // Older cached messages only carry the original summary in msg.text.
+      const legacy = !meta && String(msg.text || '').match(/^🎙 (.+) · (.+) · (\d+:\d\d)$/);
+      const caller = meta ? meta.caller : (legacy ? legacy[1] : msg.text);
+      const duration = meta
+        ? Math.floor(meta.duration / 60) + ':' + String(meta.duration % 60).padStart(2, '0')
+        : (legacy ? legacy[3] : '');
+      const bars = meta?.waveform;
+      let wave = '<span class="lv-wave-empty" aria-hidden="true"></span>';
+      if (Array.isArray(bars) && bars.length === 48 && bars.every(Number.isFinite)) {
+        const path = bars.map((value, i) => {
+          const height = Math.round(Math.min(100, Math.max(0, value)) * 0.29);
+          return `M${i * 5 + 2.5} ${16 - height / 2}v${height}`;
+        }).join('');
+        wave = `<svg class="lv-wave" viewBox="0 0 240 32" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="lv-gradient-${id}" gradientUnits="userSpaceOnUse" x2="240">
+            <stop offset="0"/><stop offset=".5"/><stop offset="1"/>
+          </linearGradient></defs>
+          <path d="${path}" stroke="url(#lv-gradient-${id})" stroke-width="3" stroke-linecap="round" fill="none"/>
+        </svg>`;
+      }
+      return `<details class="lv-card" data-live-mid="${id}">
+        <summary>
+          <strong class="lv-card-title"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M9 1Q10 -1 11 1Q12.5 7.5 19 9Q21 10 19 11Q12.5 12.5 11 19Q10 21 9 19Q7.5 12.5 1 11Q-1 10 1 9Q7.5 7.5 9 1Z"/></svg>${esc(t('lv_card'))}</strong>
+          <span class="lv-card-rhythm">${wave}<span class="lv-card-duration">${esc(duration)}</span></span>
+          <span class="lv-card-meta"><span class="lv-card-caller" data-i18n-skip>${esc(caller || '')}</span>
+            <span class="lv-card-toggle">${esc(t('lv_cardTranscript'))}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </span>
+        </summary>
+        <div class="lv-body"></div>
+      </details>`;
+    }
+
     function renderMessages(msgs, pinEvents = [], systemEvents = []) {
       const existingFirst = messagesEl.querySelector('.date-separator, .pin-system-row, .msg-row, .msg-group');
       const fragment = buildMessagesFragment(msgs, pinEvents, systemEvents);
@@ -999,7 +1034,7 @@
         }
     
         if (msg.ai_notice_type === 'live_voice' && !msg.is_deleted) {
-          html += `<details class="lv-card" data-live-mid="${Number(msg.id)}"><summary><strong>${esc(t('lv_card'))}</strong><span>${esc(msg.text || '')}</span></summary><div class="lv-body"></div></details>`;
+          html += renderLiveVoiceCard(msg);
         }
         // Text
         if (msg.ai_notice_type !== 'live_voice' && msg.text && !isCallMessage && !isCallTranscriptMessage && !isCallArtifactMessage) {

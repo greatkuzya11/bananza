@@ -173,6 +173,7 @@ module.exports = function sessions(services, store) {
       busy: new Set(),
       seen: new Set(),
       sources: new Set(),
+      highlights: [],
       jobs: new Set(),
       calls: new Set(),
       files: new Set(),
@@ -241,8 +242,10 @@ module.exports = function sessions(services, store) {
       return { closed: true };
     }
     s.last = Date.now();
+    const after = Number(req.query.after);
     return {
       closed: !!(s.done || s.closing),
+      highlights: s.highlights.slice(Number.isSafeInteger(after) && after > 0 ? after : 0),
       busy: s.busy.size > 0 || s.jobs.size > 0,
       problem: s.problem,
       events: s.test ? s.events : undefined,
