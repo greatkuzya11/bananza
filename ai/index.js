@@ -11407,9 +11407,14 @@ function createAiBotFeature({
     res.json({ bot, warnings, state: serializeGrokUniversalAdminState() });
   });
 
-  app.use('/api/admin', (error, _req, res, next) => {
-    if (!error.liveCode) return next(error);
-    res.status(error.status || 400).json({ error: error.liveCode, code: error.liveCode });
+  app.use('/api/admin', (error, req, res, next) => {
+    if (error.liveCode) return res.status(error.status || 400).json({ error: error.liveCode, code: error.liveCode });
+    if (res.headersSent || !['POST', 'PUT'].includes(req.method) ||
+        !/^\/(ai-bots|openai-universal-bots)(?:\/\d+)?\/?$/.test(req.path)) return next(error);
+    // Error messages can include submitted JSON. Only log the failure type and call sites.
+    const frames = String(error.stack || '').split('\n').filter(line => /^\s+at /.test(line)).slice(0, 5);
+    console.error('[ai-bot] Save failed', req.method, req.path, error.code || error.name, frames);
+    res.status(500).json({ error: 'botSaveFailed', code: 'botSaveFailed' });
   });
 
   if (liveServices) liveSessions = require('./live')({

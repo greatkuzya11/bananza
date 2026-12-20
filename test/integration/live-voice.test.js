@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSandbox } = require('../support/runtimeSandbox');
+const { createSession } = require('../support/api');
 const { createBasicChatScenario, waitFor } = require('../support/scenario');
 const { validate, buildSession } = require('../../ai/live/config');
 const base = '/api/admin/openai-voice-bots';
@@ -27,6 +28,41 @@ test('live configuration only permits safe WebRTC and Responses settings', () =>
   }
   assert.throws(() => validate({ idle: 2 }));
   assert.throws(() => validate({ advanced: { store: true } }));
+});
+
+test('enabling voice without a tokenizer preserves limits and reports storage errors safely', async () => {
+  const sandbox = await createSandbox({ name: 'voice-save', env: { BANANZA_TEST_NO_TOKENIZER: '1' } });
+  try {
+    const admin = createSession(sandbox.baseUrl);
+    await admin.register();
+    const url = '/api/admin/openai-universal-bots';
+    const { bot } = (await admin.request(url, {
+      method: 'POST', json: { name: 'Universal', mention: 'universal' },
+    })).data;
+    const { defaults } = (await admin.request(base)).data;
+    const save = (config, expectedStatus = 200) => admin.request(url + '/' + bot.id, {
+      method: 'PUT', json: { voice: { enabled: true, config, tokens: {} } }, expectedStatus,
+    });
+    const saved = await save(defaults);
+    assert.equal(saved.data.bot.voice.enabled, true);
+    const bad = await save({ ...defaults, opening: 'я'.repeat(251) }, 400);
+    assert.equal(bad.data.code, 'prompt_limit');
+    await admin.request(base + '/configuration', { method: 'POST', json: defaults });
+
+    const db = require('better-sqlite3')(require('node:path').join(sandbox.appDir, 'bananza.db'));
+    try {
+      db.exec(`CREATE TRIGGER reject_voice BEFORE UPDATE ON ai_voice_bot_settings
+        BEGIN SELECT RAISE(ABORT, 'private database detail'); END;`);
+    } finally {
+      db.close();
+    }
+    const failed = await save({ ...defaults, voice: 'coral' }, 500);
+    assert.deepEqual(failed.data, { error: 'botSaveFailed', code: 'botSaveFailed' });
+    const reloaded = (await admin.request(url)).data.bots.find(item => item.id === bot.id);
+    assert.deepEqual(reloaded.voice, saved.data.bot.voice);
+  } finally {
+    await sandbox.stop();
+  }
 });
 
 test('one private Live session with public transcript, approvals and no duplicate messages', async () => {

@@ -147,9 +147,16 @@
       observer.disconnect();
       stopRecord();
     };
-    host.readVoice = () => {
+    let ready;
+    host.readVoice = async () => {
+      if (enabled.checked && !fields.voice) {
+        const loadError = await ready;
+        // A replaced editor cancels the save. Undefined only skips the voice update.
+        if (closed) return null;
+        if (loadError) throw new Error(err(loadError));
+      }
       if (!enabled.checked) return parent?.voice?.enabled ? { enabled: false } : undefined;
-      if (!fields.voice) throw new Error(t('loading'));
+      if (!fields.voice) throw new Error(t('error'));
       try {
         const { config, tokens } = read();
         return { enabled: true, config, tokens };
@@ -174,9 +181,10 @@
         enabled.checked = !!parent?.voice?.enabled;
         status.textContent = err(error);
         status.classList.add('is-error');
+        return error;
       }
     }
-    enabled.onchange = renderVoice;
+    enabled.onchange = () => { ready = renderVoice(); };
     function stats(rows) {
       const filter = makeInput('search', '');
       filter.placeholder = t('filter');
@@ -604,7 +612,7 @@
         )
       );
     }
-    renderVoice();
+    ready = renderVoice();
   };
   live.readProfile = (prefix) => document.getElementById(prefix + 'Voice')?.readVoice?.();
 })();

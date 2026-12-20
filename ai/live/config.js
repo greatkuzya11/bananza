@@ -73,8 +73,19 @@ const hosted = [
 function check(ok, code = 'invalid', status = 400) {
   if (!ok) throw Object.assign(new Error(code), { liveCode: code, status });
 }
+let countTokens;
 function count(text) {
-  return require('gpt-tokenizer/encoding/o200k_base').countTokens(text, { disallowedSpecial: new Set() });
+  if (!countTokens) {
+    try {
+      countTokens = require('gpt-tokenizer/encoding/o200k_base').countTokens;
+      if (typeof countTokens !== 'function') throw new TypeError('Missing countTokens');
+    } catch (error) {
+      // Byte-level BPE can only merge bytes. This upper bound keeps all limits in force.
+      console.warn('[ai-bot] Cannot load gpt-tokenizer/o200k_base, using UTF-8 byte limits:', error.code || error.name);
+      countTokens = (value) => Buffer.byteLength(value, 'utf8');
+    }
+  }
+  return countTokens(text, { disallowedSpecial: new Set() });
 }
 function validate(raw = {}) {
   const c = {};

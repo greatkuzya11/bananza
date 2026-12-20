@@ -259,6 +259,9 @@ https.get = function mockedHttpsGet(url, options, callback) {
 };
 
 Module._load = function patchedLoad(request, parent, isMain) {
+  if (request === 'gpt-tokenizer/encoding/o200k_base' && process.env.BANANZA_TEST_NO_TOKENIZER === '1') {
+    throw Object.assign(new Error('Tokenizer unavailable'), { code: 'MODULE_NOT_FOUND' });
+  }
   if (request==='ws' && /[\\/]live[\\/]provider\.js$/.test(parent?.filename)) return require('./liveMock');
   if (request === 'web-push') {
     return {

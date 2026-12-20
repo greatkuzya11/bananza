@@ -42,7 +42,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/sounds.js',
     '/js/messageCache.js',
     '/js/ai-image-risk.js',
-    '/js/i18n.js?v=bot-save-3',
+    '/js/i18n.js?v=bot-save-4',
     '/vendor/leaflet/leaflet.js?v=1.9.4',
     '/js/document-editor.bundle.js?v=20260620-doc-image-handles1',
     '/js/qip-infium-original.js?v=20260523-qip-infium-original',
@@ -52,7 +52,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/app/bridge.js?v=20260530-app-shell',
     '/js/app/performance.js?v=20260602-performance-baseline',
     '/js/app/feature-loader.js?v=20260602-feature-loader',
-    '/js/app/feature-registry.js?v=bot-save-3',
+    '/js/app/feature-registry.js?v=bot-save-4',
     '/js/app/config.js?v=20260531-core-helpers',
     '/js/app/i18n-helpers.js?v=20260531-core-helpers',
     '/js/app/formatters.js?v=20260531-core-helpers',
@@ -167,7 +167,7 @@ test('public/index.html keeps expected stylesheet and script order', () => {
     '/js/voice.js',
     '/js/live-voice/orb.js',
     '/js/live-voice/chat.js?v=voice-profile-1',
-    '/js/live-voice/admin.js?v=voice-profile-1',
+    '/js/live-voice/admin.js?v=voice-profile-2',
     '/js/telegram-transcription.js?v=20261025-telegram-groups',
   ]);
 });

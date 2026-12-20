@@ -316,6 +316,68 @@ test('administrator enables voice on a text bot, has a WebRTC conversation and o
   expect(errors).toEqual([]);
 });
 
+test('saving an existing universal bot immediately after enabling voice waits for its settings', async ({ page }, info) => {
+  const { adminUser } = getContext();
+  const api = createApiSession();
+  await api.login(adminUser);
+  const url = '/api/admin/openai-universal-bots';
+  const { bot } = (await api.request(url, {
+    method: 'POST',
+    json: { name: 'Existing ' + info.project.name, mention: 'existing_' + info.project.name.split('-')[0] },
+  })).data;
+  await loginViaUi(page, adminUser);
+  await page.locator('#settingsBtn').click();
+  await page.locator('#settingsAiBotsPanel').click();
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith(url)),
+    page.locator('#openAiOpenUniversalBots').click(),
+  ]);
+  const editor = page.locator('#openAiUniversalBotsModal');
+  const selected = editor.locator(`.ai-bot-list-item[data-bot-id="${bot.id}"]`);
+  const profile = editor.locator('#openAiUniversalBotVoice');
+  const status = editor.locator('#openAiUniversalBotEditorStatusBottom');
+  const save = editor.locator('#openAiUniversalBotSaveBottom');
+  async function saveWhileLoading() {
+    await selected.click();
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/admin/openai-voice-bots', async route => {
+      await pending;
+      await route.continue();
+    }, { times: 1 });
+    await profile.locator('[name=voiceEnabled] + .toggle-slider').click();
+    await save.click();
+    await expect(save).toBeDisabled();
+    return release;
+  }
+
+  const writes = [];
+  page.on('request', request => {
+    if (request.url().includes(url) && request.method() !== 'GET') writes.push(request.url());
+  });
+  const releaseAfterSwitch = await saveWhileLoading();
+  await editor.locator('#openAiUniversalBotCreateNew').click();
+  releaseAfterSwitch();
+  await expect(save).toBeEnabled();
+  expect(writes).toHaveLength(0);
+
+  const release = await saveWhileLoading();
+  release();
+  await expect(status).toHaveClass(/is-success/);
+  expect(writes).toHaveLength(1);
+  const saved = (await api.request(url)).data.bots.find(b => b.id === bot.id);
+  expect(saved.voice.enabled).toBe(true);
+  expect(saved.voice.config.voice).toBe('gleam');
+  expect(saved.response_model).toBe(bot.response_model);
+
+  await page.route('**' + url + '/' + bot.id, route => route.fulfill({
+    status: 500, json: { error: 'botSaveFailed', code: 'botSaveFailed' },
+  }));
+  await save.click();
+  await expect(status).toHaveClass(/is-error/);
+  await expect(status).toContainText('[ai-bot]');
+});
+
 test('voice button connects immediately and retries after microphone denial', async ({ page }, info) => {
   const { adminUser } = getContext();
   const api = createApiSession();

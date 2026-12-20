@@ -753,7 +753,8 @@
         if (!payload.name) { setAiBotStatus('Enter bot name', 'error'); return; }
         setAiBotStatus('Saving bot...');
         try {
-          payload.voice = window.BananzaLiveVoice?.readProfile?.('aiBot');
+          payload.voice = await window.BananzaLiveVoice?.readProfile?.('aiBot');
+          if (payload.voice === null) return setAiBotStatus('');
           await persistAiBotSettings();
           const shouldUpdate = Boolean(selectedAiBotId && aiBotState.bots.some(bot => Number(bot.id) === Number(selectedAiBotId)));
           const url = shouldUpdate ? `/api/admin/ai-bots/${selectedAiBotId}` : '/api/admin/ai-bots';
@@ -976,7 +977,8 @@
         if (!payload.name) { setOpenAiUniversalStatus('Enter bot name', 'error'); return; }
         setOpenAiUniversalStatus('Saving universal bot...');
         try {
-          payload.voice = window.BananzaLiveVoice?.readProfile?.('openAiUniversalBot');
+          payload.voice = await window.BananzaLiveVoice?.readProfile?.('openAiUniversalBot');
+          if (payload.voice === null) return setOpenAiUniversalStatus('');
           const shouldUpdate = Boolean(selectedOpenAiUniversalBotId && openAiUniversalState.bots.some(bot => Number(bot.id) === Number(selectedOpenAiUniversalBotId)));
           const url = shouldUpdate ? `/api/admin/openai-universal-bots/${selectedOpenAiUniversalBotId}` : '/api/admin/openai-universal-bots';
           const method = shouldUpdate ? 'PUT' : 'POST';
