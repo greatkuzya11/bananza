@@ -193,7 +193,14 @@
       markPendingMediaBottomScroll,
       clearPendingMediaBottomScroll,
       clearPendingMediaBottomScrollRows,
-      hasPendingMediaBottomScroll: () => pendingMediaBottomScrollRows.size > 0,
+      // Lazy images may never load offscreen. Keep tracking them for scroll
+      // cancellation, but let the reserved space participate in saved anchors.
+      hasPendingMediaBottomScroll: () => {
+        for (const row of pendingMediaBottomScrollRows) {
+          if (!row.querySelector?.('.msg-image[loading="lazy"]')) return true;
+        }
+        return false;
+      },
       getPendingMediaBottomScrollRows,
       noteMediaBottomAutoScrollUserIntent: () => {
         mediaBottomAutoScrollUserIntentAt = Date.now();

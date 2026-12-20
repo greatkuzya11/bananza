@@ -23,6 +23,7 @@ const RECOVERY_ADMIN_COLOR = '#65aadd';
 const PENDING_RESTORE_DIRNAME = 'restore-pending';
 const PENDING_RESTORE_MANIFEST = 'restore-pending.json';
 const DEFAULT_EXCLUDED = [
+  'uploads/thumbnails/',
   'logs/',
   '.env',
   '.env.local',
@@ -286,13 +287,14 @@ function pendingRestoreRoot(rootDir = __dirname) {
   return path.join(rootDir, PENDING_RESTORE_DIRNAME);
 }
 
-async function collectDirectoryStats(dirPath) {
+async function collectDirectoryStats(dirPath, { skipThumbnails = false } = {}) {
   const totals = { files: 0, bytes: 0 };
   if (!(await exists(dirPath))) return totals;
 
   async function walk(currentPath) {
     const entries = await fsp.readdir(currentPath, { withFileTypes: true });
     for (const entry of entries) {
+      if (skipThumbnails && currentPath === dirPath && entry.name === 'thumbnails') continue;
       const absolutePath = path.join(currentPath, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
@@ -546,6 +548,7 @@ function buildBackupManifest({
     excluded: [...excluded],
     uploads,
     notes: [
+      'uploads/thumbnails/ is a disposable image cache, regenerated on demand from restored originals.',
       'Diagnostic logs in logs/ are excluded. Restore preserves the current server logs; new installations start a new log.',
       'User appearance preferences are stored in SQLite. The bananzaAppearance browser cache is device-local, contains only theme/mode IDs, and is not included in server backups.',
       'Universal bot response modes and document formats (bananzaBotResponse) are browser-local preferences, excluded from server backups and unchanged by restore.',
@@ -568,17 +571,20 @@ function buildBackupManifest({
   };
 }
 
-async function copyUploads(sourceDir, targetDir) {
+async function copyUploads(sourceDir, targetDir, { skipThumbnails = false } = {}) {
   if (!(await exists(sourceDir))) {
     await fsp.mkdir(targetDir, { recursive: true });
     return;
   }
+  // fs.cp passes namespaced source paths to its filter on Windows.
+  const cacheDir = skipThumbnails ? path.toNamespacedPath(path.resolve(sourceDir, 'thumbnails')) : null;
   await fsp.cp(sourceDir, targetDir, {
     recursive: true,
     force: true,
     errorOnExist: false,
     verbatimSymlinks: false,
     filter: async (sourcePath) => {
+      if (cacheDir && path.toNamespacedPath(path.resolve(sourcePath)) === cacheDir) return false;
       const stats = await fsp.lstat(sourcePath);
       return !stats.isSymbolicLink();
     },
@@ -754,6 +760,7 @@ async function* walkUploadArchiveFiles(uploadsDir, signal) {
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       assertBackupStreamNotAborted(signal);
+      if (currentPath === uploadsDir && entry.name === 'thumbnails') continue;
       const absolutePath = path.join(currentPath, entry.name);
       let stats = null;
       try {
@@ -1434,7 +1441,7 @@ async function createBackupArchive({
   try {
     await fsp.mkdir(workspaceDir, { recursive: true });
     await db.backup(path.join(workspaceDir, 'bananza.db'));
-    await copyUploads(uploadsDir, path.join(workspaceDir, 'uploads'));
+    await copyUploads(uploadsDir, path.join(workspaceDir, 'uploads'), { skipThumbnails: true });
     const optional = await collectOptionalBackupComponents({
       db,
       rootDir,
@@ -1527,7 +1534,7 @@ async function createStreamingBackupArchive({
     await db.backup(dbCopyPath);
 
     const secrets = await collectSecretEntries(rootDir);
-    const uploads = await collectDirectoryStats(uploadsDir);
+    const uploads = await collectDirectoryStats(uploadsDir, { skipThumbnails: true });
     const optional = await collectOptionalBackupComponents({
       db,
       rootDir,

@@ -125,7 +125,11 @@ app.use(express.json({
   },
 }));
 app.use('/api', (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(require('compression')({ threshold: 1024, filter(req, res) {
+  return /^(text\/(html|css|javascript)|application\/(javascript|json))\b/i.test(res.getHeader('Content-Type') || '');
+} }));
+const sendAppIndex = require('./staticAssets').installStaticAssets(app, path.join(__dirname, 'public'));
+const { getThumbnail, removeUploadAndThumbnail } = require('./imageThumbnails');
 app.get('/vendor/livekit-client.umd.js', (_req, res) => {
   try {
     res.type('application/javascript').sendFile(require.resolve('livekit-client'));
@@ -1267,6 +1271,10 @@ const messageAttachments = require('./messageAttachments').createMessageAttachme
 function decorateMessageFilePayload(row) {
   if (!row) return row;
   messageAttachments.attach(row);
+  return decorateFilePoster(row);
+}
+
+function decorateFilePoster(row) {
   row.file_poster_available = Boolean(
     row.file_type === 'video'
     && row.file_stored
@@ -2346,6 +2354,7 @@ function applyStoredFileHeaders(res, file, { dispositionType = 'attachment' } = 
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Content-Disposition', buildContentDisposition(dispositionType, file?.original_name));
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (fileAccess.mode !== 'off') res.vary('Cookie').vary('Authorization');
   res.setHeader('Cache-Control', fileAccess.cacheControl());
 }
 
@@ -2353,6 +2362,7 @@ function applyVideoPosterHeaders(res, filename = 'video-poster.jpg') {
   res.setHeader('Content-Type', 'image/jpeg');
   res.setHeader('Content-Disposition', buildContentDisposition('inline', filename));
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (fileAccess.mode !== 'off') res.vary('Cookie').vary('Authorization');
   res.setHeader('Cache-Control', fileAccess.cacheControl());
 }
 
@@ -2465,7 +2475,7 @@ function deleteChatMessageData(chatId, options = {}) {
     db.prepare('DELETE FROM files WHERE id=?').run(file.id);
   }
   fileRows.forEach((file) => {
-    unlinkIfPresent(safeUploadPath(file.stored_name));
+    void removeUploadAndThumbnail(UPLOADS_DIR, file.stored_name);
     deleteVideoPoster(UPLOADS_DIR, file.stored_name);
   });
   return { fileRows };
@@ -2518,47 +2528,43 @@ function decorateChatListRows(rows, viewerUserId) {
   return rows;
 }
 
-app.get('/api/chats', auth, (req, res) => {
-  ensureNotesChatForUser(req.user.id);
-  const rows = db.prepare(`
-    SELECT c.*,
-      d.title as document_title,
-      d.updated_at as document_updated_at,
-      cm.notify_enabled,
-      cm.sounds_enabled, cm.mute_until, cm.notification_cutoff_at,
-      cm.chat_list_pin_order,
-      cm.hidden_at,
-      cm.hidden_after_message_id,
-      CASE WHEN cm.chat_list_pin_order IS NULL THEN 0 ELSE 1 END as is_pinned,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(NULLIF(m.text, ''), NULLIF(vm.transcription_text, ''))
-        FROM messages m
-        LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_text,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT vm.message_id
-        FROM messages m
-        LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_voice_message_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(vm.note_kind, 'voice')
-        FROM messages m
-        LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_note_kind,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN d.updated_at ELSE (SELECT m.created_at FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_time,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT u.display_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_user,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT m.file_id FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_file_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT CASE WHEN ml.message_id IS NOT NULL THEN 1 ELSE 0 END
-        FROM messages m
-        LEFT JOIN message_locations ml ON ml.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_location,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT MAX(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)) END as last_message_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT MIN(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) AND m.id>COALESCE(cm.last_read_id,0) AND m.user_id!=cm.user_id) END as first_unread_id,
-      cm.last_read_id
+// Resolve visibility once per chat, then read all preview columns from that row.
+const chatListSelectSql = `
+    SELECT c.*, d.title AS document_title, d.updated_at AS document_updated_at,
+      cm.notify_enabled, cm.sounds_enabled, cm.mute_until, cm.notification_cutoff_at,
+      cm.chat_list_pin_order, cm.hidden_at, cm.hidden_after_message_id,
+      cm.chat_list_pin_order IS NOT NULL AS is_pinned,
+      COALESCE(NULLIF(last.text, ''), NULLIF(vm.transcription_text, '')) AS last_text,
+      vm.message_id AS last_voice_message_id,
+      CASE WHEN last.id IS NOT NULL THEN COALESCE(vm.note_kind, 'voice') END AS last_note_kind,
+      CASE WHEN c.is_document=1 THEN d.updated_at ELSE last.created_at END AS last_time,
+      author.display_name AS last_user, last.file_id AS last_file_id,
+      CASE WHEN c.is_document=1 THEN 0 WHEN last.id IS NOT NULL THEN ml.message_id IS NOT NULL END AS last_location,
+      CASE WHEN c.is_document=1 THEN 0 ELSE last.id END AS last_message_id,
+      CASE WHEN COALESCE(c.is_document,0)=0 THEN (
+        SELECT MIN(m.id) FROM messages m
+        WHERE m.chat_id=c.id AND m.is_deleted=0 AND m.id>COALESCE(cm.last_read_id,0)
+          AND m.user_id!=cm.user_id AND NOT EXISTS (
+            SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id
+          )
+      ) END AS first_unread_id, cm.last_read_id
     FROM chats c
     JOIN chat_members cm ON cm.chat_id=c.id
     LEFT JOIN documents d ON d.chat_id=c.id
+    LEFT JOIN messages last ON last.id=(
+      SELECT m.id FROM messages m WHERE m.chat_id=c.id AND COALESCE(c.is_document,0)=0 AND m.is_deleted=0
+        AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
+      ORDER BY m.id DESC LIMIT 1
+    )
+    LEFT JOIN users author ON author.id=last.user_id
+    LEFT JOIN voice_messages vm ON vm.message_id=last.id
+    LEFT JOIN message_locations ml ON ml.message_id=last.id
+`;
+
+app.get('/api/chats', auth, (req, res) => {
+  ensureNotesChatForUser(req.user.id);
+  const rows = db.prepare(`
+    ${chatListSelectSql}
     WHERE cm.user_id=?
       AND (
         cm.hidden_after_message_id IS NULL
@@ -2582,44 +2588,7 @@ app.get('/api/chats/hidden', auth, (req, res) => {
   const query = String(req.query.q || '').trim().toLowerCase();
   if (query.length > 80) return res.status(400).json({ error: 'Search query is too long' });
   const rows = db.prepare(`
-    SELECT c.*,
-      d.title as document_title,
-      d.updated_at as document_updated_at,
-      cm.notify_enabled,
-      cm.sounds_enabled, cm.mute_until, cm.notification_cutoff_at,
-      cm.chat_list_pin_order,
-      cm.hidden_at,
-      cm.hidden_after_message_id,
-      CASE WHEN cm.chat_list_pin_order IS NULL THEN 0 ELSE 1 END as is_pinned,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(NULLIF(m.text, ''), NULLIF(vm.transcription_text, ''))
-        FROM messages m
-        LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_text,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT vm.message_id
-        FROM messages m
-        LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_voice_message_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT COALESCE(vm.note_kind, 'voice')
-        FROM messages m
-        LEFT JOIN voice_messages vm ON vm.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_note_kind,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN d.updated_at ELSE (SELECT m.created_at FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_time,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT u.display_name FROM messages m JOIN users u ON u.id=m.user_id WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_user,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT m.file_id FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) ORDER BY m.id DESC LIMIT 1) END as last_file_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT CASE WHEN ml.message_id IS NOT NULL THEN 1 ELSE 0 END
-        FROM messages m
-        LEFT JOIN message_locations ml ON ml.message_id=m.id
-        WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)
-        ORDER BY m.id DESC LIMIT 1) END as last_location,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN 0 ELSE (SELECT MAX(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id)) END as last_message_id,
-      CASE WHEN COALESCE(c.is_document,0)=1 THEN NULL ELSE (SELECT MIN(m.id) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM user_hidden_messages uh WHERE uh.user_id=cm.user_id AND uh.message_id=m.id) AND m.id>COALESCE(cm.last_read_id,0) AND m.user_id!=cm.user_id) END as first_unread_id,
-      cm.last_read_id
-    FROM chats c
-    JOIN chat_members cm ON cm.chat_id=c.id
-    LEFT JOIN documents d ON d.chat_id=c.id
+    ${chatListSelectSql}
     WHERE cm.user_id=?
       AND cm.hidden_after_message_id IS NOT NULL
     ORDER BY
@@ -3332,6 +3301,17 @@ app.get('/api/chats/:chatId/export', auth, (req, res) => {
   res.json({ chatId, messages: ids.map(row => hydrateMessageById(row.id, req.user.id)).filter(Boolean) });
 });
 
+const pagePreviews = db.prepare('SELECT * FROM link_previews WHERE message_id IN (SELECT value FROM json_each(?))');
+const pageReactions = db.prepare('SELECT message_id, user_id, emoji FROM reactions WHERE message_id IN (SELECT value FROM json_each(?))');
+function groupByMessage(rows, map = row => row) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.message_id)) groups.set(row.message_id, []);
+    groups.get(row.message_id).push(map(row));
+  }
+  return groups;
+}
+
 app.get('/api/chats/:chatId/messages', auth, (req, res) => {
   const chatId = +req.params.chatId;
   const before = req.query.before ? +req.query.before : null;
@@ -3415,8 +3395,9 @@ app.get('/api/chats/:chatId/messages', auth, (req, res) => {
   }
 
 
-  const prevStmt = db.prepare('SELECT * FROM link_previews WHERE message_id=?');
-  const reactStmt = db.prepare('SELECT user_id, emoji FROM reactions WHERE message_id=?');
+  const pageIds = JSON.stringify(msgs.map(msg => msg.id));
+  const previews = groupByMessage(pagePreviews.all(pageIds));
+  const reactions = groupByMessage(pageReactions.all(pageIds), ({ user_id, emoji }) => ({ user_id, emoji }));
 
   // Get min last_read_id of OTHER members to determine read status for own messages
   const readInfo = db.prepare(
@@ -3429,14 +3410,14 @@ app.get('/api/chats/:chatId/messages', auth, (req, res) => {
 
   const decoratedMessages = pollFeature.attachPollMetadata(
     voiceFeature.attachVoiceMetadata(
-      msgs.map(m => attachMessageMentions({ ...m, previews: prevStmt.all(m.id), reactions: reactStmt.all(m.id), is_read: m.id <= minRead }))
+      msgs.map(m => attachMessageMentions({ ...m, previews: previews.get(m.id) || [], reactions: reactions.get(m.id) || [], is_read: m.id <= minRead }))
     ),
     req.user.id,
     { ensureClosed: true, broadcastOnClose: true }
   );
-  const result = (callFeature?.attachCallMetadata?.(decoratedMessages) || decoratedMessages)
+  const result = messageAttachments.attachPage(callFeature?.attachCallMetadata?.(decoratedMessages) || decoratedMessages)
     .map(attachMessageLocation)
-    .map(decorateMessageFilePayload)
+    .map(decorateFilePoster)
     .map(attachContextTransformOriginalAvailability);
   const pinEvents = getPinEventsForWindow(chatId, result, {
     openEnded: !before && !after && !anchor,
@@ -4085,7 +4066,7 @@ app.patch('/api/messages/:id', auth, msgLimiter, (req, res) => {
     for (const file of previousFiles) {
       if (fileIds === undefined || fileIds.includes(file.file_id) || messageAttachments.isReferenced(file.file_id)) continue;
       db.prepare('DELETE FROM files WHERE id=?').run(file.file_id);
-      unlinkIfPresent(safeUploadPath(file.file_stored));
+      void removeUploadAndThumbnail(UPLOADS_DIR, file.file_stored);
       deleteVideoPoster(UPLOADS_DIR, file.file_stored);
     }
     res.json(updated);
@@ -4638,7 +4619,7 @@ app.post('/api/upload', auth, upLimiter, (req, res) => {
 app.get('/uploads/avatars/:filename', (req, res) => {
   const filename = path.basename(req.params.filename);
   const filePath = path.join(AVATARS_DIR, filename);
-  if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Not found' });
+  if (!fs.existsSync(filePath)) return res.set('Cache-Control', 'private, max-age=300').status(404).json({ error: 'Not found' });
   const ext = path.extname(filename).toLowerCase();
   const mimes = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
   res.setHeader('Content-Type', mimes[ext] || 'image/jpeg');
@@ -4650,6 +4631,7 @@ app.get('/uploads/backgrounds/:filename', (req, res) => {
   const filename = path.basename(req.params.filename);
   const filePath = path.join(BACKGROUNDS_DIR, filename);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Not found' });
+  if (fileAccess.mode !== 'off') res.vary('Cookie').vary('Authorization');
   if (!fileAccess.authorizeBackground(req, res, '/uploads/backgrounds/' + filename)) return;
   const ext = path.extname(filename).toLowerCase();
   const mimes = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
@@ -4762,6 +4744,25 @@ app.get('/uploads/:filename', (req, res) => {
 
   applyStoredFileHeaders(res, file, { dispositionType: 'attachment' });
   res.sendFile(filePath);
+});
+
+app.get('/uploads/:filename/thumb', async (req, res, next) => {
+  try {
+    const filename = path.basename(req.params.filename);
+    const file = db.prepare("SELECT * FROM files WHERE stored_name=? AND type='image'").get(filename);
+    if (!file) return res.sendStatus(404);
+    if (!fileAccess.authorizeFile(req, res, file)) return;
+    const source = path.join(UPLOADS_DIR, filename);
+    if (!await fs.promises.access(source).then(() => true, () => false)) return res.sendStatus(404);
+    const thumb = await getThumbnail(UPLOADS_DIR, file).catch(() => undefined);
+    res.vary('Cookie').vary('Authorization');
+    if (!thumb) {
+      // Cache the decision for small or animated originals, but retry conversion errors.
+      const policy = thumb === null ? 'private, max-age=86400' : 'no-store';
+      return res.set('Cache-Control', policy).redirect(302, '/uploads/' + encodeURIComponent(filename) + '/preview');
+    }
+    res.set('Cache-Control', fileAccess.cacheControl()).type('image/webp').sendFile(thumb);
+  } catch (error) { next(error); }
 });
 
 app.get('/uploads/:filename/preview', (req, res) => {
@@ -4921,7 +4922,7 @@ app.delete('/api/messages/:id', auth, (req, res) => {
   for (const file of attachedFiles) {
     if (messageAttachments.isReferenced(file.file_id)) continue;
     db.prepare('DELETE FROM files WHERE id=?').run(file.file_id);
-    unlinkIfPresent(safeUploadPath(file.file_stored));
+    void removeUploadAndThumbnail(UPLOADS_DIR, file.file_stored);
     deleteVideoPoster(UPLOADS_DIR, file.file_stored);
   }
   videoNoteStorage.deleteMessageAssets(mid);
@@ -5145,7 +5146,7 @@ app.get('/call/:inviteToken', (_req, res) => {
 });
 
 app.get('/join/:inviteToken', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendAppIndex(req, res);
 });
 
 app.get('/doc/:token', (_req, res) => {
@@ -5155,7 +5156,7 @@ app.get('/doc/:token', (_req, res) => {
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/'))
     return res.status(404).json({ error: 'Not found' });
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendAppIndex(req, res);
 });
 
 // Start

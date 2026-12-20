@@ -849,7 +849,7 @@
             return;
           }
           animateBackButton();
-          backBtn.__navTimer = setTimeout(finishBackNavigation, 120);
+          finishBackNavigation();
         });
     
         // Android back gesture / button

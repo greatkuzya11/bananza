@@ -26,9 +26,39 @@ function createMessageAttachments(db, uploadsDir) {
       const first = legacy.get(messageId);
       if (first) rows.push(first);
     }
-    return rows.map(row => ({ ...row, file_poster_available: Boolean(
+    return rows.map(withPoster);
+  }
+  function withPoster(row) {
+    return { ...row, file_poster_available: Boolean(
       uploadsDir && row.file_type === 'video' && hasVideoPoster(uploadsDir, row.file_stored)
-    ) }));
+    ) };
+  }
+  // Resolve the page and its same-chat reply targets in one read, preserving
+  // legacy single-file messages that predate message_attachments.
+  let pageFiles;
+  function attachPage(rows) {
+    if (!rows.length) return rows;
+    pageFiles ??= db.prepare(`
+    SELECT m.id AS mid, m.chat_id, f.id AS file_id, f.original_name AS file_name,
+      f.stored_name AS file_stored, f.mime_type AS file_mime, f.size AS file_size,
+      f.type AS file_type
+    FROM messages m
+    LEFT JOIN message_attachments a ON a.message_id=m.id
+    JOIN files f ON f.id=COALESCE(a.file_id,m.file_id)
+    WHERE m.id IN (SELECT value FROM json_each(?)) AND m.is_deleted=0
+    ORDER BY m.id, a.position`);
+    const ids = new Set(rows.flatMap(row => [row.id, row.reply_to_id]).filter(Boolean));
+    const groups = new Map();
+    for (const { mid, chat_id, ...file } of pageFiles.all(JSON.stringify([...ids]))) {
+      if (!groups.has(mid)) groups.set(mid, { chat_id, files: [] });
+      groups.get(mid).files.push(withPoster(file));
+    }
+    for (const row of rows) {
+      const reply = groups.get(row.reply_to_id);
+      row.attachments = row.is_deleted ? [] : groups.get(row.id)?.files || [];
+      row.reply_attachments = !row.is_deleted && reply && reply.chat_id === row.chat_id ? reply.files : [];
+    }
+    return rows;
   }
   function attach(row) {
     if (row) {
@@ -61,7 +91,7 @@ function createMessageAttachments(db, uploadsDir) {
       SELECT 1 FROM document_assets WHERE file_id=? UNION ALL
       SELECT 1 FROM voice_messages WHERE transcription_file_id=? LIMIT 1`).get(id, id, id, id));
   }
-  return { get, attach, save, validate, isReferenced };
+  return { get, attach, attachPage, save, validate, isReferenced };
 }
 
 module.exports = { initMessageAttachmentsSchema, createMessageAttachments };

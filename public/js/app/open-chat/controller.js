@@ -202,8 +202,8 @@
 
     function endChatOpenTransition(seq, chatId = getCurrentChatId()) {
       if (!isCurrentChatOpenTransition(seq, chatId)) return false;
+      // Keep the signal until the next open to cancel a slow background refresh.
       chatOpenInProgress = false;
-      chatMessageAbortController = null;
       actions.setChatHydrating?.(false);
       actions.flushDeferredRecoverySync?.();
       return true;
@@ -251,9 +251,24 @@
       let committedWindow = false;
       let revealedWindow = false;
       let postOpenScheduled = false;
-      const openStartedAt = win.performance?.now?.() || Date.now();
       const isCurrentOpen = () => isCurrentChatOpenTransition(seq, targetChatId);
-
+      let pageRequest;
+      const requestWindow = () => {
+        if (pageRequest) return pageRequest;
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE), meta: '1' });
+        if (restoreAnchor?.messageId && !restoreAnchor.atBottom) params.set('anchor', String(restoreAnchor.messageId));
+        perf?.mark?.('bananza:open-chat-network-start');
+        pageRequest = pages.fetchMessagesPage(targetChatId, params, { signal: controller.signal })
+          .finally(() => {
+            if (!isCurrentOpen()) return;
+            perf?.mark?.('bananza:open-chat-network-end');
+            perf?.measure?.('bananza:open-chat-network', 'bananza:open-chat-network-start', 'bananza:open-chat-network-end');
+          });
+        // The network may fail before IndexedDB has yielded the local window.
+        pageRequest.catch(() => {});
+        return pageRequest;
+      };
+      const openStartedAt = win.performance?.now?.() || Date.now();
       const scheduleMessageWindowWarmup = (msgs = []) => {
         const list = Array.isArray(msgs) ? msgs.slice(0) : [];
         scheduleIdleTask(() => {
@@ -290,7 +305,7 @@
         // A background response belongs to the current reading position, not
         // the position captured when the user originally opened this chat.
         const refreshAnchor = revealedWindow ? scroll.captureScrollAnchor() : null;
-        perf?.mark?.('bananza:open-chat-data-ready');
+        if (!revealedWindow) perf?.mark?.('bananza:open-chat-data-ready');
         const mediaAnchor = revealedWindow ? refreshAnchor : restoreAnchor;
         const shouldAutoScrollRenderedMedia = Boolean(mediaAnchor?.atBottom || !mediaAnchor?.messageId);
         const firstId = pages.minMessageId(list);
@@ -308,30 +323,38 @@
 
         setHasMoreBefore(page?.hasMoreBefore ?? (source === 'cache' ? cacheHasMoreBefore : networkHasMoreBefore));
         setHasMoreAfter(page?.hasMoreAfter ?? fallbackHasMoreAfter);
-        actions.replaceRenderedMessages?.(list, {
+        const changed = actions.replaceRenderedMessages?.(list, {
           pinEvents,
           systemEvents,
           mediaAutoScrollToBottom: shouldAutoScrollRenderedMedia,
           preserveUnchangedRows: revealedWindow,
         });
-        perf?.mark?.('bananza:open-chat-first-render');
-        perf?.measure?.('bananza:open-chat-render', 'bananza:open-chat-data-ready', 'bananza:open-chat-first-render');
+        if (!revealedWindow) {
+          perf?.mark?.('bananza:open-chat-first-render');
+          perf?.measure?.('bananza:open-chat-render', 'bananza:open-chat-data-ready', 'bananza:open-chat-first-render');
+        }
         setStateMessages(list);
         if (!isCurrentOpen()) return false;
         committedWindow = true;
+        if (revealedWindow && changed === false) return true;
         if (revealedWindow) applyOpenScroll(refreshAnchor);
         actions.renderOutboxForChat?.(targetChatId)?.catch?.(() => {});
         return true;
       };
 
-      const revealCommittedWindow = () => {
+      const revealCommittedWindow = ({ retained = false } = {}) => {
         if (!isCurrentOpen() || revealedWindow) return;
         revealedWindow = true;
         actions.revealActiveMobileChatRoute?.({ suppressHistoryPush, chatId: targetChatId });
         applyOpenScroll();
         actions.revealChatHydration?.(seq, targetChatId);
-        finishVisibleOpen();
+        if (!retained) finishVisibleOpen();
         schedulePostOpenWork();
+        win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+          if (!isCurrentOpen()) return;
+          perf?.mark?.('bananza:open-chat-painted');
+          perf?.measure?.('bananza:open-chat-to-paint', 'bananza:open-chat-start', 'bananza:open-chat-painted');
+        }));
         perf?.mark?.('bananza:open-chat-end');
         perf?.measure?.('bananza:open-chat-total', 'bananza:open-chat-start', 'bananza:open-chat-end');
         perf?.measure?.('bananza:open-chat-data', 'bananza:open-chat-start', 'bananza:open-chat-data-ready');
@@ -400,17 +423,7 @@
           elapsedMs: Math.round(networkStartedAt - openStartedAt),
           anchor: restoreAnchor?.messageId || null,
         });
-        const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
-        params.set('meta', '1');
-        if (restoreAnchor?.messageId && !restoreAnchor?.atBottom) params.set('anchor', String(restoreAnchor.messageId));
-        perf?.mark?.('bananza:open-chat-network-start');
-        let result = null;
-        try {
-          result = await pages.fetchMessagesPage(targetChatId, params, { signal: controller.signal });
-        } finally {
-          perf?.mark?.('bananza:open-chat-network-end');
-          perf?.measure?.('bananza:open-chat-network', 'bananza:open-chat-network-start', 'bananza:open-chat-network-end');
-        }
+        const result = await requestWindow();
         pages.debugMessageCache('network-window-done', {
           chatId: targetChatId,
           fetchMs: Math.round((win.performance?.now?.() || Date.now()) - networkStartedAt),
@@ -505,11 +518,27 @@
             await syncNewMessagesAfter(renderedMax, { maxPages: RECOVERY_CATCHUP_MAX_PAGES });
           }
         } catch (error) {
-          if (!actions.isAbortError?.(error)) updateHasMoreAfterFromChat(targetChatId);
+          if (isCurrentOpen() && !actions.isAbortError?.(error)) updateHasMoreAfterFromChat(targetChatId);
         }
       };
 
-      if (previousChatId) {
+      // Back hides the chat scene without destroying it. Do not reset the
+      // composer, read scroll geometry under display:none or remount images.
+      if (sameChat && !explicitAnchorId && actions.isChatBehindSidebar?.()
+          && Number(chat.last_message_id || 0) <= scroll.getMaxRenderedMessageId()
+          && Number(getMessagesEl()?.querySelector('.msg-row[data-msg-id]')?.__messageData?.chat_id) === targetChatId) {
+        restoreAnchor = scroll.anchorForChatOpen(chat, state.getScrollRestoreMode?.());
+        committedWindow = true;
+        perf?.mark?.('bananza:open-chat-data-ready');
+        perf?.mark?.('bananza:open-chat-first-render');
+        perf?.measure?.('bananza:open-chat-render', 'bananza:open-chat-data-ready', 'bananza:open-chat-first-render');
+        revealCommittedWindow({ retained: true });
+        actions.loadChatPins?.(targetChatId)?.catch?.(() => {});
+        syncCachedOpenInBackground();
+        return;
+      }
+
+      if (previousChatId && !actions.isChatBehindSidebar?.()) {
         scroll.flushCurrentChatScrollAnchor(previousChatId, { force: true, allowPendingMedia: true });
       }
       if (previousChatId && !sameChat) {
@@ -552,18 +581,21 @@
       dom.loadMoreWrap?.classList?.add('hidden');
       setLoadMoreAfterLoading(false);
 
+      requestWindow();
       try {
         const cache = getCache();
         if (cache) {
           const cacheStartedAt = win.performance?.now?.() || Date.now();
           perf?.mark?.('bananza:open-chat-cache-read-start');
           try {
-            cachedRange = await pages.readCachedChatRange(targetChatId);
+            const latest = !restoreAnchor?.messageId || restoreAnchor.atBottom;
+            [cachedRange, cachedMsgs] = await Promise.all([
+              pages.readCachedChatRange(targetChatId),
+              latest ? cache.readLatest(targetChatId, { limit: PAGE_SIZE })
+                : cache.readAround(targetChatId, restoreAnchor.messageId, { limit: PAGE_SIZE }),
+            ]);
+            if (!isCurrentOpen()) return;
             mediaPlayback.primeMediaPlaybackCompletedCache(targetChatId, cachedRange).catch(() => {});
-            const preferLatestCachedWindow = !restoreAnchor?.messageId || restoreAnchor?.atBottom;
-            cachedMsgs = preferLatestCachedWindow
-              ? await cache.readLatest(targetChatId, { limit: PAGE_SIZE })
-              : await cache.readAround(targetChatId, restoreAnchor.messageId, { limit: PAGE_SIZE });
           } finally {
             perf?.mark?.('bananza:open-chat-cache-read-end');
             perf?.measure?.('bananza:open-chat-cache-read', 'bananza:open-chat-cache-read-start', 'bananza:open-chat-cache-read-end');
@@ -596,7 +628,6 @@
                 : Boolean(pages.getChatLastMessageId(targetChatId, pages.maxMessageId(cachedMsgs)) > pages.maxMessageId(cachedMsgs)),
             }, { source: 'cache' });
             revealCommittedWindow();
-            scheduleMessageWindowWarmup(cachedMsgs);
             syncCachedOpenInBackground();
             return;
           }
@@ -612,7 +643,8 @@
             readReceipts.applyOwnReadStateToMessages(targetChatId, cachedMsgs);
             if (!await commitMessageWindow(cachedMsgs, null, { source: 'cache' })) return;
           } else {
-            actions.renderOutboxForChat?.(targetChatId)?.catch?.(() => {});
+            // A failed cold request must never expose the previous chat.
+            await commitMessageWindow([], null, { source: 'cache' });
             if (!isCurrentOpen()) return;
           }
         }
@@ -934,14 +966,14 @@
             writeEmptyMeta: true,
             lastKnownServerId: serverLastId,
           });
-          pages.warmMessageWindowAssets(chat, msgs);
+
           return msgs.length > 0;
         }
 
         let cursor = cachedMax;
         let wroteAny = false;
         for (let pageIndex = 0; pageIndex < MESSAGE_BACKGROUND_SYNC_MAX_PAGES; pageIndex += 1) {
-          if (!shouldBackgroundSyncMessages()) break;
+          if (!shouldBackgroundSyncMessages() || chatId === getCurrentChatId()) break;
           const params = new URLSearchParams({ limit: String(PAGE_SIZE), meta: '1', after: String(cursor) });
           const result = await pages.fetchMessagesPage(chatId, params);
           const msgs = result.messages || [];
@@ -960,7 +992,7 @@
             });
             break;
           }
-          pages.warmMessageWindowAssets(chat, msgs);
+
           wroteAny = true;
           const fetchedLastId = pages.maxMessageId(msgs);
           if (!fetchedLastId || fetchedLastId <= cursor || !(result.page.hasMoreAfter ?? (msgs.length >= PAGE_SIZE))) break;

@@ -282,7 +282,7 @@
       const nextLanguage = normalizeUiLanguage(language);
       setCurrentUiLanguage(nextLanguage);
       i18n?.setLanguage?.(nextLanguage, { persist });
-      doc.documentElement.lang = nextLanguage;
+      if (doc.documentElement.lang !== nextLanguage) doc.documentElement.lang = nextLanguage;
       if (getCurrentUser()) updateCurrentUserPatch({ ui_language: nextLanguage }, persist);
       syncLanguageSettingsButton();
       renderLanguagePicker();
@@ -319,7 +319,7 @@
       renderPollStylePicker();
       renderModalAnimationOptions();
       renderLanguagePicker();
-      i18n?.applyStaticDom?.(doc);
+      // setLanguage owns the full translation pass. Newly mounted controls are observed.
       actions.refreshLocalizedUiRuntime?.();
     }
 

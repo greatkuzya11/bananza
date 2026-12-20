@@ -66,11 +66,6 @@
             updateChatListLastMessage(msg.message);
             chatListControllers.activity.remove(msg.message.chat_id, msg.message.user_id);
             try { if (window.messageCache) window.messageCache.upsertMessage(msg.message).catch(()=>{}); } catch (e) {}
-            try {
-              if (msg.message.file_type === 'image' && msg.message.file_stored && window.cacheAssets) {
-                window.cacheAssets([getAttachmentPreviewUrl(msg.message)]).catch(()=>{});
-              }
-            } catch (e) {}
             // Track unread for non-current chats
             if (!isVisibleCurrentChat && msg.message.user_id !== currentUser.id) {
               chatListService.incrementUnread(msg.message.chat_id, msg.message.id);
@@ -546,6 +541,7 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
         window.BananzaVoiceHooks?.refreshComposerState?.();
         updateComposerAiOverrideState().catch(() => {});
       }
+      const memberRequests = new Map();
       function updateChatStatus() {
         const chat = chats.find(c => c.id === currentChatId);
         if (!chat) return;
@@ -580,13 +576,15 @@ function updateVisibleOwnReadState(chatId = currentChatId) {
                 : `${count}/${total} ${t('visible online')}`;
               chatStatus.style.color = '';
           } else {
-            // Fallback: show global online count, then asynchronously prime the cache
-            const onlineCount = [...onlineUsers].length;
+            // Share the outstanding members lookup across presence events.
+            if (memberRequests.has(chat.id)) return;
             chatStatus.textContent = t('Loading presence...');
             chatStatus.style.color = '';
             (async () => {
               try {
-                const fetched = await api(`/api/chats/${chat.id}/members`);
+                const request = api(`/api/chats/${chat.id}/members`);
+                memberRequests.set(chat.id, request);
+                const fetched = await request.finally(() => memberRequests.delete(chat.id));
                 if (fetched && currentChatId === chat.id) {
                   chatMembersCache.set(chat.id, fetched);
                   updateChatStatus();

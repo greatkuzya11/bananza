@@ -301,7 +301,10 @@
 
       let session = null;
       try {
-        session = await api(`/api/documents/${id}/session`);
+        [session] = await Promise.all([
+          api(`/api/documents/${id}/session`),
+          win.BananzaDocumentEditor ? null : win.BananzaApp?.featureLoader?.loadFeature('document-editor'),
+        ]);
       } catch (error) {
         if (seq === openSeq && Number(activeChatId) === id) {
           setEditorLoading(false);

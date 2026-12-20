@@ -246,6 +246,24 @@ test('message modules publish expected factories', () => {
   dom.window.close();
 });
 
+test('offscreen lazy previews do not block scroll anchors while waiting for load', () => {
+  const dom = createAppDom();
+  loadAppRuntimeScripts(dom);
+  const { window } = dom;
+  const state = window.BananzaApp.messages.state.createMessageState();
+  const photo = window.document.createElement('div');
+  photo.innerHTML = '<img class="msg-image" loading="lazy">';
+  state.markPendingMediaBottomScroll(photo);
+  assert.equal(state.hasPendingMediaBottomScroll(), false);
+  assert.equal(state.getPendingMediaBottomScrollRows()[0], photo);
+  const video = window.document.createElement('div');
+  state.markPendingMediaBottomScroll(video);
+  assert.equal(state.hasPendingMediaBottomScroll(), true);
+  state.clearPendingMediaBottomScroll(video);
+  assert.equal(state.hasPendingMediaBottomScroll(), false);
+  dom.window.close();
+});
+
 test('message renderer mixes chat system events into an empty timeline and deduplicates them', () => {
   const dom = createAppDom();
   loadAppRuntimeScripts(dom);

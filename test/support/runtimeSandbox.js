@@ -20,6 +20,8 @@ const ROOT_FILES = [
   'messageActions.js',
   'messageCopy.js',
   'messageAttachments.js',
+  'imageThumbnails.js',
+  'staticAssets.js',
   'mentionTokens.js',
   'networkSafety.js',
   'polls.js',

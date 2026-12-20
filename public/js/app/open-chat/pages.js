@@ -16,7 +16,6 @@
   function createMessagePagesController(options = {}) {
     const opts = objectOrDefault(options);
     const config = objectOrDefault(opts.config);
-    const attachments = objectOrDefault(opts.attachments || root.attachments);
     const state = objectOrDefault(opts.state);
     const actions = objectOrDefault(opts.actions);
     const storage = opts.storage || window.localStorage;
@@ -28,15 +27,6 @@
 
     function getCache() {
       return opts.cache || window.messageCache || null;
-    }
-
-    function getAttachmentPreviewUrl(source) {
-      if (typeof attachments.getAttachmentPreviewUrl === 'function') {
-        return attachments.getAttachmentPreviewUrl(source);
-      }
-      if (!source) return '';
-      if (typeof source === 'string') return `/uploads/${encodeURIComponent(source)}/preview`;
-      return source.client_file_url || (source.file_stored ? `/uploads/${encodeURIComponent(source.file_stored)}/preview` : '');
     }
 
     function normalizePinEvent(raw = {}) {
@@ -255,11 +245,11 @@
         try {
           const assetUrls = new Set();
           if (chat?.background_url) assetUrls.add(chat.background_url);
+          // Let native lazy images request previews as they approach the viewport.
           for (const message of messages || []) {
             if (message.avatar_url) assetUrls.add(message.avatar_url);
-            if (message.file_type === 'image' && message.file_stored) assetUrls.add(getAttachmentPreviewUrl(message));
           }
-          await cacheAssets(Array.from(assetUrls).slice(0, 24));
+          await cacheAssets(Array.from(assetUrls).slice(0, 4));
         } catch (e) {}
       })();
     }

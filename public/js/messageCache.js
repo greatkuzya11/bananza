@@ -13,11 +13,11 @@
   const STORE_CHAT_META = 'chat_meta';
   const INDEX_USER_CHAT_ID = 'by_user_chat_id';
   const INDEX_OUTBOX_USER_CHAT_CREATED = 'by_user_chat_created';
-  const ASSET_CACHE = 'bananza-assets-v2';
-  const OLD_ASSET_CACHES = ['bananza-assets-v1'];
+  const ASSET_CACHE = 'bananza-assets-v3';
+  const OLD_ASSET_CACHES = ['bananza-assets-v1', 'bananza-assets-v2'];
   const OLD_DB_NAMES = ['bananza-cache-v1'];
   const DEFAULT_MESSAGE_LIMIT = 800;
-  const MAX_PREFETCH_ASSETS = 24;
+  const MAX_PREFETCH_ASSETS = 4;
   const DB_OPEN_TIMEOUT_MS = 450;
 
   let currentUserId = null;
@@ -318,7 +318,11 @@
       const row = normalizeMessage(cid, msg);
       if (!row) continue;
       const id = normalizeId(row.id);
+      const previous = map.get(id);
       const next = { ...row, id };
+      if (previous?.previewDimensions && previous.file_stored === next.file_stored && !next.is_deleted) {
+        next.previewDimensions = previous.previewDimensions;
+      }
       map.set(id, next);
       rows.push(next);
     }
@@ -540,13 +544,17 @@
     if (!currentUserId || !cid) return false;
     return !!(await withStore('readwrite', (store) => {
       const index = store.index(INDEX_USER_CHAT_ID);
-      const req = index.openCursor(rangeForChat(cid), 'prev');
+      const req = index.openKeyCursor(rangeForChat(cid), 'prev');
       let seen = 0;
       req.onsuccess = () => {
         const cursor = req.result;
         if (!cursor) return;
-        seen += 1;
-        if (seen > max) store.delete(cursor.primaryKey);
+        if (!seen) {
+          seen = max;
+          cursor.advance(max);
+          return;
+        }
+        store.delete(cursor.primaryKey);
         cursor.continue();
       };
       return true;
@@ -567,10 +575,7 @@
       replaceRange,
     });
     withStore('readwrite', (store) => {
-      for (const msg of messages) {
-        const row = normalizeMessage(cid, msg);
-        if (row) store.put(row);
-      }
+      for (const row of rows) if (row.userId === currentUserId && !isHidden(row.id)) store.put(row);
       return true;
     }).then(async (ok) => {
       if (!ok) return;
@@ -975,33 +980,37 @@
     return !!(clearMessages || clearOutbox || clearPages || clearMediaPages || clearChatMeta);
   }
 
-  function isCacheableAsset(url) {
-    let parsed;
-    try { parsed = new URL(url, location.origin); } catch { return null; }
-    if (parsed.origin !== location.origin) return null;
-    const path = parsed.pathname.toLowerCase();
-    const isUploadImage = path.startsWith('/uploads/avatars/')
-      || path.startsWith('/uploads/backgrounds/')
-      || /^\/uploads\/[^/]+\/preview$/i.test(path)
-      || /^\/uploads\/[^/]+\/poster$/i.test(path)
-      || /\.(png|jpe?g|webp|gif|avif|svg)$/i.test(path);
-    return isUploadImage ? parsed.href : null;
-  }
+  // Protected media belongs to the browser HTTP cache (Vary: Cookie).
+  // CacheStorage does not partition requests by the HttpOnly session cookie.
+  const failedAvatars = new Set();
+  window.isUnavailableAvatar = url => failedAvatars.has(url);
+  document.addEventListener('error', event => {
+    const img = event.target;
+    if (!img.matches?.('img.avatar-img') || navigator.onLine === false) return;
+    const url = img.getAttribute('src');
+    if (!url?.startsWith('/uploads/avatars/')) return;
+    failedAvatars.add(url);
+    if (img.dataset.fallback) img.replaceWith(document.createTextNode(img.dataset.fallback));
+  }, true);
+  window.addEventListener('online', () => failedAvatars.clear());
 
+  const warming = new Map();
   async function cacheAssets(urls = []) {
-    if (!('caches' in window)) return;
-    try {
-      const cache = await caches.open(ASSET_CACHE);
-      const dedup = [...new Set((urls || []).map(isCacheableAsset).filter(Boolean))].slice(0, MAX_PREFETCH_ASSETS);
-      for (const url of dedup) {
-        try {
-          if (await cache.match(url)) continue;
-          const response = await fetch(url, { credentials: 'same-origin', cache: 'no-cache' });
-          const type = response.headers.get('content-type') || '';
-          if (response.ok && type.startsWith('image/')) await cache.put(url, response.clone());
-        } catch (e) {}
+    if (!navigator.serviceWorker?.controller || document.hidden) return;
+    const visible = new Set(Array.from(document.images, img => img.src));
+    for (const raw of new Set(urls.slice(0, MAX_PREFETCH_ASSETS))) {
+      if (failedAvatars.has(raw)) continue;
+      let url;
+      try { url = new URL(raw, location.origin); } catch { continue; }
+      if (url.origin !== location.origin || !url.pathname.startsWith('/uploads/avatars/') || visible.has(url.href)) continue;
+      if (!warming.has(url.href)) {
+        const job = fetch(url.href, { credentials: 'same-origin', priority: 'low' })
+          .then(res => { if (res.status === 404) failedAvatars.add(raw); })
+          .catch(() => {}).finally(() => warming.delete(url.href));
+        warming.set(url.href, job);
       }
-    } catch (e) {}
+      await warming.get(url.href);
+    }
   }
 
   async function clearAssetCache() {
@@ -1178,6 +1187,7 @@
     // Gate all reads and late writes synchronously, before IndexedDB work yields.
     ids.forEach(id => hiddenIds.add(id));
     const nextCursor = cursor == null ? hiddenCursor : Math.max(hiddenCursor, Number(cursor) || 0);
+    if (!ids.length && nextCursor === hiddenCursor) return true;
     await withObjectStore(STORE_HIDDEN, 'readwrite', store => {
       ids.forEach(id => store.put({userId:uid,id}));
       store.put({userId:uid,id:0,cursor:nextCursor});
@@ -1185,6 +1195,7 @@
     });
     if (uid !== currentUserId) return false;
     hiddenCursor = nextCursor;
+    if (!ids.length) return true;
     for (const [key,map] of memoryMessages) if (key.startsWith(`${uid}:`)) {
       for (const [id,row] of map) { const clean=sanitizeMessage(row); if(clean) map.set(id,clean); else map.delete(id); }
     }

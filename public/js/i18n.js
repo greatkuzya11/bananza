@@ -3395,6 +3395,7 @@
     });
   }
 
+  let appliedLanguage = null;
   function applyStaticDom(root = document) {
     const target = root?.nodeType ? root : document;
     if (target.nodeType === 3) {
@@ -3411,18 +3412,20 @@
     const textNodes = [];
     while (walker.nextNode()) textNodes.push(walker.currentNode);
     textNodes.forEach(applyTextNode);
-    const elements = target.querySelectorAll ? target.querySelectorAll('*') : [];
+    const elements = target.querySelectorAll ? target.querySelectorAll('[title],[placeholder],[aria-label],[data-i18n],[data-i18n-title],[data-i18n-placeholder],[data-i18n-aria-label],[data-i18n-value]') : [];
     elements.forEach(applyElementAttributes);
-    document.documentElement.lang = language;
-    if (document.title) {
-      document.title = location.pathname.endsWith('/login.html') ? `🍌 ${t('BananZa Login')}` : '🍌 BananZa';
+    if (target === document) {
+      appliedLanguage = language;
+      if (document.documentElement.lang !== language) document.documentElement.lang = language;
+      const title = location.pathname.endsWith('/login.html') ? `🍌 ${t('BananZa Login')}` : '🍌 BananZa';
+      if (document.title && document.title !== title) document.title = title;
     }
   }
 
   function setLanguage(nextLanguage, { persist = true, notify = true } = {}) {
     const normalized = normalizeLanguage(nextLanguage);
     if (language === normalized) {
-      applyStaticDom(document);
+      if (appliedLanguage !== language) applyStaticDom(document);
       return language;
     }
     language = normalized;
@@ -3447,10 +3450,23 @@
   function startObserver() {
     if (observer || typeof MutationObserver !== 'function') return;
     observer = new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        mutation.addedNodes.forEach((node) => applyStaticDom(node));
-        if (mutation.type === 'attributes') applyElementAttributes(mutation.target);
-      });
+      const roots = new Set();
+      const attributes = new Set();
+      for (const mutation of mutations) {
+        if (mutation.type === 'attributes') attributes.add(mutation.target);
+        for (const node of mutation.addedNodes) {
+          if (!node.isConnected || node.matches?.('.ui-glyph,.ui-icon-legacy')) continue;
+          roots.add(node);
+        }
+      }
+      function covered(node) {
+        for (let parent = node.parentNode; parent; parent = parent.parentNode) {
+          if (roots.has(parent) && !isSkippedSubtree(parent)) return true;
+        }
+        return false;
+      }
+      for (const node of roots) if (!covered(node)) applyStaticDom(node);
+      for (const el of attributes) if (el.isConnected && !roots.has(el)) applyElementAttributes(el);
     });
     observer.observe(document.body, {
       subtree: true,
@@ -3485,7 +3501,7 @@
   wrapDialogs();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
-      applyStaticDom(document);
+      if (appliedLanguage !== language) applyStaticDom(document);
       startObserver();
     }, { once: true });
   } else {

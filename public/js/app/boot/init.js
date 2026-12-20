@@ -115,6 +115,7 @@
         perf?.mark?.('bananza:shell-setup-end');
         perf?.measure?.('bananza:shell-setup', 'bananza:shell-setup-start', 'bananza:shell-setup-end');
     
+        let firstChats;
         // Verify token
         try {
           perf?.mark?.('bananza:auth-restore-start');
@@ -132,8 +133,15 @@
           applyMobileFontSize(currentUser.ui_mobile_font_size);
           applyUiLanguage(currentUser.ui_language || 'ru');
           localStorage.setItem('user', JSON.stringify(currentUser));
-          await window.messageCache?.init?.(currentUser.id);
-          try { await messageUpdates.syncHiddenMessages?.(); } catch {}
+          const localReady = Promise.resolve(window.messageCache?.init?.(currentUser.id))
+            .then(() => messageUpdates.syncHiddenMessages?.()).catch(() => {});
+          // Upgrade pre-session tokens and refresh the media cookie before WS and protected media.
+          const sessionReady = Promise.resolve(authService.ensureServerSession?.()).catch(() => {});
+          const ready = Promise.all([localReady, sessionReady]);
+          perf?.mark?.('bananza:chats-load-start');
+          firstChats = loadChats({ ready });
+          await ready;
+          syncCoreStateFromRuntime();
           hydrateComposerDraftsForCurrentUser({ force: true });
           perf?.mark?.('bananza:auth-restore-end');
           perf?.measure?.('bananza:auth-restore', 'bananza:auth-restore-start', 'bananza:auth-restore-end');
@@ -143,13 +151,6 @@
           return;
         }
     
-        // Upgrade pre-session tokens to revocable sessions and refresh the media cookie
-        // before the WebSocket connects with the token.
-        try {
-          syncCoreStateToRuntime();
-          await authService.ensureServerSession?.();
-          syncCoreStateFromRuntime();
-        } catch {}
 
         // Update UI
         perf?.mark?.('bananza:post-auth-ui-start');
@@ -174,8 +175,7 @@
         connectWS();
         perf?.mark?.('bananza:ws-connect-kickoff-end');
         perf?.measure?.('bananza:ws-connect-kickoff', 'bananza:ws-connect-kickoff-start', 'bananza:ws-connect-kickoff-end');
-        perf?.mark?.('bananza:chats-load-start');
-        await loadChats();
+        await firstChats;
         perf?.mark?.('bananza:chats-load-end');
         perf?.measure?.('bananza:chats-load', 'bananza:chats-load-start', 'bananza:chats-load-end');
         chatListStore.setInitialChatLoadFinished(true);
@@ -202,9 +202,14 @@
         }
     
         perf?.mark?.('bananza:app-interactive');
+        // Include network and script loading before the performance helper runs.
+        if (typeof window.performance?.measure === 'function') {
+          try { window.performance.measure('bananza:navigation-to-interactive', { start: 0, end: 'bananza:app-interactive' }); } catch {}
+        }
         perf?.measure?.('bananza:startup-total', 'bananza:script-start', 'bananza:app-interactive');
         perf?.measure?.('bananza:init-total', 'bananza:init-start', 'bananza:app-interactive');
         perf?.measure?.('bananza:time-to-interactive', 'bananza:script-start', 'bananza:app-interactive');
+        if (window.BananzaAppBridge) window.BananzaAppBridge.isReady = true;
         window.dispatchEvent(new Event('bananza:ready'));
         scheduleMeasuredIdleTask('sound-settings-load', () => loadSoundSettings(), 0);
         scheduleMeasuredIdleTask('notification-settings-load', () => loadNotificationSettings(), 50);

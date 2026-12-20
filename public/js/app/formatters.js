@@ -30,12 +30,16 @@
     return new Date(needsZ ? s + 'Z' : s);
   }
 
+  const clock = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' });
+  const shortDate = new Intl.DateTimeFormat([], { day: 'numeric', month: 'short' });
+  const fullDate = new Intl.DateTimeFormat([], { day: 'numeric', month: 'long', year: 'numeric' });
+
   function formatTime(iso) {
     if (!iso) return '';
     try {
       const d = parseIsoLikeDate(iso);
       if (isNaN(d.getTime())) return 'Invalid Date';
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return clock.format(d);
     } catch {
       return 'Invalid Date';
     }
@@ -48,7 +52,7 @@
       if (isNaN(d.getTime())) return 'Invalid Date';
       const today = new Date();
       if (d.toDateString() === today.toDateString()) return formatTime(iso);
-      return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+      return shortDate.format(d);
     } catch {
       return 'Invalid Date';
     }
@@ -64,7 +68,7 @@
       yesterday.setDate(yesterday.getDate() - 1);
       if (d.toDateString() === today.toDateString()) return t('Today');
       if (d.toDateString() === yesterday.toDateString()) return t('Yesterday');
-      return d.toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+      return fullDate.format(d);
     } catch {
       return 'Invalid Date';
     }

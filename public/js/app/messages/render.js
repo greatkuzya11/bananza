@@ -107,13 +107,20 @@
         if (img.classList.contains('lp-image')) img.style.height = 'auto';
         const remember = () => {
           if (!img.naturalWidth || !img.naturalHeight) return;
+          const msg = row.__messageData;
+          if (img.classList.contains('msg-image') && msg?.file_stored && !imageIntrinsicSizes.has(source)
+              && (msg.previewDimensions?.src !== source || msg.previewDimensions?.width !== img.naturalWidth || msg.previewDimensions?.height !== img.naturalHeight)) {
+            const previewDimensions = { src: source, width: img.naturalWidth, height: img.naturalHeight };
+            window.messageCache?.patchMessage?.(msg.chat_id, msg.id, { previewDimensions })?.catch?.(() => {});
+          }
           imageIntrinsicSizes.delete(source);
           imageIntrinsicSizes.set(source, { width: img.naturalWidth, height: img.naturalHeight });
           if (imageIntrinsicSizes.size > 256) imageIntrinsicSizes.delete(imageIntrinsicSizes.keys().next().value);
           img.setAttribute('width', String(img.naturalWidth));
           img.setAttribute('height', String(img.naturalHeight));
         };
-        const size = imageIntrinsicSizes.get(source);
+        const stored = row.__messageData?.previewDimensions;
+        const size = imageIntrinsicSizes.get(source) || (stored?.src === source ? stored : null);
         if (size) {
           img.setAttribute('width', String(size.width));
           img.setAttribute('height', String(size.height));
@@ -149,8 +156,8 @@
 
     function setupImagePreviewHeightSync() {
       if (!messagesEl) return;
-      syncImagePreviewHeight();
       if (imagePreviewHeightSyncBound) return;
+      syncImagePreviewHeight();
       imagePreviewHeightSyncBound = true;
       if (typeof window.ResizeObserver === 'function') {
         imagePreviewResizeObserver = new window.ResizeObserver(syncImagePreviewHeight);
@@ -458,6 +465,7 @@
       let currentGroupBody = null;
       const items = buildTimelineItems(msgs, pinEvents, systemEvents);
     
+      let prevMsg = null;
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const createdAt = item.created_at;
@@ -494,12 +502,11 @@
     
         const msg = item.message;
         if (isMessageDisplayed(msg?.id)) continue;
-        const prevMessageItem = [...items.slice(0, i)].reverse().find((entry) => entry.kind === 'message');
-        const prevMsg = prevMessageItem?.message || null;
         const sameUser = prevMsg && prevMsg.user_id === msg.user_id && formatDate(prevMsg.created_at) === msgDate;
         const isOwn = msg.user_id === getCurrentUser().id;
         const useGroup = !isOwn || isCompactView();
         const startsGroup = useGroup && (!sameUser || !currentGroupBody);
+        prevMsg = msg;
     
         if (startsGroup) {
           const { group, body } = createMessageGroup(msg, isOwn);
@@ -537,18 +544,45 @@
     
     function messageRenderSignature(message) {
       // IndexedDB adds these owner keys; read receipts are updated separately.
-      const { userId, chatId, is_read, ...content } = message || {};
+      const { userId, chatId, is_read, previewDimensions, ...content } = message || {};
       return JSON.stringify(content, (_key, value) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
         return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
       });
     }
 
+    let renderedEvents = '';
     function replaceRenderedMessages(msgs = [], pinEvents = [], systemEvents = [], options = {}) {
+      const events = JSON.stringify([pinEvents, systemEvents]);
       const reusableRows = options.preserveUnchangedRows
         ? new Map(Array.from(messagesEl.querySelectorAll('.msg-row[data-msg-id]:not([data-outbox="1"])'))
           .map(row => [Number(row.dataset.msgId), row]))
         : null;
+      // Preserve the live tree, including decoded images, focus and playing media.
+      if (reusableRows && renderedEvents === events && renderedMessageIdsMatch(msgs)
+          && messagesEl.querySelectorAll('[data-pin-event-id], [data-system-event-id]').length === pinEvents.length + systemEvents.length) {
+        const changes = [];
+        let sameGroups = true;
+        for (const msg of msgs) {
+          const row = reusableRows.get(Number(msg.id));
+          const old = row?.__messageData;
+          if (!old || old.user_id !== msg.user_id || old.created_at !== msg.created_at
+              || old.chat_id !== msg.chat_id || old.avatar_url !== msg.avatar_url || old.display_name !== msg.display_name) {
+            sameGroups = false;
+            break;
+          }
+          if (messageRenderSignature(old) !== messageRenderSignature(msg)) changes.push(msg);
+          else if (old.is_read !== msg.is_read) {
+            old.is_read = msg.is_read;
+            updateRowStatus(row);
+          }
+        }
+        if (sameGroups) {
+          for (const changed of changes) replaceRenderedMessage(changed, options);
+          return changes.length > 0;
+        }
+      }
+      renderedEvents = events;
       messageState.clearDisplayedMessages();
       messageState.clearDisplayedPinEvents();
       messageState.clearDisplayedSystemEvents?.();
@@ -566,11 +600,6 @@
       list.forEach((msg) => {
         try {
           if (window.messageCache) window.messageCache.upsertMessage(msg).catch(()=>{});
-        } catch (e) {}
-        try {
-          if (msg?.file_type === 'image' && msg.file_stored && window.cacheAssets) {
-            window.cacheAssets([attachmentHelpers.getAttachmentPreviewUrl(msg)]).catch(()=>{});
-          }
         } catch (e) {}
       });
       if (!actions.isLoadingMoreAfter() && list.length) updateHasMoreAfterFromChat(getCurrentChatId());
@@ -642,7 +671,7 @@
     
     
     function messageHasDeferredMediaLayout(msg) {
-      if (!msg || Boolean(msg.is_video_note)) return false;
+      if (!msg || msg.is_video_note || msg.attachments?.length > 1) return false;
       return msg.file_type === 'image' || msg.file_type === 'video';
     }
     
@@ -656,7 +685,11 @@
     
     
     
+    let bottomFrame = 0;
+    let saveAnchorFrame = 0;
     function noteMessageScrollUserIntent() {
+      if (bottomFrame) cancelAnimationFrame(bottomFrame);
+      bottomFrame = 0;
       messageState.noteMediaBottomAutoScrollUserIntent();
     }
     
@@ -665,8 +698,10 @@
     function scheduleMediaBottomScrollAnchorSave(chatId = getCurrentChatId()) {
       const targetChatId = Number(chatId || getCurrentChatId() || 0);
       if (!targetChatId) return;
-      requestAnimationFrame(() => {
-        if (messageState.pendingMediaBottomScrollRows.size) return;
+      if (saveAnchorFrame) cancelAnimationFrame(saveAnchorFrame);
+      saveAnchorFrame = requestAnimationFrame(() => {
+        saveAnchorFrame = 0;
+        if (targetChatId !== Number(getCurrentChatId()) || messageState.hasPendingMediaBottomScroll()) return;
         saveCurrentScrollAnchor(targetChatId, { force: true, allowPendingMedia: true });
       });
     }
@@ -677,16 +712,12 @@
       const targetChatId = Number(chatId || getCurrentChatId() || 0);
       if (!targetChatId) return;
       const guardOptions = { chatId: targetChatId, synchronous: true };
-      scrollToBottom(true, true, guardOptions);
-      requestAnimationFrame(() => {
+      if (bottomFrame) cancelAnimationFrame(bottomFrame);
+      bottomFrame = requestAnimationFrame(() => {
+        bottomFrame = 0;
+        if (Number(getCurrentChatId()) !== targetChatId) return;
         scrollToBottom(true, true, guardOptions);
-        setTimeout(() => {
-          if (Number(getCurrentChatId() || 0) !== targetChatId) return;
-          scrollToBottom(true, true, guardOptions);
-          if (!messageState.pendingMediaBottomScrollRows.size) {
-            saveCurrentScrollAnchor(targetChatId, { force: true, allowPendingMedia: true });
-          }
-        }, 80);
+        scheduleMediaBottomScrollAnchorSave(targetChatId);
       });
     }
     
@@ -824,11 +855,6 @@
       rememberDisplayedMessage(msg.id);
       try {
         if (window.messageCache) window.messageCache.upsertMessage(msg).catch(()=>{});
-      } catch (e) {}
-      try {
-        if (msg.file_type === 'image' && msg.file_stored && window.cacheAssets) {
-          window.cacheAssets([attachmentHelpers.getAttachmentPreviewUrl(msg)]).catch(()=>{});
-        }
       } catch (e) {}
       if (!actions.isLoadingMoreAfter()) updateHasMoreAfterFromChat(getCurrentChatId());
       updateScrollBottomButton();
@@ -1274,7 +1300,7 @@
             if (imageLayoutRetryFrame) return;
             imageLayoutRetryFrame = requestAnimationFrame(() => {
               imageLayoutRetryFrame = 0;
-              finalizeImageLayout();
+              if (row.isConnected) finalizeImageLayout();
             });
             return;
           }
@@ -1301,9 +1327,10 @@
             row.__suppressMediaClickUntil = 0;
             return;
           }
-          openImageViewer(img.src);
+          openImageViewer(img.dataset.original || img.src);
         });
         img.addEventListener('load', finalizeImageLayout);
+        img.addEventListener('error', () => clearPendingMediaBottomScroll(row), { once: true });
         if (img.complete) finalizeImageLayout();
       }
     
@@ -1353,7 +1380,7 @@
             if (videoLayoutRetryFrame) return;
             videoLayoutRetryFrame = requestAnimationFrame(() => {
               videoLayoutRetryFrame = 0;
-              finalizeVideoLayout();
+              if (row.isConnected) finalizeVideoLayout();
             });
             return;
           }

@@ -666,19 +666,22 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
     
       function syncChatAreaMetrics(options = {}) {
         if (!chatArea) return;
-        const force = Boolean(options && typeof options === 'object' && options.force);
-        if (!force && isMobileBaseSceneHardHidden(chatArea)) return;
+        if (!options?.force && isMobileBaseSceneHardHidden(chatArea)) return;
         const rect = chatArea.getBoundingClientRect();
-        const root = document.documentElement;
+        const { style } = document.documentElement;
+        function setMetric(key, value) {
+          const px = value + 'px';
+          if (style.getPropertyValue(key) !== px) style.setProperty(key, px);
+        }
         const width = Math.max(0, rect.width || 0);
         const height = Math.max(0, rect.height || 0);
         const bgHeight = Math.max(height || window.innerHeight || 0, isMobileLayoutViewport() && typeof getMobileViewportBaselineHeight === 'function' ? Number(getMobileViewportBaselineHeight() || 0) || 0 : 0);
-        if (!force && isMobileLayoutViewport() && (!width || !height)) return;
-        root.style.setProperty('--chat-area-left', `${Math.max(0, rect.left || 0)}px`);
-        root.style.setProperty('--chat-area-top', `${Math.max(0, rect.top || 0)}px`);
-        root.style.setProperty('--chat-area-width', `${Math.max(0, width || window.innerWidth || 0)}px`);
-        root.style.setProperty('--chat-area-height', `${Math.max(0, height || window.innerHeight || 0)}px`);
-        root.style.setProperty('--chat-bg-stable-height', `${Math.round(bgHeight)}px`);
+        if (!options?.force && isMobileLayoutViewport() && (!width || !height)) return;
+        setMetric('--chat-area-left', Math.max(0, rect.left || 0));
+        setMetric('--chat-area-top', Math.max(0, rect.top || 0));
+        setMetric('--chat-area-width', width || window.innerWidth || 0);
+        setMetric('--chat-area-height', height || window.innerHeight || 0);
+        setMetric('--chat-bg-stable-height', Math.round(bgHeight));
         queueIosViewportLayoutSync();
       }
     
@@ -1314,12 +1317,12 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
       }
       function setAvatarElementVisual(el, { name = '', color = '#65aadd', avatarUrl = '', fallbackText = '' } = {}) {
         if (!el) return;
-        const resolvedColor = color || '#65aadd', resolvedAvatarUrl = avatarUrl || '', resolvedText = fallbackText || initials(name || '?');
+        const resolvedColor = color || '#65aadd', resolvedAvatarUrl = window.isUnavailableAvatar?.(avatarUrl) ? '' : avatarUrl || '', resolvedText = fallbackText || initials(name || '?');
         const signature = JSON.stringify([name || '', resolvedColor, resolvedAvatarUrl, resolvedText]);
         const currentImg = el.querySelector('img.avatar-img'), currentMatches = resolvedAvatarUrl ? currentImg?.getAttribute('src') === resolvedAvatarUrl : (!currentImg && el.textContent === resolvedText);
         if (el.dataset.avatarVisualSignature === signature && currentMatches) return;
         el.dataset.avatarVisualSignature = signature; el.style.background = resolvedColor;
-        if (resolvedAvatarUrl) { if (!currentMatches) el.innerHTML = `<img class="avatar-img" src="${esc(resolvedAvatarUrl)}" alt="" loading="lazy" onerror="this.remove()">`; return; }
+        if (resolvedAvatarUrl) { if (!currentMatches) el.innerHTML = `<img class="avatar-img" src="${esc(resolvedAvatarUrl)}" data-fallback="${esc(resolvedText)}" alt="" loading="lazy" onerror="this.remove()">`; return; }
         el.textContent = resolvedText;
       }
     
@@ -2332,8 +2335,7 @@ async function submitPollComposer(...args) { return pollComposerController?.subm
           btn.classList.toggle('active', !!state.isPinned);
           btn.classList.toggle('disabled', !!state.disabled);
           btn.disabled = !!state.disabled;
-          btn.title = state.title;
-          btn.innerHTML = state.iconHtml;
+          if (btn.title !== state.title) btn.title = state.title;
         });
       }
     

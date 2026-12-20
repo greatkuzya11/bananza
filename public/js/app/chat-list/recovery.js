@@ -59,8 +59,9 @@
         return;
       }
 
-      recoverySyncRequested = true;
       const elapsed = Date.now() - recoverySyncLastStartedAt;
+      if (reason === 'ws-open' && (recoverySyncPromise || recoverySyncTimer || elapsed < 400) && !pendingRecoveryChatIds.size) return;
+      recoverySyncRequested = true;
       const delay = immediate ? 0 : Math.max(0, RECOVERY_SYNC_MIN_INTERVAL_MS - elapsed);
       clearTimeout(recoverySyncTimer);
       recoverySyncTimer = setTimeout(() => {
@@ -114,7 +115,15 @@
       actions.connectWS?.({ force: shouldRefreshOpenSocket });
     }
 
+    let lastResumeAt = 0;
     function handleAppResume(reason) {
+      if (doc.hidden) {
+        markRequested(reason);
+        return;
+      }
+      const now = Date.now();
+      if (now - lastResumeAt < 250 && !lastHiddenAt && reason !== 'online') return;
+      lastResumeAt = now;
       actions.applyScreenRotationPreference?.({ showStatus: false, reason });
       if (!hasAuth()) return;
       actions.syncMobileBaseSceneState?.({
@@ -125,6 +134,7 @@
       });
       actions.scheduleMobileViewportRecovery?.();
       refreshWebSocketAfterResume();
+      lastHiddenAt = 0;
       scheduleRecoverySync(reason, { immediate: true });
     }
 

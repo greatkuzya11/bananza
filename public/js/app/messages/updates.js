@@ -30,13 +30,13 @@
     let selectionChatId = null, hidingBusy = false;
     const selectionPanel = doc.getElementById('messageSelectionPanel');
 
-    function renderSelection() {
+    function renderSelection(rows = null) {
       if (selectionChatId !== getCurrentChatId()) { selected.clear(); selectionChatId=getCurrentChatId(); }
       if(selectionPanel && selectionPanel.classList.contains('hidden')!==!selected.size)selectionPanel.classList.toggle('hidden',!selected.size);
       const count=doc.getElementById('messageSelectionCount');
       const label=t('Selected messages: {count}').replace('{count}',selected.size);
       if(count && count.textContent!==label)count.textContent=label;
-      messagesEl?.querySelectorAll('[data-msg-id]').forEach(row=>{
+      (Array.isArray(rows) ? rows : messagesEl?.querySelectorAll('[data-msg-id]'))?.forEach(row=>{
         const checked=selected.has(Number(row.dataset.msgId));
         if(row.classList.contains('message-selected')!==checked)row.classList.toggle('message-selected',checked);
         const button=row.querySelector('.msg-select-btn');
@@ -100,7 +100,21 @@
     win.addEventListener('bananza:messages-hidden',event=>removeHiddenSurfaces(event.detail?.messageIds||[]));
     doc.getElementById('hideSelectedMessages')?.addEventListener('click',()=>hideMessages([...selected]));
     doc.getElementById('cancelMessageSelection')?.addEventListener('click',()=>{selected.clear();renderSelection();});
-    if(messagesEl && win.MutationObserver)new win.MutationObserver(renderSelection).observe(messagesEl,{childList:true,subtree:true});
+    if (messagesEl && win.MutationObserver) {
+      new win.MutationObserver(records => {
+        const rows = new Set();
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1 || !node.isConnected || node.matches('.ui-glyph,.ui-icon-legacy')) continue;
+            if (node.matches('[data-msg-id]')) rows.add(node);
+            if (node.matches('.msg-select-btn')) rows.add(node.closest('[data-msg-id]'));
+            node.querySelectorAll('[data-msg-id]').forEach(row => rows.add(row));
+          }
+        }
+        rows.delete(null);
+        if (rows.size || selectionChatId !== getCurrentChatId()) renderSelection([...rows]);
+      }).observe(messagesEl, { childList: true, subtree: true });
+    }
 
     async function deleteMessage(id) {
       if (!(await win.BananzaDialogs.confirm('Delete this message for everyone?'))) return;

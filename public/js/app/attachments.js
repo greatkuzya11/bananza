@@ -36,6 +36,13 @@
     return resolveAttachmentUrl(source, { preview: true });
   }
 
+  function getAttachmentThumbnailUrl(source) {
+    const url = getAttachmentPreviewUrl(source);
+    if (!source || source.client_file_url || !(source.file_size > 32768)
+        || !/^image\/(jpeg|png|webp|avif)$/i.test(source.file_mime)) return url;
+    return url.replace(/\/preview$/, '/thumb');
+  }
+
   function getAttachmentDownloadUrl(source) {
     return resolveAttachmentUrl(source, { preview: false });
   }
@@ -240,7 +247,7 @@
         const title = window.BananzaI18n.t('Voice message');
         return `<span class="quote-attachment" title="${esc(title)}" role="img" aria-label="${esc(title)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></span>`;
       }
-      const src = file.file_type === 'image' ? getAttachmentPreviewUrl(file)
+      const src = file.file_type === 'image' ? getAttachmentThumbnailUrl(file)
         : file.file_type === 'video' ? getAttachmentPosterUrl(file) : '';
       const label = (name.split('.').pop() || window.BananzaI18n?.t('File') || '').slice(0, 5).toUpperCase();
       return `<span class="quote-attachment" title="${esc(name)}"><span>${esc(label)}</span>${src ? `<img src="${esc(src)}" alt="${esc(name)}" loading="lazy" onerror="this.remove()">` : ''}${index === 3 && files.length > 4 ? `<span class="quote-attachment-count">+${files.length - 4}</span>` : ''}</span>`;
@@ -254,6 +261,7 @@
     getStoredAttachmentPosterUrl,
     resolveAttachmentUrl,
     getAttachmentPreviewUrl,
+    getAttachmentThumbnailUrl,
     getAttachmentDownloadUrl,
     getAttachmentPosterUrl,
     isVideoAttachmentMessage,

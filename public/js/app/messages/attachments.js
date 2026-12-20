@@ -26,6 +26,7 @@
     const getAttachmentPreviewUrl = typeof helpers.getAttachmentPreviewUrl === 'function'
       ? helpers.getAttachmentPreviewUrl
       : () => '';
+    const thumbnailUrl = helpers.getAttachmentThumbnailUrl || getAttachmentPreviewUrl;
     const getAttachmentDownloadUrl = typeof helpers.getAttachmentDownloadUrl === 'function'
       ? helpers.getAttachmentDownloadUrl
       : getAttachmentPreviewUrl;
@@ -152,7 +153,7 @@
       const posterAttr = posterUrl ? ` poster="${esc(posterUrl)}"` : '';
       switch (msg.file_type) {
         case 'image':
-          return `<img class="msg-image" src="${previewUrl}" alt="${esc(msg.file_name)}">`;
+          return `<img class="msg-image" src="${esc(thumbnailUrl(msg))}" data-original="${esc(previewUrl)}" loading="lazy" decoding="async" alt="${esc(msg.file_name)}">`;
         case 'audio':
           return `<div class="msg-audio">
           <div style="font-size:13px;margin-bottom:4px">&#127925; ${esc(msg.file_name)}</div>
@@ -191,11 +192,11 @@
       if (media.length) {
         html += `<div class="msg-album msg-album-${Math.min(media.length, 4)}">`;
         media.forEach(({ file, index }, tileIndex) => {
-          const src = file.file_type === 'video' ? getAttachmentPosterUrl(file) : getAttachmentPreviewUrl(file);
+          const src = file.file_type === 'video' ? getAttachmentPosterUrl(file) : thumbnailUrl(file);
           const remaining = tileIndex === 3 ? media.length - 4 : 0;
           const label = remaining > 0 ? t('Show {count} more attachments', { count: remaining }) : file.file_name;
           html += `<button type="button" class="msg-album-tile" data-attachment-index="${index}" aria-label="${esc(label)}"${tileIndex >= 4 ? ' hidden' : ''}${remaining > 0 ? ' aria-expanded="false"' : ''}>
-            ${src ? `<img class="msg-album-thumb" src="${esc(src)}" alt="${esc(file.file_name)}" loading="lazy">` : `<span class="msg-album-fallback">${esc(file.file_name)}</span>`}
+            ${src ? `<img class="msg-album-thumb" decoding="async" src="${esc(src)}" alt="${esc(file.file_name)}" loading="lazy">` : `<span class="msg-album-fallback">${esc(file.file_name)}</span>`}
             ${file.file_type === 'video' ? '<span class="msg-album-play" aria-hidden="true">&#9654;</span>' : ''}
             ${remaining > 0 ? `<span class="msg-album-more" aria-hidden="true"><span>+${remaining}</span><span class="msg-album-more-label">${esc(t('Show all'))}</span></span>` : ''}
           </button>`;

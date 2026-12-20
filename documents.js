@@ -12,6 +12,7 @@ const { yXmlFragmentToProseMirrorRootNode } = require('y-prosemirror');
 const { setupWSConnection, setPersistence, docs: documentRooms } = require('y-websocket/bin/utils');
 const { v4: uuidv4 } = require('uuid');
 const { deleteVideoPoster } = require('./videoPosters');
+const { removeUploadAndThumbnail } = require('./imageThumbnails');
 const {
   GENERAL_UPLOAD_LIMIT_BYTES,
   GENERAL_UPLOAD_LIMIT_LABEL,
@@ -318,7 +319,7 @@ function createDocumentsFeature({
     rows.forEach((row) => {
       const storedName = path.basename(String(row.stored_name || ''));
       if (!storedName) return;
-      fs.unlink(path.join(uploadsDir, storedName), () => {});
+      void removeUploadAndThumbnail(uploadsDir, storedName);
       deleteVideoPoster(uploadsDir, storedName);
     });
     return rows;

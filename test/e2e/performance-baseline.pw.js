@@ -53,6 +53,7 @@ const OPEN_CHAT_MARKS = [
 
 const OPEN_CHAT_MEASURES = [
   'bananza:open-chat-total',
+  'bananza:open-chat-to-paint',
   'bananza:open-chat-data',
   'bananza:open-chat-render',
   'bananza:open-chat-network',
@@ -85,6 +86,7 @@ function baselineFromSummary(summary) {
     soundSettings: Math.round(measures['bananza:sound-settings-load'] || 0),
     emojiRecent: Math.round(measures['bananza:emoji-recent-load'] || 0),
     openChatTotal: Math.round(measures['bananza:open-chat-total'] || 0),
+    openChatToPaint: Math.round(measures['bananza:open-chat-to-paint'] || 0),
     openChatData: Math.round(measures['bananza:open-chat-data'] || 0),
     openChatRender: Math.round(measures['bananza:open-chat-render'] || 0),
     openChatNetwork: Math.round(measures['bananza:open-chat-network'] || 0),
@@ -118,6 +120,12 @@ test('frontend performance baseline exposes startup and open-chat timings', asyn
   });
   await installAuthenticatedSession(page, adminSession);
 
+  await page.addInitScript(() => {
+    window.__longTasks = [];
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) window.__longTasks.push(entry.duration);
+    }).observe({ type: 'longtask', buffered: true });
+  });
   await page.goto(baseUrl);
   await expect(page.locator('#chatList')).toBeVisible();
   await page.waitForFunction(() => {
@@ -144,7 +152,8 @@ test('frontend performance baseline exposes startup and open-chat timings', asyn
   await page.waitForFunction(() => {
     const measures = window.BananzaAppBridge?.__testing?.getPerformanceSummary?.()?.measures || {};
     return Number.isFinite(measures['bananza:open-chat-total'])
-      && Number.isFinite(measures['bananza:open-chat-warmup']);
+      && Number.isFinite(measures['bananza:open-chat-warmup'])
+      && Number.isFinite(measures['bananza:open-chat-to-paint']);
   });
 
   const summary = await getPerformanceSummary(page);
@@ -153,5 +162,15 @@ test('frontend performance baseline exposes startup and open-chat timings', asyn
   expect(Array.isArray(summary.entries)).toBe(true);
   expect(summary.entries.length).toBeGreaterThan(0);
 
-  console.log(`[perf-baseline:${testInfo.project.name}] ${JSON.stringify(baselineFromSummary(summary))}`);
+  const stats = await page.evaluate(() => {
+    const transfers = performance.getEntriesByType('resource')
+      .filter(entry => entry.initiatorType === 'img' && entry.transferSize > 0);
+    return {
+      longTasksOver100ms: window.__longTasks.filter(ms => ms > 100).length,
+      maxTaskMs: Math.round(Math.max(0, ...window.__longTasks)),
+      imageTransfers: transfers.length,
+      repeatedImageTransfers: transfers.length - new Set(transfers.map(entry => entry.name)).size,
+    };
+  });
+  console.log(`[perf-baseline:${testInfo.project.name}] ${JSON.stringify({ ...baselineFromSummary(summary), ...stats })}`);
 });

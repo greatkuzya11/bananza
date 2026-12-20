@@ -191,13 +191,13 @@
       }
       if (chat && chat.type === 'private' && chat.private_user) {
         const user = chat.private_user;
-        if (user.avatar_url) {
-          return `<div class="chat-item-avatar" style="background:${esc(user.avatar_color || '#65aadd')}"><img class="avatar-img" src="${esc(user.avatar_url)}" alt="" loading="lazy" onerror="this.remove()">`;
+        if (user.avatar_url && !win.isUnavailableAvatar?.(user.avatar_url)) {
+          return `<div class="chat-item-avatar" style="background:${esc(user.avatar_color || '#65aadd')}"><img class="avatar-img" src="${esc(user.avatar_url)}" data-fallback="${esc(initials(user.display_name || chat.name))}" alt="" loading="lazy" onerror="this.remove()">`;
         }
         return `<div class="chat-item-avatar" style="background:${esc(user.avatar_color || '#65aadd')}">${esc(initials(user.display_name || chat.name))}`;
       }
-      if (chat && chat.avatar_url) {
-        return `<div class="chat-item-avatar" style="background:#5eb5f7"><img class="avatar-img" src="${esc(chat.avatar_url)}" alt="" loading="lazy" onerror="this.remove()">`;
+      if (chat && chat.avatar_url && !win.isUnavailableAvatar?.(chat.avatar_url)) {
+        return `<div class="chat-item-avatar" style="background:#5eb5f7"><img class="avatar-img" src="${esc(chat.avatar_url)}" data-fallback="${esc(initials(chat.name))}" alt="" loading="lazy" onerror="this.remove()">`;
       }
       const icon = chat && chat.type === 'general' ? '\uD83C\uDF10' : '\uD83D\uDC65';
       return `<div class="chat-item-avatar" style="background:#5eb5f7">${icon}`;
@@ -239,15 +239,18 @@
         : Boolean(typeof actions.isChatPinned === 'function' ? actions.isChatPinned(chat) : chat && chat.is_pinned);
       const activeCall = getActiveCallForChatListItem(chat && chat.id);
       const hasActiveCall = Boolean(activeCall);
-      el.className = 'chat-item'
+      const className = 'chat-item'
         + (isActive ? ' active' : '')
         + (pinned ? ' is-pinned' : '')
         + (isDocumentChat(chat) ? ' is-document' : '')
         + (hiddenSearchResult ? ' is-hidden-search-result' : '')
         + (hasActiveCall ? ' has-active-call' : '');
-      el.dataset.chatId = chat && chat.id;
-      el.dataset.pinned = pinned ? '1' : '0';
-      el.dataset.listKey = listKey;
+      if (el.className !== className) el.className = className;
+      if (el.dataset.listKey !== listKey) {
+        el.dataset.chatId = chat && chat.id;
+        el.dataset.listKey = listKey;
+      }
+      if (el.dataset.pinned !== (pinned ? '1' : '0')) el.dataset.pinned = pinned ? '1' : '0';
 
       const displayName = chat && chat.name || '';
       const onlineUsers = getOnlineUsers();
@@ -404,6 +407,19 @@
       return el;
     }
 
+    function syncChildren(parent, rows) {
+      let next = parent.firstChild;
+      for (const row of rows) {
+        if (row === next) next = next.nextSibling;
+        else parent.insertBefore(row, next);
+      }
+      while (next) {
+        const stale = next;
+        next = next.nextSibling;
+        stale.remove();
+      }
+    }
+
     function renderChatListInto(parent = getChatListEl(), {
       filter = '',
       folderId = folderStore.activeFolderId,
@@ -411,7 +427,8 @@
     } = {}) {
       if (!(parent instanceof win.HTMLElement)) return null;
       const reusableItems = collectReusableChatListItems(parent);
-      const fragment = doc.createDocumentFragment();
+      // Queue desired nodes without detaching unchanged rows or restarting images.
+      const desired = [];
       const normalizedFilter = String(filter || '').trim().toLowerCase();
       const activeFolder = getChatFolderForListRender(folderId);
       const renderFolderId = Number(activeFolder && activeFolder.id || 0);
@@ -434,26 +451,24 @@
       }
 
       if (pinnedChats.length) {
-        const pinnedGroup = doc.createElement('div');
+        const pinnedGroup = parent.querySelector(':scope > .chat-list-group--pinned') || doc.createElement('div');
         pinnedGroup.className = 'chat-list-group chat-list-group--pinned';
-        pinnedChats.forEach((chat) => {
-          pinnedGroup.appendChild(createChatListItem(chat, { pinnedOverride: true, reusableItems }));
-        });
-        fragment.appendChild(pinnedGroup);
+        syncChildren(pinnedGroup, pinnedChats.map(chat => createChatListItem(chat, { pinnedOverride: true, reusableItems })));
+        desired.push(pinnedGroup);
       }
 
       regularChats.forEach((chat) => {
-        fragment.appendChild(createChatListItem(chat, {
+        desired.push(createChatListItem(chat, {
           pinnedOverride: activeFolder ? false : null,
           reusableItems,
         }));
       });
 
       if (!pinnedChats.length && !regularChats.length) {
-        appendChatListEmptyState(
+        desired.push(appendChatListEmptyState(
           activeFolder ? tx('\u0412 \u044D\u0442\u043E\u0439 \u043F\u0430\u043F\u043A\u0435 \u043F\u043E\u043A\u0430 \u043D\u0435\u0442 \u0447\u0430\u0442\u043E\u0432') : tx('\u0427\u0430\u0442\u044B \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u044B'),
-          fragment
-        );
+          null
+        ));
       }
 
       if (includeSearchExtras && normalizedFilter && !activeFolder) {
@@ -464,9 +479,9 @@
           ? hiddenResults.filter((chat) => !chats.some((visible) => Number(visible && visible.id) === Number(chat && chat.id)))
           : [];
         if (hiddenMatches.length > 0) {
-          appendChatListSeparator(tx('\u0421\u043A\u0440\u044B\u0442\u044B\u0435 \u0447\u0430\u0442\u044B'), fragment);
+          desired.push(appendChatListSeparator(tx('\u0421\u043A\u0440\u044B\u0442\u044B\u0435 \u0447\u0430\u0442\u044B'), null));
           hiddenMatches.forEach((chat) => {
-            fragment.appendChild(createChatListItem(chat, { hiddenSearchResult: true, reusableItems }));
+            desired.push(createChatListItem(chat, { hiddenSearchResult: true, reusableItems }));
           });
         }
         const privateHumanPeerIds = new Set(
@@ -484,14 +499,14 @@
           )
         ));
         if (matchingUsers.length > 0) {
-          appendChatListSeparator('People & bots', fragment);
+          desired.push(appendChatListSeparator('People & bots', null));
         }
         matchingUsers.forEach((user) => {
-          fragment.appendChild(renderDirectoryUserItem(user));
+          desired.push(renderDirectoryUserItem(user));
         });
       }
 
-      parent.replaceChildren(fragment);
+      syncChildren(parent, desired);
       return {
         activeFolder,
         folderId: renderFolderId,

@@ -806,7 +806,7 @@
       render();
       if (!$('#chatInfoModal')?.classList.contains('hidden')) loadReminders();
     });
-    saveDetectedTimezone();
+    if (window.BananzaAppBridge?.isReady) saveDetectedTimezone();
   }
 
   if (document.readyState === 'loading') {

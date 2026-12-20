@@ -12,7 +12,18 @@
       tx: ctx?.tx || ((text) => String(text == null ? '' : text)),
     };
 
+    let featureRequest;
     async function request(url, opts = {}) {
+      if (url !== '/api/features' || opts.signal || (opts.method || 'GET') !== 'GET') return fetchJson(url, opts);
+      const token = options.getToken?.();
+      if (featureRequest?.token === token && featureRequest?.until > Date.now()) return featureRequest.promise;
+      const promise = fetchJson(url, opts);
+      featureRequest = { token, promise, until: Date.now() + 2000 };
+      promise.catch(() => { if (featureRequest?.promise === promise) featureRequest = null; });
+      return promise;
+    }
+
+    async function fetchJson(url, opts = {}) {
       const requestOptions = { ...opts };
       const headers = { ...(requestOptions.headers || {}) };
       const token = options.getToken?.() || '';

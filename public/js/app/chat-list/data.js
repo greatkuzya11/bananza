@@ -168,7 +168,7 @@
       );
     }
 
-    async function loadChats({ silent = false } = {}) {
+    async function loadChats({ silent = false, ready = null } = {}) {
       const requestId = store.nextChatListRequestSeq();
       store.abortChatListRequest();
       const controller = new AbortController();
@@ -183,11 +183,14 @@
         else setChatListStatus('Refreshing chats...', 'loading');
       }
       try {
-        const nextChats = await api('/api/chats', { signal: controller.signal });
+        const [nextChats] = await Promise.all([
+          api('/api/chats', { signal: controller.signal }),
+          Promise.resolve(actions.loadChatFolders?.({ silent: true, renderAfterLoad: false })).catch(() => {}),
+          ready,
+        ]);
         if (!store.isCurrentChatListRequest(requestId)) return getChats();
         store.setChats(nextChats);
         store.setLoadedOnce(true);
-        await Promise.resolve(actions.loadChatFolders?.({ silent: true, renderAfterLoad: false })).catch(() => {});
         renderer?.renderChatList?.(getChatSearchValue());
         const currentChat = store.getChatById(getCurrentChatId());
         if (currentChat) {

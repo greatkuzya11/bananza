@@ -1256,7 +1256,7 @@
           );
           animation.id = 'sidebarRevealAnimation';
           sidebar.__revealAnimation = animation;
-          sidebar.__revealFallbackTimer = setTimeout(finishReveal, 240);
+          sidebar.__revealFallbackTimer = setTimeout(finishReveal, 340);
           animation.onfinish = finishReveal;
           animation.oncancel = () => {
             if (sidebar.__revealAnimation === animation) sidebar.__revealAnimation = null;
@@ -1267,7 +1267,7 @@
         sidebar.__revealFrame = requestAnimationFrame(() => {
           sidebar.style.transform = 'translate3d(0,0,0)';
           sidebar.__revealFrame = 0;
-          sidebar.__revealFallbackTimer = setTimeout(finishReveal, 240);
+          sidebar.__revealFallbackTimer = setTimeout(finishReveal, 340);
         });
       }
     

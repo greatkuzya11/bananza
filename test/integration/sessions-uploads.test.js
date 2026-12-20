@@ -212,6 +212,8 @@ test('uploads are served only to chat members, uploaders and admins', async () =
   assert.equal(await fetchRaw(`${draftUrl}/preview`, { Cookie: carolCookieSession.cookie }), 200);
   assert.equal(await fetchRaw(draftUrl, { Cookie: outsiderCookieSession.cookie }), 404, 'outsider is denied');
   assert.equal(await fetchRaw(`${draftUrl}/preview`, { Cookie: outsiderCookieSession.cookie }), 404);
+  assert.equal(await fetchRaw(`${draftUrl}/thumb`, { Cookie: outsiderCookieSession.cookie }), 404);
+  assert.equal(await fetchRaw(`${draftUrl}/thumb`, { Cookie: carolCookieSession.cookie }), 200);
   assert.equal(await fetchRaw(draftUrl), 404, 'anonymous is denied');
   assert.equal(await fetchRaw(draftUrl, { Authorization: `Bearer ${carol.token}` }), 200, 'bearer works for API clients');
   assert.equal(await fetchRaw(draftUrl, { Authorization: `Bearer ${admin.token}` }), 200, 'admin sees everything');

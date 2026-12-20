@@ -31,6 +31,10 @@
 
     function syncOverflow() {
       if (!panel || !capsule) return;
+      if (!getOpen()) {
+        panel.classList.remove('is-overflowing');
+        return;
+      }
       // Entry transforms temporarily enlarge scrollWidth. Measure layout widths
       // only, and do not create a scroll surface while the capsule is resizing.
       const resizing = capsule.getAnimations?.().some(animation =>

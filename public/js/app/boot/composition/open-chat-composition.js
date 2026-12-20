@@ -208,6 +208,7 @@
           isChatPinned: (chat) => isChatPinned(chat),
           isDocumentChat: (chat) => documentRuntime?.isDocumentChat?.(chat),
           isMobileLayoutViewport: () => isMobileLayoutViewport(),
+          isChatBehindSidebar: () => isMobileLayoutViewport() && getResolvedMobileBaseScene() === 'sidebar',
           isUiTransitionBusy: () => isUiTransitionBusy(),
           loadChatPins: (chatId) => loadChatPins(chatId),
           loadChatShotState: (chatId, options = {}) => loadChatShotState(chatId, options),

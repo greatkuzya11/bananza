@@ -187,7 +187,7 @@ function collectGalleryItems() {
     if (row?.__messageData?.attachments?.length) return;
     const isImage = el.tagName === 'IMG';
     const source = isImage
-      ? (el.currentSrc || el.src || el.getAttribute('src') || '')
+      ? (el.dataset.original || el.currentSrc || el.src || el.getAttribute('src') || '')
       : (el.querySelector('source')?.getAttribute('src') || el.currentSrc || el.src || '');
     const poster = isImage ? '' : (el.getAttribute('poster') || el.poster || '');
     const fallback = {

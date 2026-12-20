@@ -179,6 +179,8 @@ test('createStreamingBackupArchive streams safe entries without copying excluded
     createRestoreDatabase(liveDbPath);
     db = new Database(liveDbPath);
 
+    fs.mkdirSync(path.join(uploadsDir, 'thumbnails'), { recursive: true });
+    fs.writeFileSync(path.join(uploadsDir, 'thumbnails', 'generated.webp'), 'transient');
     fs.mkdirSync(path.join(uploadsDir, 'nested'), { recursive: true });
     fs.writeFileSync(path.join(uploadsDir, 'note.txt'), 'hello');
     fs.writeFileSync(path.join(uploadsDir, 'nested', 'deep.txt'), 'deep');
@@ -223,6 +225,8 @@ test('createStreamingBackupArchive streams safe entries without copying excluded
     assert.ok(paths.has('uploads'));
     assert.ok(paths.has('uploads/note.txt'));
     assert.ok(paths.has('uploads/nested/deep.txt'));
+    assert.ok(backup.manifest.excluded.includes('uploads/thumbnails/'));
+    assert.equal(paths.has('uploads/thumbnails/generated.webp'), false);
     assert.ok(paths.has('backup-manifest.json'));
     assert.ok(paths.has('.secret'));
     assert.ok(paths.has('.vapid.json'));
@@ -334,9 +338,14 @@ test('selected optional env restore replaces only the explicitly selected file',
     fs.mkdirSync(path.join(tempDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(tempDir, 'logs', 'bananza.log'), 'preserved-log');
     db = new Database(path.join(tempDir, 'bananza.db'));
+    fs.mkdirSync(path.join(uploadsDir, 'thumbnails'), { recursive: true });
+    fs.writeFileSync(path.join(uploadsDir, 'thumbnails', 'generated.webp'), 'transient');
     backup = await createBackupArchive({ db, rootDir: tempDir, uploadsDir, tempDir, optionalComponents: ['env'] });
     assert.ok(backup.manifest.excluded.includes('logs/'));
-    await tar.list({ file: backup.archivePath, onentry: (entry) => assert.ok(!entry.path.startsWith('logs/')) });
+    await tar.list({ file: backup.archivePath, onentry: (entry) => {
+      assert.ok(!entry.path.startsWith('logs/'));
+      assert.ok(!entry.path.startsWith('uploads/thumbnails/'));
+    } });
     fs.writeFileSync(path.join(tempDir, '.env'), 'CURRENT=1');
     session = await createRestorePreview({ archivePath: backup.archivePath, tempDir, rootDir: tempDir });
     assert.ok(session.preview.manifest.excluded.includes('logs/'));
@@ -353,6 +362,7 @@ test('selected optional env restore replaces only the explicitly selected file',
     db.close();
     db = null;
     applyPendingRestoreOnStartup({ rootDir: tempDir, uploadsDir });
+    assert.equal(fs.existsSync(path.join(uploadsDir, 'thumbnails', 'generated.webp')), false);
     assert.equal(fs.readFileSync(path.join(tempDir, '.env'), 'utf8'), 'ARCHIVED=1');
     assert.equal(fs.readFileSync(path.join(tempDir, '.env.local'), 'utf8'), 'LOCAL_CURRENT=1');
     assert.equal(fs.readFileSync(path.join(tempDir, 'logs', 'bananza.log'), 'utf8'), 'preserved-log');

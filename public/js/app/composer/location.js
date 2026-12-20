@@ -309,6 +309,7 @@
       setStatus('');
       byId('locationPickerSearch') && (byId('locationPickerSearch').value = '');
       actions.openModal?.('locationPickerModal', { replaceStack: false, opener: byId('attachMenuLocation') || byId('attachBtn') });
+      if (!win.L) await win.BananzaApp?.featureLoader?.loadFeature('leaflet').catch(() => {});
       win.requestAnimationFrame(() => {
         const map = ensurePickerMap();
         map?.invalidateSize?.();

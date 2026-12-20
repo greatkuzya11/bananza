@@ -247,7 +247,7 @@
     }
 
     function queueMobileViewportLayoutSync() {
-      if (state.viewportFrame) win.cancelAnimationFrame(state.viewportFrame);
+      if (state.viewportFrame) return;
       state.viewportFrame = win.requestAnimationFrame(() => {
         state.viewportFrame = 0;
         syncMobileViewportLayoutState();

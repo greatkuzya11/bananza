@@ -130,7 +130,11 @@ test('cached chat refresh preserves media, current scroll, draft and a single ro
   }
   await page.evaluate(id => window.BananzaAppBridge.openChat(id), chatId);
   await expect(page.locator('#messages .msg-image')).toHaveCount(1);
-  await page.locator('#messages .msg-image').evaluate(img => img.decode());
+  await page.locator('#messages .msg-image').evaluate(async img => {
+    img.loading = 'eager';
+    await img.decode();
+    window.__photoBeforeBack = img;
+  });
   await expect.poll(() => page.evaluate(() => window.BananzaAppBridge.__testing.openChatState().chatOpenInProgress)).toBe(false);
   await page.locator('#backBtn').click();
   await expectMobileScene(page, 'sidebar');
@@ -166,6 +170,7 @@ test('cached chat refresh preserves media, current scroll, draft and a single ro
     await openExistingChat(page, getContext().bobUser.displayName);
     await expectMobileScene(page, 'chat');
     await expect.poll(() => requested).toBe(true);
+    expect(await page.evaluate(() => document.querySelector('#messages .msg-image') === window.__photoBeforeBack)).toBe(true);
     const frames = await page.evaluate(() => {
       cancelAnimationFrame(window.__entryFrame);
       return window.__entryFrames;

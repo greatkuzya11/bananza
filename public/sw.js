@@ -6,7 +6,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys
-        .filter((key) => key === 'bananza-assets-v1')
+        .filter((key) => key === 'bananza-assets-v1' || key === 'bananza-assets-v2')
         .map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
@@ -78,36 +78,39 @@ async function openNotificationTarget(data) {
   await self.clients.openWindow(targetUrl.href);
 }
 
-const ASSET_CACHE = 'bananza-assets-v2';
+const ASSET_CACHE = 'bananza-assets-v3';
+const loading = new Map();
 
-function isCacheableImageRequest(request, url) {
-  if (request.method !== 'GET') return false;
-  if (request.headers.has('range')) return false;
+// Never serve session-bound uploads from an origin-wide cache.
+function publicImage(request) {
+  if (request.method !== 'GET' || request.headers.has('range')) return false;
+  const url = new URL(request.url);
   if (url.origin !== self.location.origin) return false;
-  const path = url.pathname.toLowerCase();
+  const path = url.pathname;
   return path.startsWith('/uploads/avatars/')
-    || path.startsWith('/uploads/backgrounds/')
-    || /^\/uploads\/[^/]+\/preview$/i.test(path)
-    || /^\/uploads\/[^/]+\/poster$/i.test(path)
-    || /\.(png|jpe?g|webp|gif|avif|svg)$/i.test(path);
+    || (/^\/(assets|icons|vendor)\//.test(path) && /\.(png|jpe?g|webp|gif|avif|svg)$/i.test(path));
 }
 
-// Cache-first only for safe image assets. Audio/video/documents keep native network behavior.
-self.addEventListener('fetch', (event) => {
+async function loadImage(request) {
+  let cache;
   try {
-    const reqUrl = new URL(event.request.url);
-    if (isCacheableImageRequest(event.request, reqUrl)) {
-      event.respondWith(
-        caches.open(ASSET_CACHE).then(cache =>
-          cache.match(event.request).then(async (cached) => {
-            if (cached) return cached;
-            const response = await fetch(event.request);
-            const type = response.headers.get('content-type') || '';
-            try { if (response.ok && type.startsWith('image/')) cache.put(event.request, response.clone()); } catch (e) {}
-            return response;
-          })
-        )
-      );
-    }
-  } catch (e) {}
+    cache = await caches.open(ASSET_CACHE);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+  } catch {}
+  const response = await fetch(request);
+  if (cache && response.ok && response.headers.get('content-type')?.startsWith('image/')
+      && !/private|no-store/i.test(response.headers.get('cache-control') || '')) {
+    try { await cache.put(request, response.clone()); } catch {}
+  }
+  return response;
+}
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (!publicImage(request)) return;
+  if (!loading.has(request.url)) {
+    loading.set(request.url, loadImage(request).finally(() => loading.delete(request.url)));
+  }
+  event.respondWith(loading.get(request.url).then(response => response.clone()));
 });

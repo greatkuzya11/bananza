@@ -482,7 +482,10 @@ test('single image previews fill the bubble and stay within the visible message 
   const tall = page.locator('.msg-image[alt="shape-1.png"]');
   await tall.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('portrait-preview.png') });
-  const originalSrc = await tall.evaluate(img => img.src);
+  await expect(tall).toHaveAttribute('src', /\/thumb$/);
+  expect(await tall.evaluate(img => img.naturalHeight)).toBe(640);
+  const originalSrc = await tall.evaluate(img => new URL(img.dataset.original, location.href).href);
+  expect(originalSrc).toMatch(/\/preview$/);
   await tall.click();
   await expect(page.locator('#imageViewer')).toBeVisible();
   const fullImage = page.locator('#imageViewer img[alt="shape-1.png"]');

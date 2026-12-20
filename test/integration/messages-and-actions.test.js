@@ -234,6 +234,54 @@ test('context transform original restore works for voice transcription text', as
   }
 });
 
+test('chat thumbnails coalesce, preserve orientation and leave originals untouched', async () => {
+  const sharp = require('sharp');
+  const { admin } = scenario;
+  const pixels = require('node:crypto').randomBytes(1200 * 800 * 3);
+  const original = await sharp(pixels, { raw: { width: 1200, height: 800, channels: 3 } })
+    .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const file = await admin.uploadFile({ filename: 'thumb.jpg', mimeType: 'image/jpeg', body: original });
+  const url = admin.baseUrl + '/uploads/' + file.stored_name;
+  const headers = { Authorization: 'Bearer ' + admin.token };
+  const previews = await Promise.all([1, 2, 3].map(async () => {
+    const res = await fetch(url + '/thumb', { headers });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/webp');
+    assert.match(res.headers.get('vary'), /Cookie/i);
+    return Buffer.from(await res.arrayBuffer());
+  }));
+  assert.ok(previews.every(bytes => bytes.equals(previews[0]) && bytes.length < original.length));
+  const meta = await sharp(previews[0]).metadata();
+  assert.equal(meta.height, 640);
+  assert.equal(meta.width, 427);
+  const full = await fetch(url + '/preview', { headers });
+  assert.ok(Buffer.from(await full.arrayBuffer()).equals(original));
+
+  const small = await sharp(original).resize(512).jpeg().toBuffer();
+  const compact = await admin.uploadFile({ filename: 'small.jpg', mimeType: 'image/jpeg', body: small });
+  const fallback = await fetch(admin.baseUrl + '/uploads/' + compact.stored_name + '/thumb', { headers, redirect: 'manual' });
+  assert.equal(fallback.status, 302);
+  assert.match(fallback.headers.get('cache-control'), /private, max-age=/);
+  assert.match(fallback.headers.get('vary'), /Cookie/i);
+  assert.equal(fallback.headers.get('location'), '/uploads/' + compact.stored_name + '/preview');
+});
+
+test('shell versions assets and negotiates compression', async () => {
+  const { baseUrl } = scenario.admin;
+  const index = await fetch(baseUrl + '/', { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(index.headers.get('content-encoding'), 'gzip');
+  assert.match(index.headers.get('cache-control'), /no-cache/);
+  const html = await index.text();
+  const asset = html.match(/src="(\/js\/i18n\.js\?[^"]*h=[a-f0-9]+)"/)[1];
+  assert.doesNotMatch(html, /<script src="[^"]*(?:document-editor\.bundle|leaflet)\.js/);
+  const fresh = await fetch(baseUrl + asset);
+  assert.match(fresh.headers.get('cache-control'), /immutable/);
+  await fresh.arrayBuffer();
+  const stale = await fetch(baseUrl + asset + '0');
+  assert.doesNotMatch(stale.headers.get('cache-control'), /immutable/);
+  await stale.arrayBuffer();
+});
+
 test('universal uploads keep trusted media previewable and unsafe files download-only', async () => {
   const { admin, privateChat, groupChat } = scenario;
 

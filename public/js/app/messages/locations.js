@@ -151,6 +151,12 @@
       return viewerMap;
     }
 
+    function withLeaflet(callback) {
+      if (win.L) return win.requestAnimationFrame(callback);
+      win.BananzaApp?.featureLoader?.loadFeature('leaflet')
+        .then(() => win.requestAnimationFrame(callback)).catch(() => {});
+    }
+
     function openLocationViewer(locationSource) {
       const location = normalizeLocation(locationSource);
       if (!location) return false;
@@ -177,7 +183,7 @@
       }
       setViewerStatus('');
       actions.openModal?.('locationViewerModal', { replaceStack: false });
-      win.requestAnimationFrame(() => ensureViewerMap(location));
+      withLeaflet(() => ensureViewerMap(location));
       return true;
     }
 
@@ -186,7 +192,7 @@
       if (!location || !row) return;
       const card = row.querySelector('[data-location-card]');
       if (!card) return;
-      win.requestAnimationFrame(() => hydrateCardMap(card, location));
+      withLeaflet(() => { if (card.isConnected) hydrateCardMap(card, location); });
       card.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();

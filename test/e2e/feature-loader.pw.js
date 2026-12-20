@@ -43,9 +43,11 @@ test('feature loader bridge exposes registered packs and avoids duplicate static
     'ai-admin-runtime',
     'ai-admin-ui',
     'context-chatshot-runtime',
+    'document-editor',
     'grok-risk-runtime',
     'grok-runtime',
     'interactions',
+    'leaflet',
     'local-providers-runtime',
     'media-viewer',
     'openai-runtime',
@@ -62,6 +64,7 @@ test('feature loader bridge exposes registered packs and avoids duplicate static
 
   const appScriptSources = () => page.locator('script[src*="/js/app/"]')
     .evaluateAll(scripts => scripts.map(script => new URL(script.src).pathname));
+  await expect(page.locator('script[src*="document-editor.bundle.js"], script[src*="leaflet.js"]')).toHaveCount(0);
   const initialSources = await appScriptSources();
   expect(initialSources.length).toBeGreaterThan(0);
   expect(new Set(initialSources).size).toBe(initialSources.length);
@@ -110,6 +113,14 @@ test('feature loader bridge exposes registered packs and avoids duplicate static
   expect(adminScriptsAfter).toBe(adminScriptsBefore);
   await page.evaluate(() => window.BananzaAppBridge.__testing.loadFeatureForTest('admin'));
   await expect(adminScripts).toHaveCount(adminScriptsBefore);
+
+  for (const name of ['leaflet', 'document-editor']) {
+    const state = await page.evaluate(key => window.BananzaAppBridge.__testing.loadFeatureForTest(key), name);
+    expect(state.status).toBe('loaded');
+  }
+  await expect(page.locator('script[src*="document-editor.bundle.js"]')).toHaveCount(1);
+  await expect(page.locator('script[src*="leaflet.js"]')).toHaveCount(1);
+  expect(await page.evaluate(() => typeof window.L.map)).toBe('function');
 
   const contextRuntimeState = await page.evaluate(() => {
     return window.BananzaAppBridge.__testing.loadFeatureForTest('context-chatshot-runtime');

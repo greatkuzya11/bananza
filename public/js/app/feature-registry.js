@@ -7,6 +7,9 @@
     throw new Error('BananzaApp feature loader is required before feature-registry.js');
   }
 
+  loader.registerFeature('document-editor', ['/js/document-editor.bundle.js?v=20260620-doc-image-handles1'], { preload: 'manual' });
+  loader.registerFeature('leaflet', ['/vendor/leaflet/leaflet.js?v=1.9.4'], { preload: 'manual' });
+
   const AI_ADMIN_SCRIPT_VERSION = 'bot-save-4';
   const aiAdminScript = (file) => `/js/app/ai-admin/${file}.js?v=${AI_ADMIN_SCRIPT_VERSION}`;
   const ADMIN_SCRIPT_VERSION = '20261003-admin-logs';

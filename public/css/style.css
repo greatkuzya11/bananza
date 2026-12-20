@@ -3611,6 +3611,9 @@ html.is-mobile-keyboard-open #messages .msg-row {
   object-position: center top;
 }
 
+.messages .msg-row.single-image-message .msg-image:not([width]) {
+  aspect-ratio: auto 4 / 3;
+}
 .msg-audio { width: 100%; max-width: 320px; margin: 6px 0; }
 .msg-audio audio { width: 100%; height: 36px; }
 

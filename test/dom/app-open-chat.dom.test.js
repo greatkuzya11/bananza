@@ -123,6 +123,7 @@ test('pages controller normalizes, fetches, caches, and warms assets', async () 
   assert.ok(cacheCalls.some((entry) => entry[0] === 'writeChatMeta'));
   assert.ok(warmed.includes('/bg.png'));
   assert.ok(warmed.includes('/a.png'));
+  assert.ok(!warmed.some(url => url.includes('pic.png')));
   dom.window.close();
 });
 

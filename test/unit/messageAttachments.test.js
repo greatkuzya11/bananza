@@ -31,6 +31,13 @@ test('attachment schema upgrades legacy messages without losing files and rolls 
     db.prepare('INSERT INTO messages VALUES(3,2)').run();
     service.save(3, [2, 1]);
     assert.deepEqual(service.get(3).map(file => file.file_id), [2, 1]);
+    db.exec('ALTER TABLE messages ADD COLUMN chat_id INTEGER DEFAULT 1; ALTER TABLE messages ADD COLUMN is_deleted INTEGER DEFAULT 0;');
+    const page = service.attachPage([{ id: 1, chat_id: 1 }, { id: 3, chat_id: 1, reply_to_id: 1 }]);
+    assert.deepEqual(page[0].attachments, service.get(1));
+    assert.deepEqual(page[1].attachments, service.get(3));
+    assert.deepEqual(page[1].reply_attachments, service.get(1));
+    db.prepare('UPDATE messages SET is_deleted=1 WHERE id=1').run();
+    assert.deepEqual(service.attachPage(page)[1].reply_attachments, []);
     db.prepare('DELETE FROM messages WHERE id=3').run();
     assert.equal(service.isReferenced(1), true);
     assert.equal(service.isReferenced(2), false);
