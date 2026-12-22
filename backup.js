@@ -562,6 +562,7 @@ function buildBackupManifest({
       'Login sessions (user_sessions) are stored in bananza.db and are signed with .secret. Restore revokes every session, so all users and API tokens must sign in again.',
       'UPLOADS_ACCESS_MODE (off/audit/enforce) controls access checks for uploads/ and lives in .env, which is a manual external runtime config unless the .env component is selected.',
       'GPT-Live bot settings, encrypted connections, usage and text transcripts are included in bananza.db. Keep .secret. Audio is not stored. External OpenAI voice IDs, hosted resources and MCP services require the original project or manual reconfiguration.',
+      'Voice transcript context limits, cached summaries, model usage and pending summary jobs are included in SQLite. Pending jobs resume on startup; old transcripts are summarized lazily. Summaries share transcript deletion rules. No separate summary files or new secrets are required.',
       'Notification mute deadlines and delivery cutoffs, privacy preferences, last-seen records, and personal block relationships are included in bananza.db and restored with the database.',
       'Telegram conversation memory, including text and image bytes, is included in bananza.db. Generated image history is included in uploads/telegram/. Memory settings and pending replies survive restore.',
       'Telegram per-bot settings, including ignore_unsupported_messages, are included in bananza.db.',

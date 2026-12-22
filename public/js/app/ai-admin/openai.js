@@ -19,6 +19,11 @@
     openai_default_document_format: 'md',
     chunk_size: 50,
     retrieval_top_k: 6,
+    voice_context_full_chars: 8000,
+    voice_context_summary_chars: 3000,
+    voice_context_tail_chars: 1500,
+    voice_context_budget_chars: 16000,
+    voice_context_budget_tokens: 6000,
   };
 
   const defaultModels = {

@@ -8,7 +8,9 @@ const { voiceHistory, transcriptTurns } = require('./history');
 
 module.exports = function store(services) {
   const { db, secret, hiddenMessages, personalBlocks, getGlobalSettings, getApiKey } = services;
-  const enrichHistory = voiceHistory(db);
+  const enrichHistory = services.voiceHistory || voiceHistory(db, {
+    getSettings: getGlobalSettings, enqueueSummary: services.enqueueVoiceSummary,
+  });
   const botSql = `SELECT b.id,b.user_id,b.name,b.enabled,b.style,b.tone,b.behavior_rules,b.speech_patterns,
     b.allow_document,b.allow_image_generate,u.avatar_color AS color,u.avatar_url AS avatar,v.config,v.credentials
     FROM ai_voice_bot_settings v JOIN ai_bots b ON b.id=v.bot_id JOIN users u ON u.id=b.user_id
@@ -120,7 +122,13 @@ module.exports = function store(services) {
       if (!row.attachment || row.files) delete row.attachment;
       return row;
     });
-    return enrichHistory(rows, s.chat, s.userId);
+    const labels = new Map(rows.map(row => [row.id, row.text]));
+    const voiceContext = enrichHistory.buildContext(rows, s.chat, s.userId, { query });
+    for (const row of rows) {
+      if (row.ai_notice_type === 'live_voice') row.text = labels.get(row.id);
+      delete row.voice_context;
+    }
+    return voiceContext ? [{ sender: 'Voice conversations', text: voiceContext }, ...rows] : rows;
   }
   const insertPiece = db.prepare('INSERT OR IGNORE INTO ai_voice_transcripts VALUES(?,?,?,?,?,?)');
   const flush = db.transaction((s) => {
@@ -244,7 +252,10 @@ module.exports = function store(services) {
           saved.map((f) => fs.promises.unlink(path.join(services.uploadsDir, f.stored)))
         );
     }
-    if (mid) services.publish(services.hydrateMessageById(mid));
+    if (mid) {
+      services.publish(services.hydrateMessageById(mid));
+      services.enqueueVoiceSummary?.(s.id);
+    }
     return mid;
   }
   return {

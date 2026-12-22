@@ -2,7 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 
-const { getAiSettings, saveAiSettings, deleteQwenKey } = require('../ai/settings');
+const { DEFAULT_AI_SETTINGS, getAiSettings, saveAiSettings, deleteQwenKey, sanitizeSettings } = require('../ai/settings');
+
+const VOICE_CONTEXT_LIMITS = [
+  ['voice_context_full_chars', 8000, 1000, 32000],
+  ['voice_context_summary_chars', 3000, 500, 8000],
+  ['voice_context_tail_chars', 1500, 0, 8000],
+  ['voice_context_budget_chars', 16000, 8000, 64000],
+  ['voice_context_budget_tokens', 6000, 2000, 16000],
+];
 
 function createDb() {
   const db = new Database(':memory:');
@@ -15,6 +23,91 @@ function createDb() {
   `);
   return db;
 }
+
+test('shared voice context defaults apply to empty and legacy global settings', (t) => {
+  const db = createDb();
+  t.after(() => db.close());
+
+  for (const [field, fallback] of VOICE_CONTEXT_LIMITS) {
+    assert.equal(DEFAULT_AI_SETTINGS[field], fallback);
+    assert.equal(getAiSettings(db)[field], fallback);
+    assert.equal(sanitizeSettings({})[field], fallback);
+  }
+
+  db.prepare('INSERT INTO ai_bot_settings(key, value) VALUES(?, ?)')
+    .run('global', JSON.stringify({ grok_enabled: true, default_summary_model: 'custom-summary' }));
+  const legacy = getAiSettings(db);
+  for (const [field, fallback] of VOICE_CONTEXT_LIMITS) assert.equal(legacy[field], fallback);
+  assert.equal(legacy.grok_enabled, true);
+  assert.equal(legacy.default_summary_model, 'custom-summary');
+});
+
+for (const [field, fallback, min, max] of VOICE_CONTEXT_LIMITS) {
+  test(`shared voice context ${field} sanitizes boundaries and persists readback`, (t) => {
+    const db = createDb();
+    t.after(() => db.close());
+
+    const cases = [
+      [min - 1, min],
+      [min, min],
+      [max, max],
+      [max + 1, max],
+      [String(fallback + 0.6), fallback + 1],
+      ['not-a-number', fallback],
+      [Infinity, fallback],
+    ];
+    for (const [input, expected] of cases) {
+      const saved = saveAiSettings(db, { [field]: input }, 'test-secret');
+      assert.equal(saved[field], expected, `save ${field} from ${input}`);
+      assert.equal(getAiSettings(db)[field], expected, `read ${field} from ${input}`);
+      assert.equal(sanitizeSettings({ [field]: input })[field], expected, `sanitize ${field} from ${input}`);
+      const stored = JSON.parse(db.prepare('SELECT value FROM ai_bot_settings WHERE key=?').get('global').value);
+      assert.equal(stored[field], expected, `stored ${field} from ${input}`);
+      assert.equal(Object.hasOwn(saved, 'openai_key_encrypted'), false);
+    }
+  });
+}
+
+test('partial saves preserve shared voice settings across providers and retain a zero tail', (t) => {
+  const db = createDb();
+  t.after(() => db.close());
+  const voice = {
+    voice_context_full_chars: 12000,
+    voice_context_summary_chars: 2000,
+    voice_context_tail_chars: 0,
+    voice_context_budget_chars: 24000,
+    voice_context_budget_tokens: 7500,
+  };
+  saveAiSettings(db, { ...voice, enabled: true, default_summary_model: 'custom-summary' }, 'test-secret');
+  const saved = saveAiSettings(db, { qwen_enabled: true, voice_context_summary_chars: 2500 }, 'test-secret');
+  const expected = { ...voice, voice_context_summary_chars: 2500 };
+  for (const [field] of VOICE_CONTEXT_LIMITS) assert.equal(saved[field], expected[field]);
+
+  // Missing/nullish fields in another provider's settings payload must not reset shared limits.
+  saveAiSettings(db, { grok_enabled: true, voice_context_full_chars: null, voice_context_tail_chars: undefined }, 'test-secret');
+  const reread = getAiSettings(db);
+  for (const [field] of VOICE_CONTEXT_LIMITS) assert.equal(reread[field], expected[field]);
+  assert.equal(reread.enabled, true);
+  assert.equal(reread.qwen_enabled, true);
+  assert.equal(reread.grok_enabled, true);
+  assert.equal(reread.default_summary_model, 'custom-summary');
+
+  // The existing global settings JSON can be restored without separate runtime files.
+  const restored = createDb();
+  t.after(() => restored.close());
+  const payload = db.prepare('SELECT value FROM ai_bot_settings WHERE key=?').get('global').value;
+  restored.prepare('INSERT INTO ai_bot_settings(key, value) VALUES(?, ?)').run('global', payload);
+  for (const [field] of VOICE_CONTEXT_LIMITS) assert.equal(getAiSettings(restored)[field], expected[field]);
+});
+
+test('shared voice context normalizes limits read from existing settings JSON', (t) => {
+  const db = createDb();
+  t.after(() => db.close());
+  const raw = Object.fromEntries(VOICE_CONTEXT_LIMITS.map(([field, , , max]) => [field, max + 1]));
+  db.prepare('INSERT INTO ai_bot_settings(key, value) VALUES(?, ?)').run('global', JSON.stringify(raw));
+  const read = getAiSettings(db);
+  for (const [field, , , max] of VOICE_CONTEXT_LIMITS) assert.equal(read[field], max);
+});
 
 test('getAiSettings derives provider interactive flags from enabled providers when fields are absent', (t) => {
   const db = createDb();

@@ -661,6 +661,11 @@
         $('#aiBotsDefaultDocumentFormat').value = settings.openai_default_document_format || 'md';
         $('#aiBotsChunkSize').value = settings.chunk_size || 50;
         $('#aiBotsRetrievalTopK').value = settings.retrieval_top_k || 6;
+        $('#aiBotsVoiceContextFullChars').value = settings.voice_context_full_chars ?? 8000;
+        $('#aiBotsVoiceContextSummaryChars').value = settings.voice_context_summary_chars ?? 3000;
+        $('#aiBotsVoiceContextTailChars').value = settings.voice_context_tail_chars ?? 1500;
+        $('#aiBotsVoiceContextBudgetChars').value = settings.voice_context_budget_chars ?? 16000;
+        $('#aiBotsVoiceContextBudgetTokens').value = settings.voice_context_budget_tokens ?? 6000;
         $('#aiBotsApiKey').value = '';
         $('#aiBotsKeyStatus').textContent = settings.has_openai_key
           ? `\u041a\u043b\u044e\u0447 \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d: ${settings.masked_openai_key || '***'}`
@@ -693,6 +698,11 @@
           openai_default_document_format: $('#aiBotsDefaultDocumentFormat')?.value.trim(),
           chunk_size: Number($('#aiBotsChunkSize')?.value || 50),
           retrieval_top_k: Number($('#aiBotsRetrievalTopK')?.value || 6),
+          voice_context_full_chars: Number($('#aiBotsVoiceContextFullChars')?.value ?? 8000),
+          voice_context_summary_chars: Number($('#aiBotsVoiceContextSummaryChars')?.value ?? 3000),
+          voice_context_tail_chars: Number($('#aiBotsVoiceContextTailChars')?.value ?? 1500),
+          voice_context_budget_chars: Number($('#aiBotsVoiceContextBudgetChars')?.value ?? 16000),
+          voice_context_budget_tokens: Number($('#aiBotsVoiceContextBudgetTokens')?.value ?? 6000),
         };
         const key = $('#aiBotsApiKey')?.value.trim();
         if (key) body.openai_api_key = key;

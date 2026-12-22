@@ -54,6 +54,24 @@ globalThis.fetch = async function mockedFetch(input, init = {}) {
     ? new URL(String(input))
     : new URL(String(input.url));
 
+  if (process.env.BANANZA_TEST_VOICE_CONTEXT_PROBE === '1' &&
+      ['api.openai.com', 'api.x.ai', 'api.deepseek.com', 'llm.api.cloud.yandex.net', 'foundation-models.api.cloud.yandex.net'].includes(url.hostname) &&
+      /\/(responses|chat\/completions|completion)$/.test(url.pathname)) {
+    const body = String(init.body || '');
+    const isSummary = body.includes('Summarize a voice conversation as factual context');
+    const text = isSummary ? 'VOICE_SHARED_SUMMARY_61. Caller confirmed delivery, 42 units; bot suggested a date, not agreed.' :
+      'voice-probe:' + JSON.stringify({
+        start: body.includes('VOICE_CONTEXT_START_93'), middle: body.includes('VOICE_CONTEXT_MIDDLE_94'),
+        end: body.includes('VOICE_CONTEXT_END_95'), detail: body.includes('ULTRADETAIL_4276'),
+        summary: body.includes('VOICE_SHARED_SUMMARY_61'), forbidden: body.includes('VOICE_FORBIDDEN_88'),
+        rawMetadata: body.includes('voice_context') || body.includes('source_version'),
+      });
+    return jsonResponse({ id: 'mock-voice-probe', output_text: text,
+      choices: [{ message: { content: text } }],
+      result: { alternatives: [{ message: { text }, status: 'FINAL' }] },
+      usage: { input_tokens: 10, output_tokens: 20 } });
+  }
+
   if (url.hostname === 'preview.test') {
     return textResponse(createPreviewHtml(url.href), 200, {
       'content-type': 'text/html; charset=utf-8',

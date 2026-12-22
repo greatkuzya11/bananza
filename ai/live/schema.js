@@ -24,6 +24,25 @@ module.exports = function initLive(db) {
       seq INTEGER, speaker TEXT, start_ms INTEGER, end_ms INTEGER, fragment TEXT,
       PRIMARY KEY(session_id,seq)
     );
+    CREATE TABLE IF NOT EXISTS ai_voice_summaries (
+      session_id TEXT PRIMARY KEY REFERENCES ai_voice_sessions(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK(status IN ('pending','processing','completed','error')),
+      summary_text TEXT, source_version TEXT NOT NULL, policy_version INTEGER NOT NULL DEFAULT 1,
+      model TEXT, summary_chars INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+      next_retry_at INTEGER, updated_at INTEGER NOT NULL, usage TEXT, error_code TEXT,
+      job_token TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_live_summary_queue ON ai_voice_summaries(status,next_retry_at);
+    CREATE TRIGGER IF NOT EXISTS live_delete_summary_card BEFORE DELETE ON messages
+    WHEN OLD.ai_notice_type='live_voice'
+    BEGIN
+      DELETE FROM ai_voice_summaries WHERE session_id=(SELECT id FROM ai_voice_sessions WHERE message_id=OLD.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS live_delete_summary_text AFTER UPDATE OF is_deleted ON messages
+    WHEN NEW.is_deleted=1 AND OLD.ai_notice_type='live_voice'
+    BEGIN
+      DELETE FROM ai_voice_summaries WHERE session_id=(SELECT id FROM ai_voice_sessions WHERE message_id=OLD.id);
+    END;
     CREATE TABLE IF NOT EXISTS ai_voice_tool_calls (
       session_id TEXT REFERENCES ai_voice_sessions(id) ON DELETE CASCADE,
       ref TEXT, name TEXT, status TEXT, PRIMARY KEY(session_id,ref)

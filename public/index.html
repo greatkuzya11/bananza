@@ -1012,6 +1012,19 @@
               <label>Retrieval top-K<input id="aiBotsRetrievalTopK" class="modal-input" type="number" min="1" max="12" value="6"></label>
             </div>
             <div id="aiBotsModelStatus" class="settings-hint"></div>
+            <h4 data-i18n="Shared voice transcript context"></h4>
+            <div class="settings-hint" data-i18n="Shared by all text providers: OpenAI, Grok, DeepSeek, Qwen and Yandex. Save with the OpenAI settings below."></div>
+            <div class="ai-bot-grid">
+              <label><span data-i18n="Full transcript threshold (characters)"></span><input id="aiBotsVoiceContextFullChars" class="modal-input" type="number" min="1000" max="32000" step="1" value="8000"></label>
+              <label><span data-i18n="Maximum summary length (characters)"></span><input id="aiBotsVoiceContextSummaryChars" class="modal-input" type="number" min="500" max="8000" step="1" value="3000"></label>
+              <label><span data-i18n="Latest transcript text (characters)"></span><input id="aiBotsVoiceContextTailChars" class="modal-input" type="number" min="0" max="8000" step="1" value="1500"></label>
+              <label><span data-i18n="Total voice context budget (characters)"></span><input id="aiBotsVoiceContextBudgetChars" class="modal-input" type="number" min="8000" max="64000" step="1" value="16000"></label>
+              <label><span data-i18n="Total voice context budget (tokens)"></span><input id="aiBotsVoiceContextBudgetTokens" class="modal-input" type="number" min="2000" max="16000" step="1" value="6000"></label>
+            </div>
+            <div class="settings-hint" data-i18n="Calls at or below the threshold use the full transcript. Longer calls use a capped summary plus the latest transcript text; set the latest text to 0 to omit it."></div>
+            <div class="settings-hint" data-i18n="Both total budgets limit the combined voice transcripts in one text request. Reaching either limit reduces the included context."></div>
+            <div class="settings-hint" data-i18n="A long call is summarized asynchronously once, using the OpenAI summary model and project key configured here. This uses the OpenAI project balance even for other text providers; the saved summary is reused. Until it is ready, context uses a bounded excerpt."></div>
+            <div class="settings-hint" data-i18n="The original transcript remains in the call card with its existing access rules. Older calls are summarized lazily when needed; chat search still checks the original text."></div>
             <label class="ai-bot-field">OpenAI API key
               <input id="aiBotsApiKey" class="modal-input" type="password" autocomplete="off" placeholder="sk-...">
             </label>

@@ -72,35 +72,5 @@ test('both voice models get the common profile and cannot request disabled tools
   assert.equal(responses.tool_choice, 'auto');
 });
 
-test('recent voice context only uses visible cards in the same chat and keeps the latest words', () => {
-  const db = new Database(':memory:');
-  try {
-    db.exec(`
-      CREATE TABLE users(id INTEGER PRIMARY KEY, display_name TEXT);
-      CREATE TABLE messages(id INTEGER PRIMARY KEY, chat_id INTEGER, ai_notice_type TEXT, is_deleted INTEGER);
-      CREATE TABLE ai_voice_sessions(id TEXT PRIMARY KEY, bot_name TEXT, user_id INTEGER, message_id INTEGER, chat_id INTEGER);
-      CREATE TABLE ai_voice_transcripts(session_id TEXT, seq INTEGER, speaker TEXT, start_ms INTEGER, end_ms INTEGER, fragment TEXT);
-      CREATE TABLE user_hidden_messages(user_id INTEGER, message_id INTEGER);
-      INSERT INTO users VALUES(1,'Caller'),(2,'Reader');
-      INSERT INTO messages VALUES(11,7,'live_voice',0),(12,7,'live_voice',1),(13,8,'live_voice',0),(14,7,'live_voice',0);
-      INSERT INTO ai_voice_sessions SELECT 's'||id,'Bot',1,id,chat_id FROM messages;
-      INSERT INTO ai_voice_transcripts SELECT id,1,'user',0,1,'old detail' FROM ai_voice_sessions;
-      INSERT INTO user_hidden_messages VALUES(2,14);
-    `);
-    const insert = db.prepare("INSERT INTO ai_voice_transcripts VALUES('s11',?,'bot',?,?,?)");
-    for (let n = 2; n < 250; n++) insert.run(n, n, n+1, 'long fragment ');
-    insert.run(250, 250, 251, 'latest detail');
-    const history = require('../../ai/live/history').voiceHistory(db);
-    const cards = () => db.prepare("SELECT id,ai_notice_type,'label' AS text FROM messages ORDER BY id").all();
-    const [long, deleted, otherChat, hidden] = history(cards(), 7, 2);
-    assert.ok(long.text.startsWith('[…] Bot: '));
-    assert.ok(long.text.endsWith('latest detail'));
-    assert.ok(long.text.length < 1600);
-    assert.ok(!long.text.includes('old detail'));
-    assert.deepEqual([deleted.text, otherChat.text, hidden.text], ['label', 'label', 'label']);
-    assert.equal(history(cards(), 7, 1)[3].text, 'Caller: old detail');
-    assert.equal(db.prepare('SELECT count(*) FROM ai_voice_transcripts').pluck().get(), 253);
-  } finally {
-    db.close();
-  }
-});
+// Full/summary/excerpt history behavior, including visibility, is covered by
+// live-voice-context.test.js using the actual migrated session/summary schema.

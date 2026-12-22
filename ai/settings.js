@@ -23,6 +23,11 @@ const DEFAULT_AI_SETTINGS = {
   openai_default_document_format: 'md',
   chunk_size: 50,
   retrieval_top_k: 6,
+  voice_context_full_chars: 8000,
+  voice_context_summary_chars: 3000,
+  voice_context_tail_chars: 1500,
+  voice_context_budget_chars: 16000,
+  voice_context_budget_tokens: 6000,
   openai_key_encrypted: '',
   openai_key_masked: '',
   grok_enabled: false,
@@ -194,6 +199,11 @@ function normalizeSettings(raw = {}) {
   next.openai_default_document_format = cleanDocumentFormat(next.openai_default_document_format, DEFAULT_AI_SETTINGS.openai_default_document_format);
   next.chunk_size = intValue(next.chunk_size, DEFAULT_AI_SETTINGS.chunk_size, 20, 100);
   next.retrieval_top_k = intValue(next.retrieval_top_k, DEFAULT_AI_SETTINGS.retrieval_top_k, 1, 12);
+  next.voice_context_full_chars = intValue(next.voice_context_full_chars, DEFAULT_AI_SETTINGS.voice_context_full_chars, 1000, 32000);
+  next.voice_context_summary_chars = intValue(next.voice_context_summary_chars, DEFAULT_AI_SETTINGS.voice_context_summary_chars, 500, 8000);
+  next.voice_context_tail_chars = intValue(next.voice_context_tail_chars, DEFAULT_AI_SETTINGS.voice_context_tail_chars, 0, 8000);
+  next.voice_context_budget_chars = intValue(next.voice_context_budget_chars, DEFAULT_AI_SETTINGS.voice_context_budget_chars, 8000, 64000);
+  next.voice_context_budget_tokens = intValue(next.voice_context_budget_tokens, DEFAULT_AI_SETTINGS.voice_context_budget_tokens, 2000, 16000);
   next.openai_key_encrypted = String(next.openai_key_encrypted || '');
   next.openai_key_masked = String(next.openai_key_masked || '');
   next.grok_enabled = boolValue(next.grok_enabled, DEFAULT_AI_SETTINGS.grok_enabled);
@@ -376,6 +386,11 @@ function saveAiSettings(db, incoming = {}, secret) {
     openai_default_document_format: incoming.openai_default_document_format ?? current.openai_default_document_format,
     chunk_size: incoming.chunk_size ?? current.chunk_size,
     retrieval_top_k: incoming.retrieval_top_k ?? current.retrieval_top_k,
+    voice_context_full_chars: incoming.voice_context_full_chars ?? current.voice_context_full_chars,
+    voice_context_summary_chars: incoming.voice_context_summary_chars ?? current.voice_context_summary_chars,
+    voice_context_tail_chars: incoming.voice_context_tail_chars ?? current.voice_context_tail_chars,
+    voice_context_budget_chars: incoming.voice_context_budget_chars ?? current.voice_context_budget_chars,
+    voice_context_budget_tokens: incoming.voice_context_budget_tokens ?? current.voice_context_budget_tokens,
     grok_enabled: Object.prototype.hasOwnProperty.call(incoming, 'grok_enabled') ? incoming.grok_enabled : current.grok_enabled,
     grok_interactive_enabled: Object.prototype.hasOwnProperty.call(incoming, 'grok_interactive_enabled')
       ? incoming.grok_interactive_enabled

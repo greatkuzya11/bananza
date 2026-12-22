@@ -254,6 +254,69 @@ test('OpenAI save verifies requested voice settings without comparing credential
   assert.deepEqual([...verifyBotSaveResponse({ voice: stored }, sent).mismatches], ['voice']);
 });
 
+test('OpenAI shared voice settings render, save and merge server readback without losing a zero tail', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  loadAiAdminRuntimeOnly(dom, 'public/js/app/ai-admin/openai-runtime.js');
+  const fields = [
+    ['aiBotsVoiceContextFullChars', 'voice_context_full_chars', 8000, 12000, 1000, 32000],
+    ['aiBotsVoiceContextSummaryChars', 'voice_context_summary_chars', 3000, 2500, 500, 8000],
+    ['aiBotsVoiceContextTailChars', 'voice_context_tail_chars', 1500, 0, 0, 8000],
+    ['aiBotsVoiceContextBudgetChars', 'voice_context_budget_chars', 16000, 24000, 8000, 64000],
+    ['aiBotsVoiceContextBudgetTokens', 'voice_context_budget_tokens', 6000, 7000, 2000, 16000],
+  ];
+  const calls = [];
+  const scope = createLazyAiAdminScope(dom, async (url, options = {}) => {
+    calls.push({ url, options });
+    assert.equal(url, '/api/admin/ai-bots/settings');
+    assert.equal(options.method, 'PUT');
+    // Simulate server sanitization/readback rather than retaining only submitted form values.
+    return { settings: { ...options.body, voice_context_full_chars: 11999 } };
+  });
+  installAiAdminCompositionForTest(dom, scope);
+  scope.renderOpenAiProviderSettings();
+
+  for (const [id, , fallback, value, min, max] of fields) {
+    const input = dom.window.document.getElementById(id);
+    assert.equal(input.value, String(fallback));
+    assert.equal(input.min, String(min));
+    assert.equal(input.max, String(max));
+    input.value = String(value);
+  }
+  await scope.persistAiBotSettings();
+  assert.equal(calls.length, 1);
+  for (const [, field, , value] of fields) assert.equal(calls[0].options.body[field], value);
+  scope.renderOpenAiProviderSettings();
+  for (const [id, field, , value] of fields) {
+    const expected = field === 'voice_context_full_chars' ? 11999 : value;
+    assert.equal(dom.window.document.getElementById(id).value, String(expected));
+    assert.equal(scope.aiBotState.settings[field], expected);
+    assert.equal(scope.openAiUniversalState.settings[field], expected);
+    assert.equal(scope.openAiImageState.settings[field], expected);
+  }
+});
+
+test('shared voice settings section has English and Russian labels and hints', (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  loadBrowserScript(dom, 'public/js/i18n.js');
+  const i18n = dom.window.BananzaI18n;
+  const elements = [...dom.window.document.querySelectorAll('#aiBotSettingsModal [data-i18n]')]
+    .filter(el => el.dataset.i18n !== 'lv_adminHint');
+  assert.equal(elements.length, 11);
+  for (const el of elements) {
+    const key = el.dataset.i18n;
+    assert.ok(i18n.catalog.ru[key], `Russian translation: ${key}`);
+    assert.equal(i18n.catalog.en[key], key, `English translation: ${key}`);
+  }
+  const header = elements.find(el => el.tagName === 'H4');
+  i18n.setLanguage('ru');
+  i18n.applyStaticDom(dom.window.document);
+  assert.equal(header.textContent, 'Общий контекст голосовых разговоров');
+  i18n.setLanguage('en');
+  assert.equal(header.textContent, 'Shared voice transcript context');
+});
+
 test('OpenAI runtime saves text bots without Grok runtime formatter loaded', async () => {
   const dom = createAppDom();
   const calls = [];

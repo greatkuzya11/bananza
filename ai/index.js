@@ -751,7 +751,23 @@ function createAiBotFeature({
   getDocumentPlainText = null,
 }) {
   const voiceProfiles = require('./live/profiles')(db, secret);
-  const enrichVoiceHistory = require('./live/history').voiceHistory(db);
+  const voiceSummaries = require('./live/summaries').createVoiceSummaries({
+    db,
+    getSettings: getGlobalSettings,
+    loadTranscript: require('./live/transcript').loadTranscript,
+    isAvailable: () => Boolean(getGlobalSettings().enabled && getApiKey()),
+    generate: async ({ system, user, model, maxOutputTokens, signal }) => {
+      const response = await createOpenAIResponse({
+        apiKey: getApiKey(), model, maxOutputTokens, signal, store: false, timeoutMs: 120_000,
+        input: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        toolChoice: 'none',
+      });
+      return { text: extractResponseText(response), usage: response.usage || {} };
+    },
+  });
+  const enrichVoiceHistory = require('./live/history').voiceHistory(db, {
+    getSettings: getGlobalSettings, enqueueSummary: voiceSummaries.enqueue,
+  });
   let liveSessions;
   function adminConversationBot(row) {
     return { ...sanitizeBot(row), voice: voiceProfiles.read(row.id) };
@@ -2185,7 +2201,9 @@ function createAiBotFeature({
   function formatAiChatLine(row) {
     const who = row.display_name || row.username || `user:${row.user_id}`;
     if (row?.ai_notice_type === 'live_voice') {
-      return '[Voice conversation] ' + truncate(row.text || '', 1600);
+      // Dedicated voice prompt assembly owns its full/summary and token budgets.
+      // Other consumers (e.g. ChatShot/room chunks) must not copy a raw transcript.
+      return row.voice_context ? row.text : '[Voice conversation] ' + truncate(row.text || '', 1600);
     }
     if (row?.call_context_id) {
       const parts = [
@@ -4244,21 +4262,28 @@ function createAiBotFeature({
     message,
     recentContextMaxChars = 10_000,
     includeChatContext = true,
+    voiceContextMaxChars = undefined,
   }) {
     const limit = intValue(chatConfig.hot_context_limit, 50, 20, 100);
     const recentChars = intValue(recentContextMaxChars, 10_000, 0, 10_000);
     const useChatContext = Boolean(includeChatContext) && recentChars > 0;
     const recentRows = useChatContext ? recentMessagesStmt.all(message.chat_id, message.user_id || 0, limit).reverse() : [];
-    if (bot.provider === 'openai' && ['text', 'universal'].includes(bot.kind)) {
-      enrichVoiceHistory(recentRows, message.chat_id, message.user_id);
-    }
-    const recentLines = useChatContext
-      ? trimRecentLines(recentRows.map(formatAiChatLine).filter(Boolean), recentChars)
-      : [];
     const currentText = aiMessageMemoryText(message, { includeVoters: true });
+    const settings = getGlobalSettings();
+    const voiceContext = useChatContext ? enrichVoiceHistory.buildContext(recentRows, message.chat_id, message.user_id, {
+      query: currentText,
+      replyToId: positiveId(message.reply_to_id || message.replyToId),
+      maxChars: voiceContextMaxChars,
+      tokenCounter: require('./live/contextBudget').counterForModel(bot.provider, bot.response_model || settings.default_response_model),
+    }) : '';
+    // Voice cards have a dedicated budget: one 8k transcript must not displace
+    // the entire ordinary chat history or be silently cut back to 1600 chars.
+    const ordinaryChars = voiceContextMaxChars === undefined ? recentChars : Math.max(0, recentChars - voiceContext.length);
+    const recentLines = useChatContext
+      ? trimRecentLines(recentRows.filter(row => row.ai_notice_type !== 'live_voice').map(formatAiChatLine).filter(Boolean), ordinaryChars)
+      : [];
     const livePollContext = useChatContext ? buildLivePollContext(message.chat_id, message, recentRows) : '';
     const livePinContext = useChatContext ? buildLivePinContext(message.chat_id, message) : '';
-    const settings = getGlobalSettings();
     const recentContextBlock = useChatContext
       ? `Recent chat context (${recentLines.length} messages):\n${recentLines.join('\n') || '(empty)'}`
       : '';
@@ -4270,6 +4295,7 @@ function createAiBotFeature({
           livePollContext,
           livePinContext,
           recentContextBlock,
+          voiceContext,
           `Current user message:\n${currentText}`,
           `Answer as ${bot.name}. Return only the message body, without a speaker label or name prefix.`,
         ].filter(Boolean).join('\n\n'),
@@ -4321,6 +4347,7 @@ function createAiBotFeature({
         livePollContext,
         livePinContext,
         recentContextBlock,
+        voiceContext,
         '',
         `Current user message:\n${currentText}`,
         '',
@@ -8009,6 +8036,7 @@ function createAiBotFeature({
         chatConfig: chatConfigForBotMode(bot, chatConfig, 'text'),
         message: syntheticSource,
         recentContextMaxChars: effectiveRecentContextChars,
+        voiceContextMaxChars: Math.floor(effectiveRecentContextChars / 2),
         includeChatContext,
       });
     } catch (error) {
@@ -11426,9 +11454,12 @@ function createAiBotFeature({
     app, db, auth, adminOnly, secret, upLimiter, uploadsDir, getApiKey, getGlobalSettings,
     messageActions, canChat,
     generateChatShotImageForContext, publishBotTextMessage, hydrateMessageById,
+    voiceHistory: enrichVoiceHistory,
+    enqueueVoiceSummary: voiceSummaries.enqueue,
     publish: message => finalizePublishedBotMessage(message, { enqueueMemoryMessage: false }),
     ...liveServices,
   });
+  voiceSummaries.recover();
 
   return {
     handleMessageCreated,

@@ -151,6 +151,9 @@ async function createResponse({
   include = [],
   maxOutputTokens = 900,
   temperature = null,
+  store = undefined,
+  signal = undefined,
+  timeoutMs = undefined,
 }) {
   const client = createClient(apiKey);
   const payload = {
@@ -163,14 +166,22 @@ async function createResponse({
   if (toolChoice) payload.tool_choice = toolChoice;
   if (Array.isArray(include) && include.length) payload.include = include;
   if (typeof temperature === 'number' && Number.isFinite(temperature)) payload.temperature = temperature;
+  if (typeof store === 'boolean') payload.store = store;
+  const requestOptions = {};
+  if (signal) requestOptions.signal = signal;
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    requestOptions.timeout = timeoutMs;
+    // Background jobs own their persisted retry policy and must not multiply charges.
+    requestOptions.maxRetries = 0;
+  }
   try {
-    return await client.responses.create(payload);
+    return await client.responses.create(payload, requestOptions);
   } catch (error) {
     if (Object.prototype.hasOwnProperty.call(payload, 'temperature') && isUnsupportedParameterError(error, 'temperature')) {
       const retryPayload = { ...payload };
       delete retryPayload.temperature;
       console.warn(`[openai] model ${model || '(default)'} rejected temperature; retrying without it.`);
-      return client.responses.create(retryPayload);
+      return client.responses.create(retryPayload, requestOptions);
     }
     throw error;
   }

@@ -47,6 +47,26 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     liveDb.prepare('INSERT INTO ai_voice_chats VALUES(?,?)').run(liveBot.id, scenario.groupChat.id);
     liveDb.prepare("INSERT INTO ai_voice_sessions(id,bot_id,user_id,chat_id,started,ended,state) VALUES('backup-test',?,?,?,1,2,'complete')").run(liveBot.id,bob.user.id,scenario.groupChat.id);
     liveDb.prepare("INSERT INTO ai_voice_transcripts VALUES('backup-test',1,'user',0,50,'Test')").run();
+    const voiceSettings = { voice_context_full_chars: 1234, voice_context_summary_chars: 678,
+      voice_context_tail_chars: 234, voice_context_budget_chars: 12345, voice_context_budget_tokens: 4321 };
+    require('../../ai/settings').saveAiSettings(liveDb, voiceSettings);
+    const { loadTranscript } = require('../../ai/live/transcript');
+    const summaryModel = require('../../ai/settings').getAiSettings(liveDb).default_summary_model;
+    for (const [id, status] of [['backup-summary-ready', 'completed'], ['backup-summary-pending', 'processing']]) {
+      const mid = liveDb.prepare(`INSERT INTO messages(chat_id,user_id,text,ai_generated,ai_bot_id,ai_notice_type)
+        VALUES(?,?,'Voice backup card',1,?,'live_voice')`).run(scenario.groupChat.id, liveBot.user_id, liveBot.id).lastInsertRowid;
+      liveDb.prepare(`INSERT INTO ai_voice_sessions(id,bot_id,bot_name,user_id,chat_id,started,ended,state,message_id)
+        VALUES(?,?,?, ?,?,1,2,'complete',?)`).run(id, liveBot.id, liveBot.name, bob.user.id, scenario.groupChat.id, mid);
+      liveDb.prepare(`INSERT INTO ai_voice_transcripts VALUES(?,1,'user',0,100,?)`)
+        .run(id, 'Backup original fact 4276. ' + 'detail '.repeat(1300));
+      liveDb.prepare(`INSERT INTO ai_voice_summaries(session_id,status,summary_text,source_version,policy_version,
+        model,summary_chars,attempts,updated_at,usage,job_token) VALUES(?,?,?,?,1,?,678,1,1,?,?)`)
+        .run(id, status, status === 'completed' ? 'Saved caller decision: 4276 units.' : null,
+          loadTranscript(liveDb, id).version, summaryModel,
+          status === 'completed' ? JSON.stringify({calls:1,parts:[{input_tokens:8,output_tokens:9}]}) : null, 'backup-job-' + id);
+    }
+    const expectedVoiceSummaries = liveDb.prepare('SELECT * FROM ai_voice_summaries ORDER BY session_id').all();
+
     const profile=JSON.parse(liveDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data);
     profile.lessons=Array.from({length:36},(_,i)=>i);
     profile.stars=Object.fromEntries(profile.lessons.map(i=>[i,i%3+1]));
@@ -203,6 +223,7 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     assert.equal(preview.data.manifest.included.database, 'bananza.db');
     assert.ok(preview.data.manifest.notes.some(line=>line.includes('Billiards')));
     assert.ok(preview.data.manifest.notes.some(line=>line.includes('bananzaBotResponse')));
+    assert.ok(preview.data.manifest.notes.some(line=>line.includes('cached summaries') && line.includes('Pending jobs resume')));
     assert.equal(preview.data.includes.database, true);
     assert.equal(preview.data.includes.uploads, true);
     assert.equal(preview.data.database.users >= 2, true);
@@ -307,6 +328,21 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
       `).get(initiativeRuleId);
       const telegramImageJob = restoredDb.prepare('SELECT * FROM telegram_image_generation_jobs WHERE update_id=?').get(telegramImageUpdateId);
       assert.equal(restoredDb.prepare("SELECT fragment FROM ai_voice_transcripts WHERE session_id='backup-test'").pluck().get(),'Test');
+      assert.deepEqual(restoredDb.prepare('SELECT * FROM ai_voice_summaries ORDER BY session_id').all(), expectedVoiceSummaries);
+      const restoredAi = require('../../ai/settings').getAiSettings(restoredDb);
+      for (const [key, value] of Object.entries(voiceSettings)) assert.equal(restoredAi[key], value);
+      const restoredSummaryWorker = require('../../ai/live/summaries').createVoiceSummaries({
+        db: restoredDb, getSettings: () => restoredAi, loadTranscript,
+        generate: async () => ({ text: 'Recovered caller decision: 4276 units.', usage: { input_tokens: 5 } }),
+      });
+      try {
+        restoredSummaryWorker.recover();
+        await restoredSummaryWorker.idle();
+        assert.equal(restoredDb.prepare("SELECT status FROM ai_voice_summaries WHERE session_id='backup-summary-pending'").pluck().get(), 'completed');
+        assert.equal(restoredDb.prepare("SELECT summary_text FROM ai_voice_summaries WHERE session_id='backup-summary-ready'").pluck().get(), 'Saved caller decision: 4276 units.');
+        assert.equal(restoredDb.pragma('integrity_check', { simple: true }), 'ok');
+      } finally { restoredSummaryWorker.stop(); }
+
       const restoredLive = restoredDb.prepare('SELECT * FROM ai_voice_bot_settings WHERE bot_id=?').get(liveBot.id);
       assert.equal(JSON.parse(restoredLive.config).model,'gpt-live-1.1');
       assert.equal(restoredLive.enabled, 1);
