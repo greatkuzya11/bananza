@@ -1,5 +1,3 @@
-'use strict';
-const C = require('./engine/table.json');
 // Recovered controller 0x4fd04 (arm64, build 2.1.1). Operates in the original
 // table coordinates and outputs virtual touch positions on a 1024x768 surface.
 // The constants appear consecutively in the per-team controller at +244.
@@ -34,7 +32,7 @@ function brain(team) {
     jitter: 0,
   }));
 }
-function manage(team, bars, level, now, ball, pose, rng, send, hero, delta = 1 / 60) {
+function manage(C, team, bars, level, now, ball, pose, rng, send, hero, delta = 1 / 60) {
   let [
     gain,
     smooth,
@@ -183,4 +181,4 @@ function manage(team, bars, level, now, ball, pose, rng, send, hero, delta = 1 /
   }
 }
 
-module.exports = { brain, manage, f32, mul, add };
+export { brain, manage, f32, mul, add };

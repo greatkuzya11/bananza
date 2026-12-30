@@ -5,13 +5,14 @@ const Database = require('better-sqlite3');
 const { createSandbox } = require('../support/runtimeSandbox');
 const { createBasicChatScenario, waitFor } = require('../support/scenario');
 const { waitForSocketMessage } = require('../support/api');
-const createTable = require('../../foosball/physics');
+let createTable;
 let sb, a, b, c, chat, group, notes, db;
 const req = async (u, p, json, expectedStatus = 200) =>
   (await u.request('/api/foosball/' + p, { method: json ? 'POST' : 'GET', json, expectedStatus })).data;
 const act = (user, g, op, status) => req(user, 'games/' + g.code + '/' + op, {}, status);
 const invite = () => req(a, 'invites', { chatId: chat.id, arena: 'galaxy' });
 before(async () => {
+  ({ createTable } = await import('../../foosball/physics.mjs'));
   sb = await createSandbox({ name: 'foosball' });
   ({
     admin: a,
@@ -142,4 +143,54 @@ test('the newest device takes over, blocking ends play and releases both seats',
   assert.equal((await req(a, 'state')).current, null);
   assert.equal((await req(b, 'state')).current, null);
   await b.request('/api/blocks/' + a.user.id, { method: 'DELETE' });
+});
+
+test('solo worker verifies sparse steps, rejects foreign rods and resumes the same serve', async (t) => {
+  const { applyControls, restore } = await import('../../public/foosball/engine/controls.mjs');
+  const g = await req(a, 'solo', { chatId: notes.id, bot: 'max', level: 'banana', arena: 'beach' });
+  const ws = await a.openWebSocket();
+  t.after(() => ws.close());
+  const send = (op, data = {}) => ws.send(JSON.stringify({ type: 'foosball', id: g.code, op, ...data }));
+  const join = () => {
+    const start = waitForSocketMessage(ws, (m) => m.type === 'foosball_frame' && !!m.history);
+    send('join', { local: true });
+    return start;
+  };
+  const { round, seed } = await join();
+  const client = createTable(g, seed);
+  const controls = [
+    [0, 1, 7, 23],
+    [2, 3, 11, -42],
+  ];
+  send('advance', { round, target: 1, controls: [[1, 1, 1, 60]], goal: 0 });
+  send('advance', { round: 'stale', target: 1, controls: [[0, 1, 1, 60]] });
+  const check = waitForSocketMessage(ws, (m) => m.check && m.tick === 30);
+  applyControls(client, controls);
+  for (let n = 1; n <= 30; n++) {
+    assert.equal(client.step(), -1);
+    if (n === 1 || n % 6 === 0) send('advance', { round, target: n, controls: n === 1 ? controls : [] });
+    if (n % 6 === 0 && n < 30) await new Promise((resolve) => setTimeout(resolve, 110));
+  }
+  const verified = await check;
+  // Compare wire values (JSON serializes negative zero as zero).
+  const wire = (pose) => JSON.parse(JSON.stringify(pose));
+  const expected = wire(client.frame());
+  assert.deepEqual(verified.rods, expected.rods);
+  assert.deepEqual(verified.ball, expected.ball);
+  send('leave');
+  const start = await join();
+  assert.notEqual(start.round, round);
+  assert.equal(start.tick, 30);
+  const restored = createTable(g, start.seed, start.side);
+  const pose = wire(restore(restored, start));
+  assert.deepEqual(pose.rods, start.rods);
+  assert.deepEqual(pose.ball, start.ball);
+  client.release();
+  for (let n = 0; n < 150; n++) assert.equal(restored.step(), client.step());
+  assert.deepEqual(restored.frame(), client.frame());
+  const stream = waitForSocketMessage(ws, (m) => m.type === 'foosball_frame' && !m.history && !m.check);
+  send('advance', { round: start.round, target: 50000, controls: [], goal: 0 });
+  assert.ok((await stream).tick < 40);
+  assert.deepEqual((await req(a, 'state')).current.score, [0, 0]);
+  await act(a, g, 'resign');
 });

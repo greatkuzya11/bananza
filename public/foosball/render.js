@@ -234,6 +234,7 @@ export function createRenderer(host, arena, seat) {
     last = null;
   function resize(w) {
     const width = Math.min(1920, Math.max(720, Math.round(w * devicePixelRatio)));
+    if (base.width === width) return;
     for (const el of [base, overlay, view, fx]) {
       el.width = width;
       el.height = Math.round((width * 8.8) / 14.4);
@@ -259,7 +260,7 @@ export function createRenderer(host, arena, seat) {
       time: performance.now(),
     }));
   }
-  function draw(prev, next, k, holds) {
+  function draw(next, holds) {
     if (particles.length) {
       effects.clearRect(-8, -5, 16, 10);
       const age = (performance.now() - particles[0].time) * 0.001;
@@ -275,24 +276,19 @@ export function createRenderer(host, arena, seat) {
         effects.restore();
       }
     }
-    if (!dirty && last === next && k === 1) return;
-    last = k === 1 ? next : null;
+    if (!dirty && last === next) return;
+    last = next;
     dirty = false;
     const values = next?.rods || Array(12).fill(0);
     const players = [];
     c.clearRect(-8, -5, 16, 10);
-    const b = next?.ball?.map((v, i) => (!prev || i >= 3 ? v : prev.ball[i] * (1 - k) + v * k));
+    const b = next?.ball;
     if (b) circle(c, b[0] + b[2] * 0.08, b[1] + b[2] * 0.08, 0.285, '#00121a55');
     for (let i = 0; i < 6; i++) {
       const team = i % 2,
         x = -5 + 2 * i;
-      let y = values[i * 2],
+      const y = values[i * 2],
         a = values[i * 2 + 1];
-      if (prev) {
-        y += (prev.rods[i * 2] - y) * (1 - k);
-        const delta = prev.rods[i * 2 + 1] - a;
-        a += Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - k);
-      }
       const active = Array.from(holds.values()).some((p) => p.i === i);
       c.fillStyle = '#00162233';
       c.fillRect(x + 0.075, -3.99, 0.148, 7.98);

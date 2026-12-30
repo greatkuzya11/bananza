@@ -228,7 +228,7 @@ module.exports = function createFoosball({
   }
   function engine() {
     if (worker) return worker;
-    const active = new Worker(require.resolve('./worker'));
+    const active = new Worker(require.resolve('./worker.mjs'));
     worker = active;
     active.on('message', (packet) => {
       if (worker !== active || !db.open) return;
@@ -254,9 +254,10 @@ module.exports = function createFoosball({
         });
         return;
       }
-      if (!room.running) return;
+      if (!room.running || (packet.round && packet.round !== room.round)) return;
       const data = JSON.stringify({ type: 'foosball_frame', ...packet });
-      for (const ws of room.sockets.values()) if (ws.readyState === 1 && ws.bufferedAmount < 32768) ws.send(data);
+      for (const ws of room.sockets.values())
+        if (ws.readyState === 1 && (packet.history || ws.bufferedAmount < 32768)) ws.send(data);
     });
     active.on('error', (error) => {
       console.error('Foosball worker:', error.message);
@@ -302,7 +303,7 @@ module.exports = function createFoosball({
     if (r?.status === 'active') presence(r, room);
     else stop(id);
   }
-  function control(ws, { id, op, i, x, y }) {
+  function control(ws, { id, op, i, x, y, seq, local, round, target, controls }) {
     if (!db.open || typeof id !== 'string' || id.length !== 36) return;
     const uid = ws.userId;
     let room = rooms.get(id);
@@ -323,6 +324,7 @@ module.exports = function createFoosball({
       ws.foosballId = id;
       ws.footballSeen = Date.now();
       room.sockets.set(uid, ws);
+      room.local = !!r.bot && local === true;
       if (old) worker?.postMessage({ id, op: 'pause' });
       presence(r, room);
       return;
@@ -330,15 +332,22 @@ module.exports = function createFoosball({
     if (!room || room.sockets.get(uid) !== ws) return;
     if (op === 'leave') return disconnect(ws);
     ws.footballSeen = Date.now();
-    if (!room.running || !['grab', 'move', 'up'].includes(op)) return;
-    if (!Number.isInteger(i) || i < 0 || i > 5 || i % 2 !== Number(uid !== room.host)) return;
-    if (op === 'move' && (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1024 || Math.abs(y) > 768))
-      return;
+    if (!room.running || op === 'ping') return;
     if (!ws.inputReset || ws.inputReset < Date.now()) {
       ws.inputs = 0;
       ws.inputReset = Date.now() + 1000;
     }
-    if (++ws.inputs <= 360) worker?.postMessage({ id, op, i, x: op === 'move' ? x : 0, y: op === 'move' ? y : 0 });
+    if (++ws.inputs > 360) return;
+    if (op === 'advance' || op === 'stream') {
+      if (room.local && room.round === round) worker?.postMessage({ id, op, round, target, controls });
+      return;
+    }
+    if (!['grab', 'move', 'up'].includes(op)) return;
+    if (!Number.isInteger(i) || i < 0 || i > 5 || i % 2 !== Number(uid !== room.host)) return;
+    if (op === 'move' && (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1024 || Math.abs(y) > 768))
+      return;
+    if (!Number.isSafeInteger(seq) || seq < 1) seq = 0;
+    worker?.postMessage({ id, op, i, seq, x: op === 'move' ? x : 0, y: op === 'move' ? y : 0 });
   }
 
   function route(method, path, fn) {
@@ -394,7 +403,8 @@ module.exports = function createFoosball({
       for (const ws of room.sockets.values()) if (ws.footballSeen + 10000 < now) disconnect(ws);
       if (room.ready && room.ready <= now && !room.running) {
         room.running = true;
-        engine().postMessage({ id, op: 'play', options: room.options });
+        room.round = randomUUID();
+        engine().postMessage({ id, op: 'play', options: room.options, local: room.local, round: room.round });
       }
       if (!room.sockets.size && now - room.idle > pauseMs) {
         if (!room.options.bot) stop(id);

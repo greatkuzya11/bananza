@@ -24,6 +24,73 @@ const live = async (p) => {
   await expect(p.locator('.fb-table')).toBeVisible();
   await expect(p.locator('.fb-notice')).toBeEmpty({ timeout: 15000 });
 };
+// Hold outgoing controls until after observation. A round trip cannot affect the result.
+async function checkImmediateDrag(page, solo) {
+  const result = await page.locator('.fb-table').evaluate(async (field) => {
+    const rect = field.getBoundingClientRect(),
+      portrait = rect.height > rect.width;
+    const ctx = field.querySelectorAll('canvas')[1].getContext('2d');
+    const ellipse = ctx.ellipse,
+      arc = ctx.arc,
+      send = WebSocket.prototype.send;
+    const queued = [],
+      ball = new Set();
+    let moved = false,
+      started,
+      first;
+    WebSocket.prototype.send = function (data) {
+      if (typeof data === 'string' && data.includes('"foosball"')) queued.push([this, data]);
+      else send.call(this, data);
+    };
+    ctx.ellipse = function (x, y, ...rest) {
+      if (x < -4 && Math.abs(y - 0.105) > 0.1) {
+        moved = true;
+        first ??= performance.now() - started;
+      }
+      return ellipse.call(this, x, y, ...rest);
+    };
+    ctx.arc = function (x, y, r, ...rest) {
+      if (r === 0.285) ball.add(x);
+      return arc.call(this, x, y, r, ...rest);
+    };
+    const point = (type, v) =>
+      field.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: 1,
+          bubbles: true,
+          clientX: rect.left + rect.width * (portrait ? v : 0.15),
+          clientY: rect.top + rect.height * (portrait ? 0.85 : v),
+        })
+      );
+    const capture = field.setPointerCapture;
+    field.setPointerCapture = () => {};
+    try {
+      started = performance.now();
+      point('pointerdown', 0.5);
+      point('pointermove', 0.6);
+      for (let n = 0; n < 8; n++) await new Promise(requestAnimationFrame);
+      point('pointerup', 0.6);
+      return {
+        moved,
+        first,
+        positions: ball.size,
+        local: queued.some(([, data]) => JSON.parse(data).op === 'advance'),
+      };
+    } finally {
+      field.setPointerCapture = capture;
+      ctx.ellipse = ellipse;
+      ctx.arc = arc;
+      WebSocket.prototype.send = send;
+      for (const [ws, data] of queued) send.call(ws, data);
+    }
+  });
+  console.log('foosball drag with WS held', result);
+  expect(result.moved).toBe(true);
+  if (solo) {
+    expect(result.local).toBe(true);
+    expect(result.positions).toBeGreaterThan(1);
+  }
+}
 test('catalog, solo, pause, independent billiards and resume', async ({ page, isMobile }) => {
   const { api, user } = await player(page, 'soccer');
   const notes = (await api.request('/api/chats')).data.find((r) => r.is_notes);
@@ -41,6 +108,7 @@ test('catalog, solo, pause, independent billiards and resume', async ({ page, is
   await page.screenshot({ path: test.info().outputPath('setup.png') });
   await page.locator('.bz-form>.bz-gold').click();
   await live(page);
+  await checkImmediateDrag(page, true);
   const g = (await api.request('/api/foosball/state')).data.current;
   expect([g.bot, g.level, g.arena]).toEqual(['max', 'banana', 'galaxy']);
   await page.screenshot({ path: test.info().outputPath('pitch.png') });
@@ -101,6 +169,7 @@ test('foosball invite, both players ready, pause, resume, forfeit and rematch', 
   await expect(peer.locator('.football-card')).toContainText('invites you to play foosball');
   await peer.locator('.football-card .btn-primary').click();
   await Promise.all([live(page), live(peer)]);
+  await checkImmediateDrag(page, false);
   await page.screenshot({ path: test.info().outputPath('beach.png') });
   await page.locator('.fb-hud button').first().click();
   await expect(peer.locator('.fb-notice')).toHaveText(/2:5\d|3:00/);

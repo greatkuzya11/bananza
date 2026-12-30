@@ -318,7 +318,7 @@
     s.id = g.code;
     screen.append(button('bz-back', '‹ ' + t('Return to chat'), () => close()));
     try {
-      const { mount } = await import('/foosball/game.js?v=1');
+      const { mount } = await import('/foosball/game.js?v=2');
       if (session !== s) return;
       s.game = mount(
         {

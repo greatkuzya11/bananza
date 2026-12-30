@@ -149,6 +149,15 @@ export function models(canvas) {
   const rot = uniform('rotation'),
     pos = uniform('center'),
     football = uniform('football');
+  const attributes = [
+    ['position', 3, 0],
+    ['normal', 3, 12],
+    ['uv', 2, 24],
+  ].map(([name, size, offset]) => {
+    const a = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(a);
+    return [a, size, offset];
+  });
   function upload(m) {
     const v = gl.createBuffer(),
       i = gl.createBuffer();
@@ -159,13 +168,7 @@ export function models(canvas) {
     return () => {
       gl.bindBuffer(gl.ARRAY_BUFFER, v);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, i);
-      for (const [name, size, offset] of [
-        ['position', 3, 0],
-        ['normal', 3, 12],
-        ['uv', 2, 24],
-      ]) {
-        const a = gl.getAttribLocation(program, name);
-        gl.enableVertexAttribArray(a);
+      for (const [a, size, offset] of attributes) {
         gl.vertexAttribPointer(a, size, gl.FLOAT, false, 32, offset);
       }
       return m.indices.length;

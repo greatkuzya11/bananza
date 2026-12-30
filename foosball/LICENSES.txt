@@ -1,5 +1,5 @@
 Foosball-v5.0-Source.zip (provided with this project)
-  Adapted browser controller and physics: brain.js, physics.js
-  Table parameters: Converted/table.json
-  ODE WebAssembly build: engine/table.wasm
-  Open Dynamics Engine: see engine/LICENSE-BSD.TXT and engine/LICENSE.TXT.
+  Adapted browser controller and physics: public/foosball/engine/brain.mjs and table.mjs
+  Table parameters: public/foosball/engine/table.json
+  ODE WebAssembly build: public/foosball/engine/table.wasm
+  Open Dynamics Engine: see public/foosball/engine/LICENSE-BSD.TXT and public/foosball/engine/LICENSE.TXT.

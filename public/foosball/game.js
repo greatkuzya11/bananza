@@ -1,3 +1,5 @@
+import { networkPlayback } from './playback.mjs';
+import { prepare, solo } from './solo.mjs';
 import { createRenderer } from './render.js';
 
 export function mount({ screen, t, button, node, arena, hero, remaining, close, send, resign, rematch }, initial) {
@@ -6,7 +8,10 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     hidden = document.hidden,
     confirm = false,
     finished = false;
-  let previous,
+  let playback = networkPlayback(g.seat, send),
+    localGame,
+    local = !!g.bot && typeof WebAssembly !== 'undefined',
+    engine,
     latest,
     received = 0,
     goalUntil = 0,
@@ -97,6 +102,30 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   obs.observe(viewport);
   size();
   const holds = new Map();
+  // Coalesce high-frequency touch events without losing a short tap or swipe.
+  const pending = new Map();
+  function queue(i, flag, x = 0, y = 0) {
+    const entry = pending.get(i) || [i, 0, 0, 0];
+    if (flag === 1) entry[1] = 1;
+    else entry[1] |= flag;
+    entry[2] += x;
+    entry[3] += y;
+    pending.set(i, entry);
+  }
+  function takeControls() {
+    const controls = [];
+    for (const [i, flags, x, y] of pending.values())
+      controls.push([i, flags, Math.max(-1024, Math.min(1024, x)), Math.max(-768, Math.min(768, y))]);
+    pending.clear();
+    return controls;
+  }
+  function reset() {
+    holds.clear();
+    pending.clear();
+    localGame = null;
+    playback = networkPlayback(g.seat, send);
+    connected = false;
+  }
   function point(e) {
     const rect = field.getBoundingClientRect();
     const u = (e.clientX - rect.left) / rect.width,
@@ -111,13 +140,13 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     if ([...holds.values()].some((p) => p.i === i)) return;
     field.setPointerCapture(e.pointerId);
     holds.set(e.pointerId, { i, u, v });
-    send('grab', { i });
+    queue(i, 1);
   });
   function move(e) {
     const p = holds.get(e.pointerId);
     if (!p) return;
     const [u, v] = point(e);
-    send('move', { i: p.i, x: (u - p.u) * 1024, y: (v - p.v) * 768 });
+    queue(p.i, 0, (u - p.u) * 1024, (v - p.v) * 768);
     p.u = u;
     p.v = v;
   }
@@ -125,17 +154,17 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   function up(e) {
     const p = holds.get(e.pointerId);
     if (!p) return;
-    send('up', { i: p.i });
+    queue(p.i, 2);
     holds.delete(e.pointerId);
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) on(field, type, up);
   function leave() {
+    localGame?.flush();
     if (!finished) send('leave');
-    holds.clear();
-    connected = false;
+    reset();
   }
   function connect() {
-    if (!hidden && !paused && !finished) send('join');
+    if (!abort.signal.aborted && !hidden && !paused && !finished) send('join', { local });
   }
   on(document, 'visibilitychange', () => {
     hidden = document.hidden;
@@ -145,12 +174,12 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   on(window, 'pagehide', leave);
   on(window, 'pageshow', connect);
   on(window, 'blur', () => {
-    for (const { i } of holds.values()) send('up', { i });
+    for (const { i } of holds.values()) queue(i, 2);
     holds.clear();
   });
   const heartbeat = setInterval(() => {
     if (hidden || paused || finished) return;
-    if (connected && performance.now() - received > 3500) connected = false;
+    if (connected && performance.now() - received > 3500) leave();
     if (connected) send('ping');
     else connect();
   }, 2000);
@@ -200,17 +229,14 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
       goalUntil = now + 1200;
       effect('goal');
       display.celebrate();
-      holds.clear();
-      previous = latest = null;
+      reset();
+      latest = null;
     }
     g = next;
     finished = g.status === 'finished';
     deadline = g.expires ? now + g.expires - g.now : 0;
     ready = g.ready ? now + g.ready - g.now : 0;
-    if (!ready || ready > now) {
-      connected = false;
-      holds.clear();
-    }
+    if (!ready || finished || ready > now) reset();
     count.textContent = g.score.join(' : ');
     count.dataset.phase = finished ? 'finished' : deadline ? 'paused' : 'active';
     pause.hidden = finished;
@@ -218,11 +244,43 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   }
   function packet(frame) {
     if (paused || hidden || finished) return;
-    previous = latest;
-    latest = frame;
     received = performance.now();
+    if (frame.check) {
+      localGame?.check(frame);
+      return;
+    }
     connected = true;
+    ready = 0;
+    if (frame.history) {
+      localGame = null;
+      playback = networkPlayback(g.seat, send);
+      if (!engine) {
+        send('stream', { round: frame.round });
+        return;
+      }
+      try {
+        localGame = solo(engine, g, frame, send, effect);
+      } catch {
+        local = false;
+        send('stream', { round: frame.round });
+      }
+      return;
+    }
+    if (localGame) {
+      localGame = null;
+      for (const { i } of holds.values()) queue(i, 1);
+    }
+    playback.push(frame);
     if (frame.sound) effect(frame.sound);
+  }
+  function pose(time) {
+    if (localGame) return localGame.sample(time, takeControls);
+    for (const [i, flags, x, y] of takeControls()) {
+      if (flags & 1) playback.input('grab', i, 0, 0, time);
+      if (x || y) playback.input('move', i, x, y, time);
+      if (flags & 2) playback.input('up', i, 0, 0, time);
+    }
+    return playback.sample(time);
   }
   function draw(time) {
     const now = Date.now();
@@ -236,10 +294,21 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     if (notice.textContent !== text) notice.textContent = text;
     const clock = panel.querySelector('time');
     if (clock && clock.textContent !== remaining(deadline)) clock.textContent = remaining(deadline);
-    display.draw(previous, latest, Math.max(0, Math.min(1, (time - received + 4) / 33)), holds);
+    if (connected) latest = pose(time) || latest;
+    display.draw(latest, holds);
     raf = requestAnimationFrame(draw);
   }
   apply(g);
+  // Load WASM during the countdown. Slow or unsupported clients can stream this serve.
+  if (local)
+    prepare().then(
+      (value) => {
+        engine = value;
+      },
+      () => {
+        local = false;
+      }
+    );
   connect();
   raf = requestAnimationFrame(draw);
   return {

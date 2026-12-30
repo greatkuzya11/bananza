@@ -1,11 +1,7 @@
-'use strict';
-const { deflateRawSync, inflateRawSync } = require('node:zlib');
-const C = require('./engine/table.json');
-const { brain, manage, f32, mul, add } = require('./brain');
-const binary = new WebAssembly.Module(require('node:fs').readFileSync(require.resolve('./engine/table.wasm')));
+import { brain, manage, f32, mul, add } from './brain.mjs';
 
-// One isolated ODE world per match. The module is compiled once per worker.
-module.exports = function table({ bot: hero, level }, seed) {
+// Both peers use identical fixed steps, inputs and seeded random numbers.
+export function table({ C, binary, compression }, { bot: hero, level }, seed, side) {
   let sound;
   const fx = (name, gain) => {
     if (gain > 0.25) sound = name;
@@ -293,7 +289,7 @@ module.exports = function table({ bot: hero, level }, seed) {
           const predicted = input[0] - b.vy * travel;
           input[0] = sign(predicted) * (range - abs(range - abs(predicted)));
         }
-        manage(team, gamepad[team], difficulty, clock, input, pose, uniform, virtualTouch, hero);
+        manage(C, team, gamepad[team], difficulty, clock, input, pose, uniform, virtualTouch, hero);
       }
     for (const r of rows) {
       if (abs(r.y) >= r.limit && abs(r.v) > 1 && clock - r.edge > 100) {
@@ -338,7 +334,7 @@ module.exports = function table({ bot: hero, level }, seed) {
 
   setupEngine();
   if (seed !== undefined) resetRows(seed);
-  serve(firstSide());
+  serve(side ?? firstSide());
   const difficulty = ['easy', 'club', 'pro', 'banana'].indexOf(level);
   return {
     step: () => tick(hero ? 1 : -1, difficulty),
@@ -353,13 +349,13 @@ module.exports = function table({ bot: hero, level }, seed) {
     // Only the same compiled module ever reads its own private linear memory.
     sleep() {
       if (!ode) return;
-      frozen = deflateRawSync(new Uint8Array(ode.memory.buffer), { level: 1 });
+      frozen = compression.deflateRawSync(new Uint8Array(ode.memory.buffer), { level: 1 });
       ode = mem = null;
     },
     wake() {
       if (!frozen) return;
       instantiate();
-      const data = inflateRawSync(frozen);
+      const data = compression.inflateRawSync(frozen);
       if (data.length > ode.memory.buffer.byteLength)
         ode.memory.grow((data.length - ode.memory.buffer.byteLength) / 65536);
       new Uint8Array(ode.memory.buffer).set(data);
@@ -379,4 +375,4 @@ module.exports = function table({ bot: hero, level }, seed) {
       return packet;
     },
   };
-};
+}
