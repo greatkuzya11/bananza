@@ -1,0 +1,5 @@
+Foosball-v5.0-Source.zip (provided with this project)
+  Adapted browser controller and physics: brain.js, physics.js
+  Table parameters: Converted/table.json
+  ODE WebAssembly build: engine/table.wasm
+  Open Dynamics Engine: see engine/LICENSE-BSD.TXT and engine/LICENSE.TXT.

@@ -41,6 +41,7 @@ const CHAT_SYSTEM_EVENT_TYPES = [
   'chat_owner_changed',
   'chat_permissions_updated',
   'billiards_result',
+  'foosball_result',
 ];
 const CHAT_SYSTEM_EVENT_TYPES_SQL = CHAT_SYSTEM_EVENT_TYPES.map((type) => `'${type}'`).join(',');
 
@@ -998,6 +999,7 @@ initVoiceSchema(db);
 initVideoNoteSchema(db);
 initCallSchema(db);
 require('./billiards/schema')(db);
+require('./foosball/schema')(db);
 initAiSchema(db);
 initTelegramTranscriptionSchema(db);
 

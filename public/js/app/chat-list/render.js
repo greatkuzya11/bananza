@@ -277,6 +277,9 @@
       const chatShotIndicator = Number(chat && chat.chatshot_enabled || 0) !== 0
         ? `<span class="chat-item-state-indicator chat-item-tool-indicator chat-item-chatshot-indicator" role="img" aria-label="${esc(t('ChatShot enabled'))}" title="${esc(t('ChatShot enabled'))}">&#128248;</span>`
         : '';
+      const football = win.BananzaGames?.status(chat.id);
+      const footballLabel = football && esc(t(football==='incoming'?'Foosball invitation':football==='pending'?'Waiting for reply':'Banana Foosball'));
+      const footballIcon = football ? `<span class="chat-item-state-indicator football-icon" data-football-status="${football}" role="img" aria-label="${footballLabel}" title="${footballLabel}">⚽</span>` : '';
       const poolStatus = win.BananzaBilliards?.chatStatus?.(chat.id);
       const poolLabel = poolStatus && esc(t(poolStatus === 'incoming' ? 'Game invitation'
         : poolStatus === 'pending' ? 'Waiting for reply' : 'Pool game in progress'));
@@ -310,7 +313,7 @@
             ${documentIndicator}
             ${contextConvertIndicator}
             ${chatShotIndicator}
-            ${poolIndicator}
+            ${poolIndicator}${footballIcon}
             <span class="chat-item-time">${lastTime}</span>
           </span>
         </div>

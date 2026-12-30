@@ -1,0 +1,262 @@
+import { createRenderer } from './render.js';
+
+export function mount({ screen, t, button, node, arena, hero, remaining, close, send, resign, rematch }, initial) {
+  let g = initial,
+    paused = false,
+    hidden = document.hidden,
+    confirm = false,
+    finished = false;
+  let previous,
+    latest,
+    received = 0,
+    goalUntil = 0,
+    raf,
+    deadline = 0,
+    ready = 0,
+    connected = false;
+  const abort = new AbortController();
+  const on = (target, name, fn) => target.addEventListener(name, fn, { signal: abort.signal });
+  screen.style.setProperty('--stadium', 'url("/foosball/arenas/' + g.arena + '.webp")');
+  const round = (symbol, label, run) => {
+    const b = button('bz-round', symbol, run);
+    b.title = t(label);
+    b.setAttribute('aria-label', b.title);
+    return b;
+  };
+  const nav = node('div', 'fb-hud'),
+    back = round('⌄', 'Return to chat', close),
+    badge = node('b', 'fb-unread');
+  back.append(badge);
+  const title = node('div', 'fb-score');
+  const count = node('strong', '');
+  for (const seat of [0, 1]) {
+    if (seat) title.append(count);
+    const name = seat === g.seat ? t('You') : g.bot ? hero(g.bot) : g.players[seat].display_name;
+    title.append(node('span', 'team-' + seat, name));
+  }
+  let audio,
+    muted = false;
+  function effect(sound) {
+    if (muted || !audio || audio.state !== 'running') return;
+    const osc = audio.createOscillator(),
+      gain = audio.createGain(),
+      now = audio.currentTime;
+    const goal = sound === 'goal',
+      hit = sound?.includes('player');
+    const duration = goal ? 0.48 : hit ? 0.095 : 0.055;
+    osc.type = goal ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(goal ? 940 : hit ? 240 : 410, now);
+    osc.frequency.exponentialRampToValueAtTime(goal ? 1560 : 65, now + duration);
+    gain.gain.setValueAtTime(goal ? 0.11 : 0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(audio.destination);
+    osc.start();
+    osc.stop(now + duration);
+  }
+  on(screen, 'pointerdown', () => {
+    if (!window.AudioContext || muted) return;
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+  });
+  const sound = round('🔊', 'Sound off', () => {
+    muted = !muted;
+    sound.textContent = muted ? '🔇' : '🔊';
+    sound.title = t(muted ? 'Sound on' : 'Sound off');
+    sound.setAttribute('aria-label', sound.title);
+  });
+  const expand = round('⛶', 'Full screen', () =>
+    document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen()
+  );
+  expand.hidden = !document.fullscreenEnabled;
+  const pause = round('Ⅱ', 'Pause match', () => {
+    paused = true;
+    leave();
+    dialog();
+  });
+  nav.append(back, title, sound, expand, pause);
+  const viewport = node('div', 'fb-viewport'),
+    field = node('div', 'fb-table');
+  const label = node('div', 'fb-label', arena(g.arena) + '  ·  ' + t('First to 5'));
+  const tip = node('div', 'fb-tip', t('Slide along the rod to move · Swipe across to kick'));
+  const panel = node('div', 'fb-panel'),
+    notice = node('div', 'fb-notice');
+  viewport.append(field, notice, panel);
+  screen.replaceChildren(nav, label, viewport, tip);
+  const display = createRenderer(field, g.arena, g.seat);
+  let vertical = false;
+  function size() {
+    const { clientWidth: w, clientHeight: h } = viewport;
+    vertical = h > w;
+    const width = Math.min(vertical ? h : w, ((vertical ? w : h) * 14.4) / 8.8);
+    field.style.width = width + 'px';
+    field.style.transform = vertical ? 'rotate(-90deg)' : 'none';
+    display.resize(width);
+  }
+  const obs = new ResizeObserver(size);
+  obs.observe(viewport);
+  size();
+  const holds = new Map();
+  function point(e) {
+    const rect = field.getBoundingClientRect();
+    const u = (e.clientX - rect.left) / rect.width,
+      v = (e.clientY - rect.top) / rect.height;
+    return vertical ? [1 - v, u] : [u, v];
+  }
+  on(field, 'pointerdown', (e) => {
+    if (!connected || paused || finished || Date.now() < ready || e.button !== 0) return;
+    const [u, v] = point(e);
+    const x = (u - 0.5) * 14.4;
+    const i = g.seat + 2 * Math.max(0, Math.min(2, Math.round((x + 5 - g.seat * 2) / 4)));
+    if ([...holds.values()].some((p) => p.i === i)) return;
+    field.setPointerCapture(e.pointerId);
+    holds.set(e.pointerId, { i, u, v });
+    send('grab', { i });
+  });
+  function move(e) {
+    const p = holds.get(e.pointerId);
+    if (!p) return;
+    const [u, v] = point(e);
+    send('move', { i: p.i, x: (u - p.u) * 1024, y: (v - p.v) * 768 });
+    p.u = u;
+    p.v = v;
+  }
+  on(field, 'pointermove', move);
+  function up(e) {
+    const p = holds.get(e.pointerId);
+    if (!p) return;
+    send('up', { i: p.i });
+    holds.delete(e.pointerId);
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) on(field, type, up);
+  function leave() {
+    if (!finished) send('leave');
+    holds.clear();
+    connected = false;
+  }
+  function connect() {
+    if (!hidden && !paused && !finished) send('join');
+  }
+  on(document, 'visibilitychange', () => {
+    hidden = document.hidden;
+    if (hidden) leave();
+    else connect();
+  });
+  on(window, 'pagehide', leave);
+  on(window, 'pageshow', connect);
+  on(window, 'blur', () => {
+    for (const { i } of holds.values()) send('up', { i });
+    holds.clear();
+  });
+  const heartbeat = setInterval(() => {
+    if (hidden || paused || finished) return;
+    if (connected && performance.now() - received > 3500) connected = false;
+    if (connected) send('ping');
+    else connect();
+  }, 2000);
+  function dialog() {
+    panel.hidden = !(paused || finished || confirm);
+    panel.replaceChildren();
+    if (panel.hidden) return;
+    const box = node('div', 'fb-dialog');
+    box.append(
+      node(
+        'h2',
+        '',
+        t(finished ? (g.winner === g.seat ? 'You win!' : 'You lost') : confirm ? 'Resign this match?' : 'Paused')
+      )
+    );
+    box.append(node('strong', '', g.score.join(' : ')));
+    if (finished) {
+      if (g.reason !== 'goals')
+        box.append(node('small', '', t(g.winner === g.seat ? 'Win by default' : 'Forfeit')));
+      box.append(button('bz-gold', t('Rematch'), rematch));
+    } else {
+      if (deadline) box.append(node('time', ''));
+      box.append(
+        button(
+          'bz-gold',
+          t(confirm ? 'Resign' : 'Resume'),
+          confirm
+            ? resign
+            : () => {
+                paused = false;
+                dialog();
+                connect();
+              }
+        ),
+        button('fb-link', t(confirm ? 'Cancel' : 'Resign'), () => {
+          confirm = !confirm;
+          dialog();
+        })
+      );
+    }
+    box.append(button('fb-link', t('Return to chat'), close));
+    panel.append(box);
+  }
+  function apply(next) {
+    const now = Date.now();
+    if (g.score.join() !== next.score.join()) {
+      goalUntil = now + 1200;
+      effect('goal');
+      display.celebrate();
+      holds.clear();
+      previous = latest = null;
+    }
+    g = next;
+    finished = g.status === 'finished';
+    deadline = g.expires ? now + g.expires - g.now : 0;
+    ready = g.ready ? now + g.ready - g.now : 0;
+    if (!ready || ready > now) {
+      connected = false;
+      holds.clear();
+    }
+    count.textContent = g.score.join(' : ');
+    count.dataset.phase = finished ? 'finished' : deadline ? 'paused' : 'active';
+    pause.hidden = finished;
+    dialog();
+  }
+  function packet(frame) {
+    if (paused || hidden || finished) return;
+    previous = latest;
+    latest = frame;
+    received = performance.now();
+    connected = true;
+    if (frame.sound) effect(frame.sound);
+  }
+  function draw(time) {
+    const now = Date.now();
+    let text = '';
+    if (!finished && !paused) {
+      if (now < goalUntil) text = t('Goal!');
+      else if (deadline) text = t('Waiting for opponent') + ' · ' + remaining(deadline);
+      else if (ready > now) text = String(Math.ceil((ready - now) / 1000));
+      else if (!connected) text = t('Connecting to the match…');
+    }
+    if (notice.textContent !== text) notice.textContent = text;
+    const clock = panel.querySelector('time');
+    if (clock && clock.textContent !== remaining(deadline)) clock.textContent = remaining(deadline);
+    display.draw(previous, latest, Math.max(0, Math.min(1, (time - received + 4) / 33)), holds);
+    raf = requestAnimationFrame(draw);
+  }
+  apply(g);
+  connect();
+  raf = requestAnimationFrame(draw);
+  return {
+    apply,
+    packet,
+    connect,
+    unread: (n) => {
+      badge.textContent = n ? String(n) : '';
+    },
+    destroy() {
+      leave();
+      abort.abort();
+      cancelAnimationFrame(raf);
+      clearInterval(heartbeat);
+      obs.disconnect();
+      display.destroy();
+      audio?.close();
+    },
+  };
+}

@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   notify_mentions: true,
 };
 const TYPE_FLAGS = {
+  foosball: 'notify_messages',
   billiards: 'notify_messages',
   messages: 'notify_messages',
   chat_invites: 'notify_chat_invites',
@@ -24,6 +25,7 @@ const TYPE_FLAGS = {
   mentions: 'notify_mentions',
 };
 const SOUND_TYPE_FLAGS = {
+  foosball: 'play_notifications',
   billiards: 'play_notifications',
   messages: 'play_notifications',
   chat_invites: 'play_invites',
@@ -35,6 +37,10 @@ const MAX_BODY_LENGTH = 120;
 const PUSH_LANGUAGES = new Set(['ru', 'en']);
 const PUSH_TEXT = {
   ru: {
+    foosball: '⚽ Банановый футбол',
+    foosball_invited: '{name} приглашает сыграть в футбол',
+    foosball_busy: 'Соперник занят',
+    foosball_abandoned: 'Матч завершён без результата',
     billiards: '🎱 Бильярд',
     pool_invited: '{name} приглашает сыграть в бильярд',
     pool_accepted: '{name} принимает приглашение',
@@ -68,6 +74,10 @@ const PUSH_TEXT = {
     testWorks: 'Тестовое уведомление работает',
   },
   en: {
+    foosball: '⚽ Banana Foosball',
+    foosball_invited: '{name} invites you to play foosball',
+    foosball_busy: 'Opponent is busy',
+    foosball_abandoned: 'Match ended without a result',
     billiards: '🎱 Pool',
     pool_invited: '{name} invites you to play pool',
     pool_accepted: '{name} accepted your invitation',
@@ -489,13 +499,14 @@ function createPushFeature({ app, db, auth, rateLimit, isBlocked = () => false, 
     });
   }
 
-  function notifyBilliards(userId, {event, chatId, actorId, name, gameId}) {
+  function notifyBilliards(userId, {event, chatId, actorId, name, gameId}, type='billiards') {
     const language = getUserLanguage(userId);
-    queueUserNotification(userId, 'billiards', {
-      type:'billiards', event, chatId, actorId, gameId,
-      title: pushText(language,'billiards'),
-      body: pushText(language,'pool_'+event,{name}),
-      tag:'billiards:'+gameId, url:currentChatUrl(chatId),
+    const key = type === 'foosball' && ['invited','busy','abandoned'].includes(event) ? 'foosball_' : 'pool_';
+    queueUserNotification(userId, type, {
+      type, event, chatId, actorId, gameId,
+      title: pushText(language,type),
+      body: pushText(language,key+event,{name}),
+      tag:type+':'+gameId, url:currentChatUrl(chatId),
     }, {chatId,actorId});
   }
 
@@ -643,6 +654,7 @@ function createPushFeature({ app, db, auth, rateLimit, isBlocked = () => false, 
     notifyChatInvite,
     notifyCallInvite,
     notifyBilliards,
+    notifyFoosball: (uid, data) => notifyBilliards(uid,data,'foosball'),
     notifyReaction,
     notifyPinCreated,
     sendUserNotification,

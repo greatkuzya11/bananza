@@ -9,7 +9,7 @@ const clients = new Map(); // userId -> Set<ws>
 const privacyService = createPrivacyService(db, { isOnline: id => clients.has(id) });
 
 // options.verifyToken(token, req) -> { userId, username, sessionId } | null
-function setupWebSocket(server, { verifyToken } = {}) {
+function setupWebSocket(server, { verifyToken, getFoosball } = {}) {
   if (typeof verifyToken !== 'function') throw new Error('setupWebSocket requires verifyToken');
   const wss = new WebSocketServer({ noServer: true });
 
@@ -57,6 +57,10 @@ function setupWebSocket(server, { verifyToken } = {}) {
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(raw);
+        if (msg.type === 'foosball' && raw.length < 512) {
+          getFoosball?.().control(ws, msg);
+          return;
+        }
         const typingChatId = Number(msg.chatId);
         if (msg.type === 'typing' && Number.isInteger(typingChatId) && typingChatId > 0
           && db.prepare('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?').get(typingChatId, ws.userId)) {
@@ -69,6 +73,7 @@ function setupWebSocket(server, { verifyToken } = {}) {
     });
 
     ws.on('close', () => {
+      if (ws.foosballId) getFoosball?.().disconnect(ws);
       const s = clients.get(user.id);
       if (s) { s.delete(ws); if (s.size === 0) { clients.delete(user.id); privacyService.markOffline(user.id); } }
       broadcastOnlineUsers();

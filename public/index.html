@@ -8,6 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍌</text></svg>">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css?v=1.9.4">
   <link rel="stylesheet" href="/css/style.css?v=20261213-qip-composer">
+  <link rel="stylesheet" href="/css/games.css?v=1">
   <link rel="stylesheet" href="/css/calls.css?v=20260621-call-mobile-controls">
   <link rel="stylesheet" href="/css/voice.css?v=glass-voice-play-2">
   <link rel="stylesheet" href="/css/telegram-transcription.css?v=20260915-settings-spacing">
@@ -122,7 +123,7 @@
               <button id="liveVoiceBtn" type="button" class="icon-btn chat-header-action-btn hidden" data-i18n-title="lv_bots" data-i18n-aria-label="lv_bots">
                 <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
               </button>
-              <button id="poolAction" class="icon-btn chat-header-action-btn hidden" type="button" aria-label="Pool" title="Pool" data-i18n-title="Pool" data-i18n-aria-label="Pool">&#127921;</button>
+              <button id="poolAction" class="icon-btn chat-header-action-btn hidden" type="button" aria-label="Games" title="Games" data-i18n-title="Games" data-i18n-aria-label="Games">&#127918;</button>
               <button id="chatSettingsActionBtn" class="icon-btn chat-header-action-btn" title="Chat settings" aria-label="Chat settings" type="button">&#128736;&#65039;</button>
             </div>
             <button id="chatInfoBtn" class="icon-btn chat-header-action-btn" title="Chat actions" aria-label="Chat actions" aria-controls="chatHeaderActions" aria-expanded="false" type="button"><span class="ui-icon-legacy chat-actions-gear" aria-hidden="true">⚙️</span><span class="ui-glyph chat-actions-gear" data-icon="settings" aria-hidden="true"></span><span class="chat-actions-close" aria-hidden="true"></span></button>
@@ -134,6 +135,7 @@
           <button id="hideSelectedMessages" class="btn btn-secondary" data-i18n="Delete for me">Delete for me</button>
           <button id="cancelMessageSelection" class="btn btn-secondary" data-i18n="Cancel selection">Cancel selection</button>
         </div>
+        <div id="footballBar" class="hidden" aria-live="polite"></div>
         <div id="poolBar" class="hidden" aria-live="polite"></div>
         <div id="pinnedBar" class="pinned-bar hidden" aria-live="polite"></div>
 
@@ -3166,11 +3168,11 @@
   </div>
   <div id="attachMenuOverlay" class="attach-menu-overlay hidden"></div>
 
-  <script src="/js/ui-icons.js?v=20261213-pool"></script>
+  <script src="/js/ui-icons.js?v=games-1"></script>
   <script src="/js/sounds.js"></script>
   <script src="/js/messageCache.js"></script>
   <script src="/js/ai-image-risk.js"></script>
-  <script src="/js/i18n.js?v=voice-links-1"></script>
+  <script src="/js/i18n.js?v=games-1"></script>
   <script src="/js/qip-infium-original.js?v=20260523-qip-infium-original"></script>
   <script src="/js/qip-hd.js?v=20260523-qip-hd"></script>
   <script src="/js/app/namespace.js?v=20260530-app-shell"></script>
@@ -3209,7 +3211,7 @@
   <script src="/js/app/folders/mobile-gestures.js?v=20260919-folder-overlay"></script>
   <script src="/js/app/chat-list/store.js?v=20261206-privacy"></script>
   <script src="/js/app/chat-list/selection.js?v=20261206-mute"></script>
-  <script src="/js/app/chat-list/render.js?v=20261213-pool-status"></script>
+  <script src="/js/app/chat-list/render.js?v=games-1"></script>
   <script src="/js/app/chat-list/data.js?v=20260531-chat-list"></script>
   <script src="/js/app/chat-list/presence.js?v=20261206-privacy"></script>
   <script src="/js/app/chat-list/recovery.js?v=20261206-hide"></script>
@@ -3226,7 +3228,7 @@
   <script src="/js/app/messages/call-cards.js?v=20260531-messages"></script>
   <script src="/js/app/messages/outbox.js?v=20261206-blocks"></script>
   <script src="/js/app/messages/updates.js?v=20261206-hide"></script>
-  <script src="/js/app/messages/render.js?v=voice-wave-1"></script>
+  <script src="/js/app/messages/render.js?v=games-1"></script>
   <script src="/js/app/composer/state.js?v=20260531-composer"></script>
   <script src="/js/app/composer/text.js?v=20261213-qip-composer"></script>
   <script src="/js/app/composer/reply-edit.js?v=voice-copy-1"></script>
@@ -3248,7 +3250,7 @@
   <script src="/js/app/boot/api.js?v=20261206-hide"></script>
   <script src="/js/app/boot/auth.js?v=20260531-runtime-split"></script>
   <script src="/js/app/boot/websocket.js?v=20260531-runtime-split"></script>
-  <script src="/js/app/boot/ws-dispatch.js?v=20261215-voice-chat"></script>
+  <script src="/js/app/boot/ws-dispatch.js?v=games-1"></script>
   <script src="/js/app/boot/runtime-core.js?v=20260601-runtime-final"></script>
   <script src="/js/app/boot/composition/export-utils.js?v=20260601-feature-composition-final"></script>
   <script src="/js/app/boot/composition/feature-primitives.js?v=20260601-feature-composition-final"></script>
@@ -3266,7 +3268,7 @@
   <script src="/js/app/boot/composition/interactions-composition.js?v=20261206-blocks"></script>
   <script src="/js/app/boot/feature-composition.js?v=20260601-runtime-final"></script>
   <script src="/js/app/boot/events.js?v=20260531-runtime-split"></script>
-  <script src="/js/app/boot/public-bridge.js?v=20261215-voice-chat"></script>
+  <script src="/js/app/boot/public-bridge.js?v=games-1"></script>
   <script src="/js/app/boot/chat-list-service.js?v=20261206-privacy"></script>
   <script src="/js/app/boot/open-chat-service.js?v=20260601-open-chat-service"></script>
   <script src="/js/app/boot/messages-service.js?v=20260601-messages-service"></script>
@@ -3274,7 +3276,8 @@
   <script src="/js/app/boot/init.js?v=20261206-hide"></script>
   <script src="/js/app/runtime.js?v=20260531-runtime-split"></script>
   <script src="/js/app.js?v=20260531-ai-final"></script>
-  <script src="/js/billiards.js?v=20261213-intro"></script>
+  <script src="/js/games.js?v=1"></script>
+  <script src="/js/billiards.js?v=games-1"></script>
   <script src="/js/bot-image-history.js?v=20261028-admin-only-entry"></script>
   <script src="/js/local-image.js?v=20261020-panel2"></script>
   <script src="/js/ai-initiative.js?v=20260826-initiative-resilience"></script>

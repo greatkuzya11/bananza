@@ -33,6 +33,8 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     const scenario = await createBasicChatScenario(sandbox.baseUrl);
     const { admin, bob } = scenario;
     const poolNotes = (await bob.request('/api/chats')).data.find(row => row.is_notes);
+    const football = (await bob.request('/api/foosball/solo', {method:'POST',
+      json:{chatId:poolNotes.id,bot:'max',arena:'beach',level:'pro'}})).data;
     const pool = (await bob.request('/api/billiards/solo', {method:'POST',
       json:{chatId:poolNotes.id,bot:'max',rules:'classic',theme:'emerald',level:'pro'}})).data;
     await bob.request('/api/billiards/profile',{method:'POST',json:{action:'prefs',prefs:{music:false,swipeSensitivity:65}}});
@@ -293,6 +295,8 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     assert.equal(restoredVoice.fallback_to_openai, true);
     assert.equal(restoredVoice.fallback_model, 'ggml-base.bin');
     try {
+      assert.equal(restoredDb.prepare('SELECT game_id FROM foosball_seats WHERE user_id=?').get(bob.user.id).game_id,football.code);
+      assert.equal(restoredDb.prepare('SELECT arena FROM foosball_games WHERE id=?').get(football.code).arena,'beach');
       assert.equal(restoredDb.prepare('SELECT game_id FROM billiards_seats WHERE user_id=?').get(bob.user.id).game_id,pool.code);
       assert.deepEqual(JSON.parse(restoredDb.prepare('SELECT board FROM billiards_games WHERE id=?').get(pool.code).board),pool.board);
       const restoredSchool=JSON.parse(restoredDb.prepare('SELECT data FROM billiards_profiles WHERE user_id=?').get(bob.user.id).data);
@@ -447,6 +451,9 @@ test('restoring a backup made before group roles migrates owners and member perm
       oldDb.exec(`
         ALTER TABLE chat_members DROP COLUMN mute_until;
         ALTER TABLE chat_members DROP COLUMN notification_cutoff_at;
+        DROP TABLE foosball_seats;
+        DROP TABLE foosball_games;
+        DROP TABLE foosball_results;
         DROP TABLE billiards_seats;
         DROP TABLE billiards_games;
         DROP TABLE billiards_results;
@@ -499,6 +506,7 @@ test('restoring a backup made before group roles migrates owners and member perm
         roles: db.prepare('SELECT user_id, role FROM chat_members WHERE chat_id=? ORDER BY user_id').all(${groupId}),
         perms: db.prepare('SELECT members_can_edit_info, members_can_add_members, members_can_pin FROM chats WHERE id=?').get(${groupId}),
         muteColumns: db.prepare('PRAGMA table_info(chat_members)').all().filter(row => ['mute_until','notification_cutoff_at'].includes(row.name)).length,
+        footballTables: db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name LIKE 'foosball_%'").get().n,
         billiardsTables: db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name LIKE 'billiards_%'").get().n,
         privacyTables: db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('user_privacy_settings','user_presence','user_blocks','user_hidden_messages')").get().n,
         nonGroupRoles: db.prepare("SELECT DISTINCT cm.role FROM chat_members cm JOIN chats c ON c.id=cm.chat_id WHERE c.type!='group'").all().map((row) => row.role),
@@ -520,6 +528,7 @@ test('restoring a backup made before group roles migrates owners and member perm
     // Groups from old backups keep the old behavior: every member permission is on.
     assert.deepEqual(result.perms, { members_can_edit_info: 1, members_can_add_members: 1, members_can_pin: 1 });
     assert.deepEqual(result.nonGroupRoles, ['member']);
+    assert.equal(result.footballTables, 3);
     assert.equal(result.billiardsTables, 4);
     assert.equal(result.privacyTables, 4);
     assert.equal(result.muteColumns, 2);

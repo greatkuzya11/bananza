@@ -391,6 +391,10 @@
       const metadata = event.metadata && typeof event.metadata === 'object' ? event.metadata : {};
       const isBot = Number(event.target_is_ai_bot || 0) !== 0;
       switch (event.event_type) {
+        case 'foosball_result':
+          return '⚽ ' + t(!metadata.finished ? 'Foosball ended without a result' : metadata.reason==='goals'
+            ? '{actor} won at foosball · {score}' : '{actor} won at foosball by default · {score}',
+            {actor,score:[metadata.home,metadata.away].join(' : ')});
         case 'billiards_result':
           return '🎱 ' + t(metadata.finished ? '{actor} won at pool · {mode}' : '{actor} ended the game without a result · {mode}', {
             actor, mode: t(metadata.rules === 'arcade' ? 'Arcade' : 'Classic')

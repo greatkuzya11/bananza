@@ -1,0 +1,144 @@
+{
+  "player_height": 1.635,
+  "bar_posy": 1.2,
+  "bar1_posz": -5.0,
+  "bar2_posz": -3.0,
+  "bar3_posz": -1.0,
+  "bar4_posz": 1.0,
+  "bar5_posz": 3.0,
+  "bar6_posz": 5.0,
+  "bar_minposx_1": -1.74,
+  "bar_maxposx_1": 1.74,
+  "bar_minposx_2": -2.44,
+  "bar_maxposx_2": 2.44,
+  "bar_minposx_3": -1.54,
+  "bar_maxposx_3": 1.54,
+  "bar_drag_factor_1": 0.45,
+  "bar_drag_factor_2": 0.675,
+  "bar_drag_factor_3": 1.0,
+  "bar_density": 0.18,
+  "bar_density_foot": 0.26,
+  "bar_damping_factor_linear": 0.05,
+  "bar_damping_factor_angular": 0.075,
+  "bar_max_speed_angular": 30.0,
+  "bar_stop_bounce_factor": 0.04,
+  "bar_friction_mu": 0.1,
+  "bar_bounce_factor": 0.01,
+  "goal_width": 2.6,
+  "goal_height": 1.0,
+  "goal_depth": 1.0,
+  "corner_slope_pos": 0.055,
+  "corner_slope_neg": -0.055,
+  "corner_slope_d": -0.35,
+  "step_size": 0.035,
+  "iterations": 15.0,
+  "erp": 0.8,
+  "cfm": 0.001,
+  "damping_factor_linear": 0.01,
+  "damping_factor_angular": 0.02,
+  "max_speed_angular": 20.0,
+  "friction_mu": 0.8,
+  "bounce_factor": 0.8,
+  "radius": 0.26,
+  "ballDensity": 0.24,
+  "tableFriction": 0.2,
+  "tableBounce": 0.8,
+  "rows": [
+    {
+      "x": -5.0,
+      "offsets": [
+        0.0
+      ],
+      "limit": 1.74,
+      "drag": 0.45
+    },
+    {
+      "x": -3.0,
+      "offsets": [
+        -1.2,
+        1.2
+      ],
+      "limit": 2.44,
+      "drag": 0.675
+    },
+    {
+      "x": -1.0,
+      "offsets": [
+        -2.1,
+        0.0,
+        2.1
+      ],
+      "limit": 1.54,
+      "drag": 1.0
+    },
+    {
+      "x": 1.0,
+      "offsets": [
+        -2.1,
+        0.0,
+        2.1
+      ],
+      "limit": 1.54,
+      "drag": 1.0
+    },
+    {
+      "x": 3.0,
+      "offsets": [
+        -1.2,
+        1.2
+      ],
+      "limit": 2.44,
+      "drag": 0.675
+    },
+    {
+      "x": 5.0,
+      "offsets": [
+        0.0
+      ],
+      "limit": 1.74,
+      "drag": 0.45
+    }
+  ],
+  "foot": {
+    "y": -0.94,
+    "radius": 0.225,
+    "length": 0.45
+  },
+  "head": {
+    "radius": 0.18,
+    "y": 0.4425
+  },
+  "torso": {
+    "y": -0.34,
+    "sizex": 0.42,
+    "sizey": 1.2,
+    "sizez": 0.42
+  },
+  "barLength": 13.0,
+  "barRadius": 0.08,
+  "posts": [
+    {
+      "x": -2.9,
+      "y": 0.5,
+      "sizex": 3.2,
+      "sizey": 1.0,
+      "sizez": 0.6
+    },
+    {
+      "x": 2.9,
+      "y": 0.5,
+      "sizex": 3.2,
+      "sizey": 1.0,
+      "sizez": 0.6
+    },
+    {
+      "y": 1.5,
+      "sizex": 9.0,
+      "sizey": 1.0,
+      "sizez": 0.6
+    }
+  ],
+  "end": 6.4,
+  "width": 4.0,
+  "back": 6.7
+}

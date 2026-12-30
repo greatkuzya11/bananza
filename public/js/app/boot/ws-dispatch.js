@@ -10,6 +10,7 @@
         handleMessage: (payload) => handleWSMessage(payload),
         onOpen: () => {
           window.BananzaBilliards?.sync();
+          window.BananzaGames?.connected();
           if (chatListStore.isInitialChatLoadFinished()) scheduleRecoverySync('ws-open');
         },
         onBlocked: async () => {
@@ -249,6 +250,10 @@
             window.BananzaVideoNoteAdminHooks?.handleWSMessage?.(msg);
             break;
           }
+          case 'foosball_frame':
+          case 'foosball_update':
+            window.BananzaGames?.update(msg);
+            break;
           case 'billiards_update':
             window.BananzaBilliards?.update(msg);
             break;
@@ -327,6 +332,7 @@
           }
           case 'chat_removed': {
             window.BananzaBilliards?.removed(msg.chatId);
+            window.BananzaGames?.removed(msg.chatId);
             await removeChatLocally(msg.chatId, { clearCache: true });
             break;
           }

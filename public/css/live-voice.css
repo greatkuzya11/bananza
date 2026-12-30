@@ -284,7 +284,7 @@
 /* Voice mode occupies the space below the chat header. Keeping the original
    timeline dimensions avoids losing the scroll position while it is covered. */
 #chatView.lv-open
-  > :is(#messages, .input-area, #pinnedBar, #poolBar, #messageSelectionPanel, #contactUnavailableNotice) {
+  > :is(#messages, .input-area, #pinnedBar, #poolBar, #footballBar, #messageSelectionPanel, #contactUnavailableNotice) {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;

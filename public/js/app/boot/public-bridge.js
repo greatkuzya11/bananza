@@ -70,6 +70,10 @@
         onLanguageChange: (listener) => i18n?.onChange?.(listener) || (() => {}),
         applyLocalizedDom: (root) => i18n?.applyStaticDom?.(root || document),
         refreshChatTimeline,
+        sendFoosball: data => {
+          const socket = websocketService.getSocket?.();
+          if (socket?.readyState === 1) socket.send(JSON.stringify({...data, type:'foosball'}));
+        },
         refreshPoolChat: refreshChatTimeline,
         refreshCallIndicators: () => {
           if (chatList) renderChatList(chatSearch?.value || '');

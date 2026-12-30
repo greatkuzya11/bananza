@@ -44,6 +44,7 @@ const ROOT_DIRS = [
   'ai',
   'calls',
   'billiards',
+  'foosball',
   'public',
   'telegramTranscription',
   'videoNotes',

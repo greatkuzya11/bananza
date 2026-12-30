@@ -13,6 +13,7 @@ const fullscreen=p=>p.evaluate(()=>!!document.fullscreenElement);
 async function open(p){
   await p.locator('#chatInfoBtn').click();
   await p.locator('#poolAction').click();
+  await p.locator('[data-game=billiards]').click();
   await expect(club(p).locator('.lobby-main')).toBeVisible();
   expect(await fullscreen(p)).toBe(false);
   await club(p).locator('.lobby-main').click();
@@ -103,20 +104,21 @@ test('pool follows chat icon style and only expands on demand',async({page,isMob
   await page.locator('#chatInfoBtn').click();
   const action=page.locator('#poolAction'), glyph=action.locator('.ui-glyph');
   await expect(action).toBeVisible();
-  await expect(glyph).toHaveAttribute('data-icon','pool');
+  await expect(glyph).toHaveAttribute('data-icon','games');
   for(const [mode,theme] of [['classic','bananza'],['glass','bananza'],['glass','pearl'],['rich','mint']]){
     await page.evaluate(value=>window.BananzaAppearance.apply(document,value,false),{mode,theme});
     if(mode==='glass'){
       await expect(glyph).toBeVisible();
       await expect(action.locator('.ui-icon-legacy')).toBeHidden();
-      await expect(glyph).toHaveCSS('mask-image',/pool\.svg/);
+      await expect(glyph).toHaveCSS('mask-image',/games\.svg/);
       await expect(glyph).toHaveCSS('color',await page.locator('#searchBtn .ui-glyph').evaluate(n=>getComputedStyle(n).color));
     }else{
       await expect(glyph).toBeHidden();
-      await expect(action.locator('.ui-icon-legacy')).toHaveText('🎱');
+      await expect(action.locator('.ui-icon-legacy')).toHaveText('🎮');
     }
   }
   await action.click();
+  await page.locator('[data-game=billiards]').click();
   const expand=club(page).locator('.quick-fullscreen');
   await expect(club(page).locator('.lobby-main')).toBeVisible();
   const header=club(page).locator('.lobby-nav');
@@ -163,6 +165,7 @@ test('another chat stays open when a game or invitation already exists',async({p
     await expect(status).toHaveAttribute('data-pool-status',state);
     await page.locator('#chatInfoBtn').click();
     await page.locator('#poolAction').click();
+    await page.locator('[data-game=billiards]').click();
     await expect(page.locator('#centerToast.is-visible')).toContainText(b.user.display_name);
     await expect(page.locator('#chatTitle')).toContainText(c.user.display_name);
     await expect(page.locator('.pool-frame')).toHaveCount(0);
@@ -232,6 +235,9 @@ test('arrow controls redraw the table and keep keyboard focus after returning fr
   await page.keyboard.press('ArrowLeft');
   await expect.poll(changed).toBe(false);
   await collapse.click();
+  // Minimize arrives via postMessage. The chat is intentionally inert until the frame closes.
+  await expect(page.locator('.pool-frame')).toHaveCount(0);
+  await expect(page.locator('#app')).toHaveJSProperty('inert',false);
   await page.locator('#msgInput').focus();
   await expect(page.locator('#msgInput')).toBeFocused();
   await expect(page.locator('#msgInput')).toHaveValue('draft');
@@ -286,6 +292,7 @@ test('swipe sensitivity persists between the lobby and match and resets to 100%'
   await page.evaluate(()=>window.BananzaI18n.setLanguage('en'));
   await page.locator('#chatInfoBtn').click();
   await page.locator('#poolAction').click();
+  await page.locator('[data-game=billiards]').click();
   const game=club(page),slider=game.getByRole('slider',{name:'Swipe sensitivity'});
   const saved=async()=>(await api.request('/api/billiards/profile')).data.prefs.swipeSensitivity;
   await game.locator('.lobby-gear').click();
@@ -325,6 +332,7 @@ test('school unlock, hints, demonstration, undo and resume from Notes',async({pa
   const f=club(page),start=async()=>{
     await page.locator('#chatInfoBtn').click();
     await page.locator('#poolAction').click();
+    await page.locator('[data-game=billiards]').click();
     await f.getByText(/^(Pool school|Школа бильярда)$/).click();
   };
   await start();

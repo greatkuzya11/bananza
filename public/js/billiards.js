@@ -4,6 +4,7 @@
   const t = (key,params) => bridge().t(key,params);
   const api = (path,body) => bridge().api('/api/billiards/'+path,body ? {method:'POST',body} : {});
   const button = document.getElementById('poolAction');
+  const games = window.BananzaGames;
   const bar = document.getElementById('poolBar');
   if (!button || !bar) return;
   const el = (tag,cls,text) => {
@@ -33,8 +34,8 @@
   const opponent = g => g.bot ? t({kuzy:'Kuzya',dron:'Dron',max:'Max'}[g.bot]) : g.names[1-g.seat];
   const app=document.getElementById('app');
   const screen=el('div','pool-screen hidden');
-  const invites=el('div','pool-invites');
-  document.body.append(screen,invites);
+  const invites=el('div','billiards-invites');
+  document.body.append(screen);games.alerts.append(invites);
   let current=null,incoming=[],session=null,seq=0,timer,skipBack=false,started=false;
   let previousIndicators='',trainingChat=null,practiceState=null,aim=null,countdown;
   const dismissed=new Set();
@@ -53,11 +54,12 @@
     if(current?.chatId===chatId)return current.status;
     return incoming.some(g=>g.chatId===chatId)?'incoming':null;
   }
-  const covers = id => !!session && session.chat.id===Number(id);
+  const covers = id => games.covers(id) || (!!session && session.chat.id===Number(id));
   const post = (type,data={}) => session?.frame.contentWindow?.postMessage({channel:'bz-pool',type,...data},location.origin);
-  const unread = () => post('unread',{count:chat()?.unread_count||0});
+  const unread = () => {games.unread();post('unread',{count:chat()?.unread_count||0});};
 
   function render(c=chat()) {
+    games.render(c,eligible(c));
     button.classList.toggle('hidden',!eligible(c));
     bridge()?.syncChatHeaderActions?.();
     const game=current?.chatId===c?.id?current:incoming.find(i=>i.chatId===c?.id);
@@ -80,7 +82,8 @@
   async function respond(g,action,hero) {
     const next=await api('invites/'+g.code+'/'+action,{hero});
     if(action==='accept'){
-      if(session)close();
+      games.close(true);
+      if(session)close(true);
       if(chat()?.id!==next.chatId)await bridge().openChatFromPush(next.chatId);
       if(chat()?.id===next.chatId)open(chat(),next);
     }
@@ -125,14 +128,15 @@
     session=null;
     screen.classList.add('hidden');
     screen.replaceChildren();
-    document.body.append(invites);
+    games.poolClosed();
+    document.body.append(games.alerts);
     if(!fromBack && history.state?.pool){skipBack=true;history.back();}
     bridge().recoverChatViewportLayout({reason:'pool'});
     bridge().refreshPoolChat();
     render();
   }
   function open(c,room) {
-    if(!eligible(c)||session)return;
+    if(!eligible(c)||session||games.visible())return;
     bridge().closeChatHeaderActions();
     bridge().dismissMobileComposer?.({reason:'pool'});
     const frame=el('iframe','pool-frame');
@@ -143,11 +147,13 @@
     if(active.restoreApp)app.inert=true;
     screen.classList.remove('hidden');
     const loading=control('Return to chat',()=>close(),'pool-loading');
-    screen.replaceChildren(frame,loading,invites);
+    screen.replaceChildren(frame,loading,games.alerts);
     active.loading=setTimeout(()=>{
       if(session===active){close();toast(t('Connection interrupted'));}
     },20000);
-    history.pushState({...history.state,pool:true},'',location.href);
+    if(history.state?.games||history.state?.pool)history.replaceState({pool:true},'',location.href);
+    else history.pushState({...history.state,pool:true},'',location.href);
+    games.poolOpened(frame);
     frame.src='/billiards/index.html?v=14';
     frame.focus();
     active.context=Promise.all([api('profile'),api('stats'),room?api('games/'+room.code):null]).catch(e=>{
@@ -167,7 +173,7 @@
     }
     open(c,current);
   }
-  button.addEventListener('click',launch);
+  button.addEventListener('click',()=>{if(eligible(chat()))games.catalog(chat());});
   function apply(room) {
     if(!session||session.game!==room.code)return;
     if(session.room && room.revision<session.room.revision)return;
@@ -210,7 +216,7 @@
     const {event,actor,gameId,chatId}=msg;
     const g=[current,...incoming,session?.room].find(g=>g?.code===gameId);
     if((event==='ended'||event==='unavailable') && session?.game===gameId)close();
-    if(event==='accepted' && current?.code===gameId && current.status==='pending' && chat()?.id===chatId && !session && !document.hidden){
+    if(event==='accepted' && current?.code===gameId && current.status==='pending' && chat()?.id===chatId && !session && !games.visible() && !document.hidden){
       sync().then(()=>{if(current?.code===gameId && current.status==='active' && chat()?.id===chatId)open(chat(),current);});
       return;
     }
@@ -303,7 +309,7 @@
     if(covers(id))close();
     if(chatStatus(id))void sync();
   }
-  window.BananzaBilliards={onChatChanged:render,chatStatus,covers,unread,update,sync,removed};
+  window.BananzaBilliards={launch,close,playing:()=>!!session,current:()=>current,onChatChanged:render,chatStatus,covers,unread,update,sync,removed};
   window.addEventListener('bananza:ready',init);
   init();
 })();

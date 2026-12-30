@@ -114,7 +114,7 @@ const fileAccess = createFileAccess({
   mode: process.env.UPLOADS_ACCESS_MODE,
 });
 setInterval(() => sessionService.prune(), 6 * 60 * 60 * 1000).unref();
-setupWebSocket(server, { verifyToken: (token, req) => sessionService.verifyAccessToken(token, { req, reportBlocked: true }) });
+setupWebSocket(server, { getFoosball: () => foosball, verifyToken: (token, req) => sessionService.verifyAccessToken(token, { req, reportBlocked: true }) });
 
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
 app.use(express.json({
@@ -419,7 +419,7 @@ function realtimeUser(u) {
 const personalBlocks = createPersonalBlocksService(db, {
   privacy: privacyService,
   changed: (userId, targetId, blocked) => {
-    if (blocked) { callFeature?.endPrivateCallsBetween(userId, targetId); billiards.reconcile(); }
+    if (blocked) { callFeature?.endPrivateCallsBetween(userId, targetId); billiards.reconcile(); foosball.reconcile(); }
     sendToUser(userId, { type: 'personal_blocks_updated' });
     for (const id of [userId, targetId]) sendChatListUpdated(id, { reason: 'contact_policy' });
     broadcastOnlineUsers();
@@ -512,6 +512,9 @@ app.get('/api/push/delivery-policy', (req, res) => {
     || sessionService.verifyAccessToken(sessionService.bearerToken(req), { req });
   if (!verified) return res.status(401).json({ allowed: false });
   res.setHeader('Cache-Control', 'no-store');
+  if (req.query.type === 'foosball' && !foosball.deliver(verified.userId, String(req.query.gameId || ''), req.query.event)) {
+    return res.json({allowed:false,silent:true});
+  }
   if (req.query.type === 'billiards' && !billiards.deliver(verified.userId, String(req.query.gameId || ''), req.query.event)) {
     return res.json({allowed:false,silent:true});
   }
@@ -1572,6 +1575,7 @@ const CHAT_SYSTEM_EVENT_TYPES = new Set([
   'chat_owner_changed',
   'chat_permissions_updated',
   'billiards_result',
+  'foosball_result',
 ]);
 
 function systemActorPayload(actor) {
@@ -2974,6 +2978,7 @@ app.delete('/api/chats/:chatId', auth, (req, res) => {
     documentsFeature?.cleanupDocumentRoom?.(chatId);
   }
   deleteChatMessageData(chatId, { deleteChat: true });
+  foosball.reconcile();
   unlinkIfPresent(avatarPath);
   unlinkIfPresent(backgroundPath);
   members.forEach(({ user_id }) => {
@@ -4856,7 +4861,7 @@ app.post('/api/admin/users/:id/block', auth, adminOnly, (req, res) => {
   const next = u.is_blocked ? 0 : 1;
   db.prepare('UPDATE users SET is_blocked=? WHERE id=?').run(next, uid);
   if (next) {
-    billiards.reconcile();
+    billiards.reconcile(); foosball.reconcile();
     const c = clients.get(uid);
     if (c) c.forEach(ws => ws.close(4003, 'Blocked'));
     sessionService.revokeAllForUser(uid, { reason: 'admin_block' });
@@ -5136,11 +5141,12 @@ app.post('/api/messages/:id/reactions', auth, (req, res) => {
 });
 
 // SPA fallback
-const billiards = require('./billiards')({
+const gameServices = {
   app, db, auth, sendToUser, recordChatSystemEvent, broadcastChatSystemEvent,
   canContact: (chatId, userId) => !personalBlocks.privateChatUnavailable(chatId, userId),
-  notify: pushFeature.notifyBilliards,
-});
+};
+const billiards = require('./billiards')({...gameServices, notify:pushFeature.notifyBilliards});
+const foosball = require('./foosball')({...gameServices, notify:pushFeature.notifyFoosball});
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
