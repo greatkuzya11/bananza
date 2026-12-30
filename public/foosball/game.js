@@ -1,5 +1,8 @@
-import { networkPlayback } from './playback.mjs';
-import { prepare, solo } from './solo.mjs';
+import { icon } from './icons.mjs';
+import { goalMotion } from './goal.mjs';
+import { interpolate, networkPlayback } from './playback.mjs';
+import { prepare, solo, tableConfig } from './solo.mjs';
+import { shotDirection } from './engine/aim.mjs';
 import { createRenderer } from './render.js';
 
 export function mount({ screen, t, button, node, arena, hero, remaining, close, send, resign, rematch }, initial) {
@@ -15,6 +18,8 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     latest,
     received = 0,
     goalUntil = 0,
+    motion,
+    resultTimer,
     raf,
     deadline = 0,
     ready = 0,
@@ -22,22 +27,39 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   const abort = new AbortController();
   const on = (target, name, fn) => target.addEventListener(name, fn, { signal: abort.signal });
   screen.style.setProperty('--stadium', 'url("/foosball/arenas/' + g.arena + '.webp")');
-  const round = (symbol, label, run) => {
-    const b = button('bz-round', symbol, run);
+  function setIcon(b, symbol, label) {
+    b.replaceChildren(icon(symbol));
     b.title = t(label);
     b.setAttribute('aria-label', b.title);
+  }
+  function control(symbol, label, run) {
+    const b = button('fb-control fb-' + symbol, '', run);
+    setIcon(b, symbol, label);
     return b;
-  };
+  }
   const nav = node('div', 'fb-hud'),
-    back = round('⌄', 'Return to chat', close),
+    back = control('back', 'Return to chat', close),
     badge = node('b', 'fb-unread');
   back.append(badge);
+  const label = node('div', 'fb-label');
+  const rule = node('span', '', t('First to 5'));
+  rule.prepend(icon('cup'));
+  label.append(node('b', '', arena(g.arena)), rule);
   const title = node('div', 'fb-score');
   const count = node('strong', '');
+  const tracks = [];
   for (const seat of [0, 1]) {
     if (seat) title.append(count);
     const name = seat === g.seat ? t('You') : g.bot ? hero(g.bot) : g.players[seat].display_name;
-    title.append(node('span', 'team-' + seat, name));
+    const team = node('div', 'fb-team fb-team-' + seat);
+    const progress = node('div', 'fb-progress');
+    progress.setAttribute('aria-hidden', 'true');
+    for (let n = 0; n < 5; n++) progress.append(node('i', ''));
+    tracks.push(progress);
+    const text = node('span', '', name);
+    text.title = name;
+    team.append(icon('kit'), text, progress);
+    title.append(team);
   }
   let audio,
     muted = false;
@@ -64,37 +86,42 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     audio ??= new AudioContext();
     if (audio.state === 'suspended') audio.resume().catch(() => {});
   });
-  const sound = round('🔊', 'Sound off', () => {
+  const sound = control('audio', 'Sound off', () => {
     muted = !muted;
-    sound.textContent = muted ? '🔇' : '🔊';
-    sound.title = t(muted ? 'Sound on' : 'Sound off');
-    sound.setAttribute('aria-label', sound.title);
+    setIcon(sound, muted ? 'silent' : 'audio', muted ? 'Sound on' : 'Sound off');
   });
-  const expand = round('⛶', 'Full screen', () =>
+  const expand = control('expand', 'Full screen', () =>
     document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen()
   );
   expand.hidden = !document.fullscreenEnabled;
-  const pause = round('Ⅱ', 'Pause match', () => {
+  on(document, 'fullscreenchange', () => {
+    const full = document.fullscreenElement === screen;
+    setIcon(expand, full ? 'shrink' : 'expand', full ? 'Exit full screen' : 'Full screen');
+  });
+  const pause = control('pause', 'Pause match', () => {
     paused = true;
+    ready = goalUntil = 0;
     leave();
     dialog();
   });
-  nav.append(back, title, sound, expand, pause);
+  const actions = node('div', 'fb-actions');
+  actions.append(sound, expand, pause);
+  nav.append(back, label, title, actions);
   const viewport = node('div', 'fb-viewport'),
     field = node('div', 'fb-table');
-  const label = node('div', 'fb-label', arena(g.arena) + '  ·  ' + t('First to 5'));
-  const tip = node('div', 'fb-tip', t('Slide along the rod to move · Swipe across to kick'));
   const panel = node('div', 'fb-panel'),
     notice = node('div', 'fb-notice');
   viewport.append(field, notice, panel);
-  screen.replaceChildren(nav, label, viewport, tip);
-  const display = createRenderer(field, g.arena, g.seat);
+  screen.replaceChildren(nav, viewport);
+  const display = createRenderer(field, g.arena);
   let vertical = false;
   function size() {
     const { clientWidth: w, clientHeight: h } = viewport;
     vertical = h > w;
     const width = Math.min(vertical ? h : w, ((vertical ? w : h) * 14.4) / 8.8);
     field.style.width = width + 'px';
+    const tableWidth = vertical ? (width * 8.8) / 14.4 : width;
+    nav.style.width = Math.min(w, Math.max(tableWidth, vertical || h <= 520 ? 420 : 700)) + 'px';
     field.style.transform = vertical ? 'rotate(-90deg)' : 'none';
     display.resize(width);
   }
@@ -102,6 +129,29 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   obs.observe(viewport);
   size();
   const holds = new Map();
+  let geometry, rest;
+  tableConfig().then(
+    (C) => {
+      geometry = C;
+    },
+    () => {}
+  );
+  function guide(time) {
+    if (!geometry || !latest?.ball || !holds.size || motion || paused || finished || !connected) {
+      rest = null;
+      return null;
+    }
+    const [x, y, z] = latest.ball;
+    // Wait for a deliberate hold and a settled ball. Recompute the line
+    // as the player slides the rod, including locally predicted motion.
+    if (!rest || Math.hypot(x - rest.x, y - rest.y) > 0.025) rest = { x, y, time };
+    if (time - rest.time < 120) return null;
+    for (const { i } of holds.values()) {
+      const direction = shotDirection(geometry, geometry.rows[i], latest.rods[2 * i], x, y, z);
+      if (direction) return direction;
+    }
+    return null;
+  }
   // Coalesce high-frequency touch events without losing a short tap or swipe.
   const pending = new Map();
   function queue(i, flag, x = 0, y = 0) {
@@ -120,11 +170,12 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     return controls;
   }
   function reset() {
-    holds.clear();
+    if (!motion) holds.clear();
     pending.clear();
     localGame = null;
     playback = networkPlayback(g.seat, send);
     connected = false;
+    field.setAttribute('aria-busy', 'true');
   }
   function point(e) {
     const rect = field.getBoundingClientRect();
@@ -133,7 +184,7 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     return vertical ? [1 - v, u] : [u, v];
   }
   on(field, 'pointerdown', (e) => {
-    if (!connected || paused || finished || Date.now() < ready || e.button !== 0) return;
+    if (paused || finished || (!motion && (!connected || Date.now() < ready)) || e.button !== 0) return;
     const [u, v] = point(e);
     const x = (u - 0.5) * 14.4;
     const i = g.seat + 2 * Math.max(0, Math.min(2, Math.round((x + 5 - g.seat * 2) / 4)));
@@ -159,6 +210,7 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) on(field, type, up);
   function leave() {
+    motion = null;
     localGame?.flush();
     if (!finished) send('leave');
     reset();
@@ -184,7 +236,7 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     else connect();
   }, 2000);
   function dialog() {
-    panel.hidden = !(paused || finished || confirm);
+    panel.hidden = !(paused || (finished && !resultTimer) || confirm);
     panel.replaceChildren();
     if (panel.hidden) return;
     const box = node('div', 'fb-dialog');
@@ -223,6 +275,22 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
     box.append(button('fb-link', t('Return to chat'), close));
     panel.append(box);
   }
+  function followShot(shot, time) {
+    // Solo can see the same goal locally before its confirmation arrives.
+    if (motion) return;
+    const before = latest;
+    const approach = before && !localGame ? 55 : 0;
+    const follow = goalMotion(shot, time + approach, !!g.bot);
+    motion = {
+      start: time,
+      sample(now) {
+        for (const [i, , x, y] of takeControls()) if (x || y) follow.move(i, x, y, now);
+        if (approach && now < time + approach)
+          return interpolate(before, shot, Math.max(0, (now - time) / approach));
+        return follow.sample(now);
+      },
+    };
+  }
   function apply(next) {
     const now = Date.now();
     if (g.score.join() !== next.score.join()) {
@@ -230,14 +298,25 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
       effect('goal');
       display.celebrate();
       reset();
-      latest = null;
+      if (motion && next.status === 'finished') {
+        resultTimer = setTimeout(
+          () => {
+            resultTimer = null;
+            dialog();
+          },
+          Math.max(0, motion.start + 1200 - performance.now())
+        );
+      }
     }
     g = next;
     finished = g.status === 'finished';
     deadline = g.expires ? now + g.expires - g.now : 0;
     ready = g.ready ? now + g.ready - g.now : 0;
     if (!ready || finished || ready > now) reset();
-    count.textContent = g.score.join(' : ');
+    count.textContent = g.score.join(' : ');
+    tracks.forEach((track, seat) => {
+      for (let i = 0; i < 5; i++) track.children[i].classList.toggle('filled', i < g.score[seat]);
+    });
     count.dataset.phase = finished ? 'finished' : deadline ? 'paused' : 'active';
     pause.hidden = finished;
     dialog();
@@ -249,6 +328,16 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
       localGame?.check(frame);
       return;
     }
+    if (frame.impact) {
+      followShot(frame, performance.now());
+      return;
+    }
+    if (motion) {
+      motion = null;
+      pending.clear();
+      for (const { i } of holds.values()) queue(i, 1);
+    }
+    if (!connected) field.setAttribute('aria-busy', 'false');
     connected = true;
     ready = 0;
     if (frame.history) {
@@ -284,18 +373,38 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
   }
   function draw(time) {
     const now = Date.now();
-    let text = '';
+    let text = '',
+      kind = '';
     if (!finished && !paused) {
-      if (now < goalUntil) text = t('Goal!');
-      else if (deadline) text = t('Waiting for opponent') + ' · ' + remaining(deadline);
-      else if (ready > now) text = String(Math.ceil((ready - now) / 1000));
-      else if (!connected) text = t('Connecting to the match…');
+      if (now < goalUntil) {
+        text = t('Goal!');
+        kind = 'goal';
+      } else if (deadline) text = t('Waiting for opponent') + ' · ' + remaining(deadline);
+      else if (ready > now) {
+        text = String(Math.ceil((ready - now) / 1000));
+        kind = 'countdown';
+      } else if (!connected && !received && !ready && !motion) text = t('Connecting to the match…');
     }
-    if (notice.textContent !== text) notice.textContent = text;
+    if (notice.textContent !== text || notice.dataset.kind !== kind) {
+      notice.dataset.kind = kind;
+      if (kind) {
+        const value = node('span', '', text);
+        if (kind === 'countdown') value.style.animationDuration = ready - now - (Number(text) - 1) * 1000 + 'ms';
+        notice.replaceChildren(value);
+      } else notice.textContent = text;
+    }
     const clock = panel.querySelector('time');
     if (clock && clock.textContent !== remaining(deadline)) clock.textContent = remaining(deadline);
-    if (connected) latest = pose(time) || latest;
-    display.draw(latest, holds);
+    if (!motion && connected) {
+      const current = pose(time);
+      if (current?.impact) followShot(current, time);
+      else if (current) latest = current;
+    }
+    if (motion) {
+      latest = motion.sample(time);
+      if (finished && time - motion.start > 3000) motion = null;
+    }
+    display.draw(latest, guide(time));
     raf = requestAnimationFrame(draw);
   }
   apply(g);
@@ -323,6 +432,7 @@ export function mount({ screen, t, button, node, arena, hero, remaining, close, 
       abort.abort();
       cancelAnimationFrame(raf);
       clearInterval(heartbeat);
+      clearTimeout(resultTimer);
       obs.disconnect();
       display.destroy();
       audio?.close();

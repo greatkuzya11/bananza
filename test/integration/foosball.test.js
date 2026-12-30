@@ -83,8 +83,12 @@ test('both users share frames, only control own rods, pause and forfeit, rematch
   assert.equal(leaked, false);
   send(q, 'leave');
   await waitFor(async () => assert.ok((await req(a, 'state')).current.expires > Date.now() + 175000));
+  const resumed = waitForSocketMessage(q, (m) => m.type === 'foosball_frame' && m.tick > moved.tick, 1500);
   send(q, 'join');
-  await waitFor(async () => assert.equal((await req(a, 'state')).current.expires, null));
+  await resumed;
+  const active = (await req(a, 'state')).current;
+  assert.equal(active.expires, null);
+  assert.ok(active.ready > 0 && active.ready <= active.now);
   q.close();
   await waitFor(async () => assert.ok((await req(a, 'state')).current.expires));
   db.prepare('UPDATE foosball_games SET expires=1 WHERE id=?').run(g.code);
@@ -151,8 +155,8 @@ test('solo worker verifies sparse steps, rejects foreign rods and resumes the sa
   const ws = await a.openWebSocket();
   t.after(() => ws.close());
   const send = (op, data = {}) => ws.send(JSON.stringify({ type: 'foosball', id: g.code, op, ...data }));
-  const join = () => {
-    const start = waitForSocketMessage(ws, (m) => m.type === 'foosball_frame' && !!m.history);
+  const join = (timeout) => {
+    const start = waitForSocketMessage(ws, (m) => m.type === 'foosball_frame' && !!m.history, timeout);
     send('join', { local: true });
     return start;
   };
@@ -178,7 +182,7 @@ test('solo worker verifies sparse steps, rejects foreign rods and resumes the sa
   assert.deepEqual(verified.rods, expected.rods);
   assert.deepEqual(verified.ball, expected.ball);
   send('leave');
-  const start = await join();
+  const start = await join(1500);
   assert.notEqual(start.round, round);
   assert.equal(start.tick, 30);
   const restored = createTable(g, start.seed, start.side);

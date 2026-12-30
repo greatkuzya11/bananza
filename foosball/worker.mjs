@@ -18,11 +18,12 @@ function tick(id, game) {
   game.tick++;
   if (goal >= 0) {
     game.running = false;
+    const shot = game.table.frame();
     game.table.release();
     // A new solo serve can be reconstructed from a seed without earlier goals.
     if (game.options.bot) tables.set(id, { side: goal ? -1 : 1 });
     else game.table.serve(goal ? -1 : 1);
-    parentPort.postMessage({ id, goal });
+    parentPort.postMessage({ id, goal, ...shot });
     return false;
   }
   if (game.local) {

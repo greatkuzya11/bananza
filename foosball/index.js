@@ -246,6 +246,11 @@ module.exports = function createFoosball({
             Date.now(),
             r.id
           );
+          // Deliver the final pose before the score update, even on match point.
+          out.push(() => {
+            const data = JSON.stringify({ type: 'foosball_frame', ...packet });
+            for (const ws of room.sockets.values()) if (ws.readyState === 1) ws.send(data);
+          });
           if (r[key] === 5) end(out, r, 'goals', null, packet.goal);
           else {
             if (room.running) countdown(room);
@@ -277,10 +282,26 @@ module.exports = function createFoosball({
     room.running = false;
     room.ready = Date.now() + 3000;
   }
+  function play(room) {
+    room.ready = Date.now();
+    room.running = true;
+    room.round = randomUUID();
+    engine().postMessage({
+      id: room.id,
+      op: 'play',
+      options: room.options,
+      local: room.local,
+      round: room.round,
+    });
+  }
   function presence(r, room) {
     const ready = room.sockets.size === ids(r).length;
-    if (ready) countdown(room);
-    else {
+    if (ready) {
+      // Only the first full table needs a countdown. A returning player resumes immediately.
+      if (room.wasReady) play(room);
+      else countdown(room);
+      room.wasReady = true;
+    } else {
       room.running = false;
       room.ready = 0;
       worker?.postMessage({ id: r.id, op: 'pause' });
@@ -401,11 +422,7 @@ module.exports = function createFoosball({
     }
     for (const [id, room] of rooms) {
       for (const ws of room.sockets.values()) if (ws.footballSeen + 10000 < now) disconnect(ws);
-      if (room.ready && room.ready <= now && !room.running) {
-        room.running = true;
-        room.round = randomUUID();
-        engine().postMessage({ id, op: 'play', options: room.options, local: room.local, round: room.round });
-      }
+      if (room.ready && room.ready <= now && !room.running) play(room);
       if (!room.sockets.size && now - room.idle > pauseMs) {
         if (!room.options.bot) stop(id);
         else {

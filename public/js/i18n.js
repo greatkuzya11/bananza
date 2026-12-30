@@ -2043,6 +2043,7 @@
   "Paused": "Пауза",
   "Pause match": "Поставить матч на паузу",
   "Full screen": "Во весь экран",
+  "Exit full screen": "Обычный экран",
   "Sound on": "Включить звук",
   "Sound off": "Выключить звук",
   "Goal!": "Гол!",
@@ -2056,8 +2057,7 @@
   "Forfeit": "Техническое поражение",
   "Win by default": "Техническая победа",
   "You": "Вы",
-  "First to 5": "До 5 голов",
-  "Slide along the rod to move · Swipe across to kick": "Вдоль штанги — движение · Поперёк — удар"
+  "First to 5": "До 5 голов"
 });
   const EN = {};
   Object.keys(RU).forEach((key) => { EN[key] = key; });

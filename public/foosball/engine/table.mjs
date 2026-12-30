@@ -1,4 +1,23 @@
+import { deadBallCheck } from './dead-ball.mjs';
+import { aimedKick } from './aim.mjs';
 import { brain, manage, f32, mul, add } from './brain.mjs';
+
+// ODE starts its quaternion at identity when a new velocity is placed.
+// Compose each subsequent rotation with the orientation at contact.
+function ballOrientation(state, base) {
+  const x = -state[9],
+    y = state[7],
+    z = -state[8],
+    w = state[6];
+  if (!base) return [x, y, z, w];
+  const [a, b, c, d] = base;
+  return [
+    w * a + x * d + y * c - z * b,
+    w * b + y * d + z * a - x * c,
+    w * c + z * d + x * b - y * a,
+    w * d - x * a - y * b - z * c,
+  ];
+}
 
 // Both peers use identical fixed steps, inputs and seeded random numbers.
 export function table({ C, binary, compression }, { bot: hero, level }, seed, side) {
@@ -19,7 +38,8 @@ export function table({ C, binary, compression }, { bot: hero, level }, seed, si
   const ball = { active: false },
     pose = rows.map((r) => [0, H, r.x, 0]);
   const gamepad = [brain(0), brain(1)];
-  let frozen,
+  let deadBall,
+    frozen,
     nearMiss = 0,
     ode,
     ptr,
@@ -100,7 +120,7 @@ export function table({ C, binary, compression }, { bot: hero, level }, seed, si
     b.vx = mem[5];
     b.vy = -mem[3];
     b.vz = mem[4];
-    b.q = [-mem[9], mem[7], -mem[8], mem[6]];
+    b.q = ballOrientation(mem, b.orientation);
     for (const r of rows) {
       const j = 16 + 6 * r.i;
       r.y = sat(-mem[j], f32(r.limit));
@@ -153,17 +173,21 @@ export function table({ C, binary, compression }, { bot: hero, level }, seed, si
       ((draw() % 10) - 5) * 0.01,
     ].map(f32);
   }
-  function serve(side = 1, draw = intRand) {
-    ode.place(side * 6, 2, 0, 0, 0, 0);
-    ode.launch(...impulse(side, draw));
+  function serve(side = 1, spot) {
+    ball.orientation = null;
+    // A stationary ball for controlled shots uses the same solver, with both rails closed.
+    if (spot) ode.place(-spot.y, R, spot.x, 0, 0, 0);
+    else {
+      ode.place(side * 6, 2, 0, 0, 0, 0);
+      ode.launch(...impulse(side));
+    }
     ode.readState();
     sync();
+    deadBall = deadBallCheck(C, hero);
     Object.assign(ball, {
-      idle: 0,
-      slowSince: null,
       age: 0,
       served: clock,
-      entry: side,
+      entry: spot ? 0 : side,
       entered: false,
       active: true,
       afterGoal: false,
@@ -242,9 +266,6 @@ export function table({ C, binary, compression }, { bot: hero, level }, seed, si
       r.stamp = clock;
     }
   }
-  function stopped(b) {
-    return (abs(b.y) > f32(2.1) && abs(b.x) > f32(4.1)) || abs(b.x) > f32(6.2) || abs(b.y) > 4;
-  }
   function goalTest(x, y, z) {
     const rad = f32(R);
     if (abs(f32(y)) + rad >= f32(C.goal_width / 2) || f32(f32(z) + rad) >= f32(C.goal_height)) return -1;
@@ -298,18 +319,7 @@ export function table({ C, binary, compression }, { bot: hero, level }, seed, si
       }
       if (r.owner !== null) control(r);
     }
-    if (f32(abs(b.vx) + abs(b.vy) + abs(b.vz)) < 1) {
-      if (b.slowSince === null) b.slowSince = clock;
-      b.idle = (clock - b.slowSince) / 1000;
-    } else {
-      b.idle = 0;
-      b.slowSince = null;
-    }
-    if (b.idle > 2 && !stopped(b) && hypot(b.vx, b.vy) > 0.05) {
-      b.idle = 0;
-      b.slowSince = null;
-    }
-    if (b.idle > 2) {
+    if (deadBall(b, clock)) {
       ode.coast();
       sync();
       serve(intRand() & 1 ? 1 : -1);
@@ -317,7 +327,18 @@ export function table({ C, binary, compression }, { bot: hero, level }, seed, si
       return -1;
     }
     b.age = (clock - b.served) / 1000;
+    const previous = mem[73];
     ode.advance(b.age <= 0.75 ? 2 * b.entry : 0, +b.gate);
+    const kick = aimedKick(C, rows, b, mem, previous);
+    if (kick) {
+      b.orientation = ballOrientation(mem, b.orientation);
+      ode.place(-kick.y, mem[1], kick.x, -kick.vy, mem[4], kick.vx);
+      // place clears spin. Restore the sphere's angular momentum on the next step.
+      const inertia = 0.4 * mem[72] * R * R;
+      const scale = inertia / STEP;
+      ode.launch(0, 0, 0, mem[10] * scale, mem[11] * scale, mem[12] * scale);
+      ode.readState();
+    }
     sync();
     for (const r of rows) if (r.pending) release(r);
     if (abs(b.y) <= f32(C.width - R)) b.entered = true;
@@ -371,6 +392,14 @@ export function table({ C, binary, compression }, { bot: hero, level }, seed, si
     },
     frame() {
       const packet = { ball: [ball.x, ball.y, ball.z, ...ball.q], rods: rows.flatMap((r) => [r.y, r.a]), sound };
+      // Preserve velocities in real seconds only on the scoring step.
+      if (!ball.active) {
+        const rate = STEP * 60;
+        packet.impact = {
+          velocity: [ball.vx * rate, ball.vy * rate, ball.vz * rate],
+          rods: rows.flatMap((r) => [r.v * rate, r.w * rate]),
+        };
+      }
       sound = null;
       return packet;
     },

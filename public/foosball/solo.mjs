@@ -2,11 +2,19 @@ import { table } from './engine/table.mjs';
 import { applyControls, restore } from './engine/controls.mjs';
 import { interpolate, step } from './playback.mjs';
 
-let engine;
+let engine, config;
+export function tableConfig() {
+  return (config ??= fetch('/foosball/engine/table.json')
+    .then((r) => r.json())
+    .catch((error) => {
+      config = null;
+      throw error;
+    }));
+}
 export async function prepare() {
   if (engine) return engine;
   const [C, binary] = await Promise.all([
-    fetch('/foosball/engine/table.json').then((r) => r.json()),
+    tableConfig(),
     fetch('/foosball/engine/table.wasm')
       .then((r) => r.arrayBuffer())
       .then((bytes) => WebAssembly.compile(bytes)),

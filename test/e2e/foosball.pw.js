@@ -22,6 +22,7 @@ async function catalog(p) {
 }
 const live = async (p) => {
   await expect(p.locator('.fb-table')).toBeVisible();
+  await expect(p.locator('.fb-table')).toHaveAttribute('aria-busy', 'false', { timeout: 15000 });
   await expect(p.locator('.fb-notice')).toBeEmpty({ timeout: 15000 });
 };
 // Hold outgoing controls until after observation. A round trip cannot affect the result.
@@ -107,7 +108,14 @@ test('catalog, solo, pause, independent billiards and resume', async ({ page, is
   await page.locator('[data-arena=galaxy]').click();
   await page.screenshot({ path: test.info().outputPath('setup.png') });
   await page.locator('.bz-form>.bz-gold').click();
+  const digit = page.locator('.fb-notice[data-kind=countdown] span');
+  await expect(digit).toBeVisible();
+  await expect(digit).toHaveCSS('animation-name', 'fb-count');
+  await expect(page.locator('.fb-notice')).toHaveCSS('border-top-width', '0px');
+  await expect(page.locator('.fb-hud')).toHaveCSS('backdrop-filter', /blur/);
+  await expect(page.locator('.fb-control svg')).toHaveCount(4);
   await live(page);
+  await expect(page.locator('.fb-tip')).toHaveCount(0);
   await checkImmediateDrag(page, true);
   const g = (await api.request('/api/foosball/state')).data.current;
   expect([g.bot, g.level, g.arena]).toEqual(['max', 'banana', 'galaxy']);
@@ -130,6 +138,12 @@ test('catalog, solo, pause, independent billiards and resume', async ({ page, is
   }
   await page.locator('.fb-hud button').last().click();
   await expect(page.locator('.fb-dialog')).toBeVisible();
+  await page.locator('.fb-dialog .bz-gold').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(page.locator('.fb-table')).toHaveAttribute('aria-busy', 'false', { timeout: 1500 });
+  await expect(page.locator('.fb-notice')).toBeEmpty({ timeout: 1500 });
+  await checkImmediateDrag(page, true);
+  await page.locator('.fb-hud button').last().click();
   await page.locator('.fb-hud button').first().click();
   await expect(page.locator('#footballBar')).toBeVisible();
   await catalog(page);
@@ -226,4 +240,94 @@ test('jungle arena works without WebGL and reconnects after a network interrupti
   await expect.poll(async () => (await get()).online[0], { timeout: 15000 }).toBe(true);
   await live(page);
   expect((await get()).code).toBe(before.code);
+});
+
+test('goal keeps ball, rods and net moving through score sync and match point', async ({ page }) => {
+  const { baseUrl } = require('./helpers').getContext();
+  // Capture the short-lived peak of the impact even on a busy test runner.
+  await page.clock.install({ time: new Date('2026-01-01T10:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T10:01:00Z'));
+  await page.goto(baseUrl + '/foosball/engine/table.json');
+  await page.addStyleTag({ url: '/css/games.css' });
+  await page.evaluate(async () => {
+    const { mount } = await import('/foosball/game.js');
+    const node = (tag, cls, label = '') =>
+      Object.assign(document.createElement(tag), { className: cls, textContent: label });
+    const screen = node('div', 'bz-games bz-pitch');
+    document.body.replaceChildren(screen);
+    const state = {
+      arena: 'beach',
+      seat: 0,
+      players: [{}, { display_name: 'B' }],
+      score: [3, 0],
+      ready: 1,
+      now: 1,
+      status: 'active',
+    };
+    const game = mount(
+      {
+        screen,
+        node,
+        button: (cls, label) => node('button', cls, label),
+        t: (s) => s,
+        arena: (s) => s,
+        send: () => {},
+      },
+      state
+    );
+    const [, overlay, , fx] = screen.querySelectorAll('canvas');
+    const base = overlay.getContext('2d'),
+      net = fx.getContext('2d');
+    const arc = base.arc,
+      ellipse = base.ellipse,
+      line = net.lineTo;
+    const ball = new Set(),
+      rod = new Set();
+    let stretch = 0;
+    base.arc = function (x, y, r, ...args) {
+      if (r === 0.285) ball.add(x);
+      return arc.call(this, x, y, r, ...args);
+    };
+    base.ellipse = function (x, y, ...args) {
+      if (x < -4) rod.add(y);
+      return ellipse.call(this, x, y, ...args);
+    };
+    net.lineTo = function (x, y) {
+      stretch = Math.max(stretch, x);
+      return line.call(this, x, y);
+    };
+    const shot = {
+      goal: 0,
+      ball: [6.05, 0.2, 0.26, 0, 0, 0, 1],
+      rods: Array(12).fill(0),
+      impact: { velocity: [6, 0, 0], rods: [2, 4, ...Array(10).fill(0)] },
+    };
+    game.packet(shot);
+    game.apply({ ...state, score: [4, 0], ready: 3001 });
+    window.goalTest = { game, state, shot, read: () => ({ ball: ball.size, rod: rod.size, stretch }) };
+  });
+  await page.clock.runFor(250);
+  const metrics = await page.evaluate(() => window.goalTest.read());
+  await page.clock.fastForward(1100);
+  await expect(page.locator('.fb-team-0 .filled')).toHaveCount(4);
+  await expect(page.locator('.fb-notice')).toHaveText('2');
+  await page.clock.fastForward(1700);
+  await expect(page.locator('.fb-notice')).toBeEmpty();
+  await page.evaluate(() => {
+    const { game } = window.goalTest;
+    game.packet({ tick: 2, ball: [0, 0, 0.26, 0, 0, 0, 1], rods: Array(12).fill(0) });
+  });
+  await page.clock.runFor(32);
+  await page.evaluate(() => {
+    const { game, shot, state } = window.goalTest;
+    game.packet(shot);
+    game.apply({ ...state, score: [5, 0], status: 'finished', winner: 0, reason: 'goals' });
+  });
+  await expect(page.locator('.fb-dialog')).toHaveCount(0);
+  await page.clock.fastForward(1350);
+  await expect(page.locator('.fb-dialog')).toBeVisible();
+  await page.evaluate(() => window.goalTest.game.destroy());
+  expect(metrics.ball).toBeGreaterThan(3);
+  expect(metrics.rod).toBeGreaterThan(3);
+  expect(metrics.stretch).toBeGreaterThan(6.94);
 });
