@@ -567,6 +567,7 @@ function buildBackupManifest({
       'Message attachment order and metadata are included in SQLite; all attachment files and video posters are included in uploads/.',
       'Local image provider settings and generated uploads are included; the image server, model weights and its launch configuration are manual external dependencies.',
       'Encrypted integration settings, including Telegram bot tokens, require the included .secret file after restore.',
+      'The Grok Management Key is encrypted in bananza.db and requires the original .secret after restore.',
       'DeepSeek ASR selections for voice, video notes, calls and Telegram bots are in bananza.db. Restore .secret and FFmpeg. Temporary audio chunks and GPT-Live editor dictation audio are excluded.',
       'Login sessions (user_sessions) are stored in bananza.db and are signed with .secret. Restore revokes every session, so all users and API tokens must sign in again.',
       'UPLOADS_ACCESS_MODE (off/audit/enforce) controls access checks for uploads/ and lives in .env, which is a manual external runtime config unless the .env component is selected.',

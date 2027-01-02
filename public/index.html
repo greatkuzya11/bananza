@@ -2279,10 +2279,23 @@
             <div class="ai-bot-actions">
               <button id="grokAiSaveSettings" type="button" class="btn-primary">Save settings</button>
               <button id="grokAiTestConnection" type="button" class="weather-action-btn">Test key</button>
+              <button id="grokAiCheckBalance" type="button" class="weather-action-btn" data-i18n="Check balance">Check balance</button>
               <button id="grokAiRefreshModels" type="button" class="weather-action-btn">Refresh models</button>
               <button id="grokAiDeleteKey" type="button" class="weather-action-btn">Delete key</button>
             </div>
             <div id="grokAiProviderStatus" class="ai-bot-status admin-action-status"></div>
+            <div id="grokAiBalanceStatus" class="ai-bot-status admin-action-status" role="status"></div>
+            <details id="grokAiBillingSettings">
+              <summary><span data-i18n="Balance settings">Balance settings</span> · <span id="grokAiManagementKeyStatus"></span></summary>
+              <p class="settings-hint" id="grokAiBillingHint" data-i18n="Use a separate xAI team Management Key with Billing Read only. Team ID is detected automatically."></p>
+              <label class="ai-bot-field"><span data-i18n="xAI Management Key">xAI Management Key</span>
+                <input id="grokAiManagementKey" class="modal-input" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="grokAiBillingHint">
+              </label>
+              <div class="ai-bot-actions">
+                <button id="grokAiSaveManagementKey" type="button" class="weather-action-btn" data-i18n="Save balance key">Save balance key</button>
+                <button id="grokAiDeleteManagementKey" type="button" class="weather-action-btn hidden" data-i18n="Delete balance key">Delete balance key</button>
+              </div>
+            </details>
           </div>
 
           <div class="ai-bot-panel grok-bot-panel grok-bot-panel--text hidden">

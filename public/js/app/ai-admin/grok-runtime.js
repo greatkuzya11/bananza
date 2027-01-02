@@ -596,8 +596,94 @@
         $('#grokAiUniversalBotChatAutoReact').checked = !!setting?.auto_react_on_mention;
       }
     
+      function renderGrokManagementKey() {
+        const saved = !!grokBotState.settings?.has_grok_management_key;
+        $('#grokAiManagementKeyStatus').textContent = t(saved ? 'Balance key saved' : 'No balance key');
+        $('#grokAiDeleteManagementKey').classList.toggle('hidden', !saved);
+        const save = $('#grokAiSaveManagementKey');
+        save.dataset.i18n = saved ? 'Replace balance key' : 'Save balance key';
+        save.textContent = t(save.dataset.i18n);
+        if (save.dataset.adminBusy === '1') save.dataset.pendingRestoreLabel = save.textContent;
+      }
+
+      function setGrokBalanceStatus(message, type) {
+        setGrokStatus('grokAiBalanceStatus', message, type);
+        $('#grokAiBalanceStatus').scrollIntoView?.({ block: 'nearest' });
+      }
+
+      function showGrokBillingError(error) {
+        const messages = {
+          GROK_KEY_MISSING: 'Save a Management Key to check the balance.',
+          GROK_KEY_INVALID: 'Invalid or expired xAI Management Key.',
+          GROK_TEAM_REQUIRED: 'Use a Management Key for a team with a valid Team ID.',
+          GROK_BILLING_READ_REQUIRED: 'Unrecognized or excessive permissions. Select only Billing Read and leave Write empty.',
+          GROK_ACCESS_DENIED: 'xAI denied access. Check Billing Read for invoice previews and IP restrictions.',
+          GROK_RATE_LIMIT: 'Too many requests to xAI. Try again later.',
+          GROK_TIMEOUT: 'xAI did not respond in time. Try again.',
+          GROK_BAD_RESPONSE: 'Incomplete or invalid xAI invoice preview. Balance unavailable.',
+          GROK_KEY_STORAGE: 'Could not access the saved key. Check the server secret or save the key again.',
+        };
+        if (error?.code === 'GROK_KEY_MISSING') {
+          syncSharedGrokSettings({ has_grok_management_key: false });
+          renderGrokManagementKey();
+          $('#grokAiBillingSettings').open = true;
+          $('#grokAiManagementKey').focus();
+        }
+        const message = Object.hasOwn(messages, error?.code) ? messages[error.code] : 'Could not reach the billing service. Try again.';
+        setGrokBalanceStatus(t(message), 'error');
+      }
+
+      async function updateGrokManagementKey(remove) {
+        const input = $('#grokAiManagementKey');
+        if (remove && !(await window.BananzaDialogs.confirm(t('Delete the saved Grok balance key?')))) return;
+        if (!remove && !input.value.trim()) {
+          input.focus();
+          setGrokBalanceStatus(t('Enter the xAI Management Key.'), 'error');
+          return;
+        }
+        const options = remove ? { method: 'DELETE' }
+          : { method: 'PUT', body: { grok_management_api_key: input.value.trim() } };
+        input.value = '';
+        input.disabled = true;
+        setGrokBalanceStatus(t(remove ? 'Deleting balance key...' : 'Validating balance key...'), 'pending');
+        try {
+          const data = await api('/api/admin/grok-ai-bots/management-key', options);
+          syncSharedGrokSettings({ has_grok_management_key: data.has_grok_management_key });
+          renderGrokManagementKey();
+          $('#grokAiBillingSettings').open = false;
+          setGrokBalanceStatus(t(remove ? 'Balance key deleted' : 'Balance key saved'), 'success');
+        } catch (error) {
+          showGrokBillingError(error);
+        } finally {
+          input.disabled = false;
+        }
+      }
+
+      async function checkGrokAiBalance() {
+        if (!grokBotState.settings?.has_grok_management_key) {
+          showGrokBillingError({ code: 'GROK_KEY_MISSING' });
+          return;
+        }
+        setGrokBalanceStatus(t('Checking Grok balance...'), 'pending');
+        try {
+          const { balance } = await api('/api/admin/grok-ai-bots/balance', { method: 'POST' });
+          const checked = new Date(balance?.checkedAt);
+          if (typeof balance?.usd !== 'string' || !/^-?\d+\.\d{2}$/.test(balance.usd) ||
+              typeof balance.checkedAt !== 'string' || !Number.isFinite(checked.getTime())) {
+            showGrokBillingError({ code: 'GROK_BAD_RESPONSE' });
+            return;
+          }
+          setGrokBalanceStatus(t('Prepaid credit remaining {amount} USD · Invoice preview · Checked {time}', {
+            amount: balance.usd, time: checked.toLocaleString(window.BananzaI18n.getLanguage()),
+          }), 'success');
+        } catch (error) {
+          showGrokBillingError(error);
+        }
+      }
+
       function renderGrokAiSettings() {
         mountGrokBotPanels();
+        renderGrokManagementKey();
         const settings = grokBotState.settings || {};
         $('#grokAiGlobalEnabled').checked = !!settings.grok_enabled;
         $('#grokAiInteractiveEnabled').checked = !!settings.grok_interactive_enabled;
@@ -667,6 +753,9 @@
       }
     
       async function loadGrokAiState() {
+        $('#grokAiManagementKey').value = '';
+        $('#grokAiBillingSettings').open = false;
+        setGrokStatus('grokAiBalanceStatus', '');
         const data = await api('/api/admin/grok-ai-bots');
         mergeGrokAiState(data);
         return data;
@@ -1173,6 +1262,7 @@
         grokBotFormPayload, formatCapabilityState, currentGrokTextBotFormFingerprint, refreshGrokTextBotDirtyState, syncGrokTextBotFormFingerprint, grokImageBotFormPayload, grokUniversalBotFormPayload, renderGrokChatBotSettings,
         renderGrokImageChatBotSettings, renderGrokUniversalChatBotSettings, renderGrokAiSettings, renderGrokTextBotsSettings, renderGrokImageBotsSettings, renderGrokUniversalBotsSettings, grokAiSettingsPayload, persistGrokAiSettings,
         loadGrokAiState, syncGrokBotUser, saveGrokAiSettings, testGrokAiConnection, refreshGrokAiModels, deleteGrokAiKey, saveGrokBot, saveGrokImageBot,
+        checkGrokAiBalance, saveGrokManagementKey: () => updateGrokManagementKey(false), deleteGrokManagementKey: () => updateGrokManagementKey(true),
         uploadGrokBotAvatar, removeGrokBotAvatar, disableGrokBot, testGrokBot, exportGrokBotJson, importGrokBotJsonFile, saveGrokChatBotSettings, saveGrokImageChatBotSettings,
         loadGrokUniversalState, saveGrokUniversalBot, uploadGrokUniversalBotAvatar, removeGrokUniversalBotAvatar, disableGrokUniversalBot, testGrokUniversalBot, exportGrokUniversalBotJson, importGrokUniversalBotJsonFile,
         saveGrokUniversalChatBotSettings,

@@ -3,6 +3,7 @@ const { encryptText, decryptText, maskSecret } = require('../voice/crypto');
 const localImage = require('./localImage');
 
 const GLOBAL_SETTINGS_KEY = 'global';
+const GROK_MANAGEMENT_KEY = 'grok_management_key';
 
 const DEFAULT_AI_SETTINGS = {
   local_image_enabled: false,
@@ -332,6 +333,27 @@ function getGrokKey(db, secret) {
   }
 }
 
+// Separate row so model settings, catalog calls and bot exports never carry it.
+function hasGrokManagementKey(db) {
+  return !!db.prepare('SELECT 1 FROM ai_bot_settings WHERE key=?').get(GROK_MANAGEMENT_KEY);
+}
+
+function getGrokManagementKey(db, secret) {
+  const row = db.prepare('SELECT value FROM ai_bot_settings WHERE key=?').get(GROK_MANAGEMENT_KEY);
+  return row ? decryptText(row.value, secret) : '';
+}
+
+function saveGrokManagementKey(db, key, secret) {
+  db.prepare(`
+    INSERT INTO ai_bot_settings(key, value) VALUES(?, ?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')
+  `).run(GROK_MANAGEMENT_KEY, encryptText(key, secret));
+}
+
+function deleteGrokManagementKey(db) {
+  db.prepare('DELETE FROM ai_bot_settings WHERE key=?').run(GROK_MANAGEMENT_KEY);
+}
+
 function getYandexKey(db, secret) {
   const settings = getAiSettings(db);
   if (!settings.yandex_key_encrypted) return '';
@@ -555,6 +577,10 @@ module.exports = {
   getAiSettings,
   getOpenAIKey,
   getGrokKey,
+  hasGrokManagementKey,
+  getGrokManagementKey,
+  saveGrokManagementKey,
+  deleteGrokManagementKey,
   getDeepSeekKey,
   getQwenKey,
   getYandexKey,

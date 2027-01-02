@@ -527,6 +527,61 @@ test('applyPendingRestoreOnStartup swaps runtime files before the live database 
   }
 });
 
+test('Grok billing follows the matching database and .secret through rollback and pending restore', async () => {
+  const { saveGrokManagementKey, getGrokManagementKey } = require('../../ai/settings');
+  const { initAiSchema } = require('../../ai/schema');
+  const rootDir = makeTempDir();
+  const uploadsDir = path.join(rootDir, 'uploads');
+  const secretPath = path.join(rootDir, '.secret');
+  const dbPath = path.join(rootDir, 'bananza.db');
+  const archived = 'archived-management-fixture';
+  const current = 'current-management-fixture';
+  let db, backup, session;
+  try {
+    createRestoreDatabase(dbPath);
+    fs.mkdirSync(uploadsDir);
+    db = new Database(dbPath);
+    initAiSchema(db);
+    fs.writeFileSync(secretPath, 'old-secret');
+    saveGrokManagementKey(db, archived, 'old-secret');
+    backup = await createBackupArchive({ db, rootDir, uploadsDir, tempDir: rootDir });
+    assert.ok(backup.manifest.included.secrets.includes('.secret'));
+    assert.ok(backup.manifest.excluded.includes('.env'));
+    assert.ok(backup.manifest.notes.some(line => line.includes('Grok Management Key') && line.includes('.secret')));
+    fs.writeFileSync(secretPath, 'new-secret');
+    saveGrokManagementKey(db, current, 'new-secret');
+    session = await createRestorePreview({ archivePath: backup.archivePath, tempDir: rootDir, rootDir });
+    assert.equal(session.preview.includes.secret, true);
+    assert.ok(!JSON.stringify(session.preview).includes(archived));
+    assert.ok(!fs.readFileSync(path.join(session.extractDir, 'bananza.db')).includes(archived));
+    const result = await applyRestoreSession({ db, session, rootDir, uploadsDir, deferRuntimeReplace: true,
+      recoveryAdmin: { username: 'restore_admin', password: 'restore-password' } });
+    assert.equal(result.pending_restart, true);
+    assert.ok(getGrokManagementKey(db, 'new-secret') === current);
+    const rollback = new Database(path.join(result.rollback_dir, 'bananza.db'), { readonly: true });
+    try {
+      assert.equal(rollback.pragma('integrity_check', { simple: true }), 'ok');
+      assert.ok(getGrokManagementKey(rollback, fs.readFileSync(path.join(result.rollback_dir, '.secret'), 'utf8')) === current);
+    } finally {
+      rollback.close();
+    }
+    db.close();
+    db = null;
+    applyPendingRestoreOnStartup({ rootDir, uploadsDir });
+    db = new Database(dbPath);
+    initAiSchema(db);
+    assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
+    assert.equal(db.prepare("SELECT is_admin FROM users WHERE username='restore_admin'").pluck().get(), 1);
+    assert.ok(getGrokManagementKey(db, fs.readFileSync(secretPath, 'utf8')) === archived);
+    assert.throws(() => getGrokManagementKey(db, 'new-secret'));
+  } finally {
+    db?.close();
+    if (session) fs.rmSync(session.sessionRoot, { recursive: true, force: true });
+    if (backup) await backup.cleanup();
+    fs.rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
 test('backup restores local image settings and generated uploads while declaring model weights external', async () => {
   const { saveAiSettings, getAiSettings } = require('../../ai/settings');
   const { initAiSchema } = require('../../ai/schema');

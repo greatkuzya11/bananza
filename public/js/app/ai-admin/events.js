@@ -218,6 +218,10 @@
         // Grok AI bot admin settings
         bindAsyncActionButtons('grokAiSaveSettings', null, 'Saving...', saveGrokAiSettings);
         bindAsyncActionButtons('grokAiTestConnection', null, 'Testing...', testGrokAiConnection);
+        const billingButtons = ['grokAiCheckBalance', 'grokAiSaveManagementKey', 'grokAiDeleteManagementKey'];
+        bindAsyncActionButtons('grokAiCheckBalance', billingButtons, '', checkGrokAiBalance);
+        bindAsyncActionButtons('grokAiSaveManagementKey', billingButtons, '', saveGrokManagementKey);
+        bindAsyncActionButtons('grokAiDeleteManagementKey', billingButtons, '', deleteGrokManagementKey);
         bindAsyncActionButtons('grokAiRefreshModels', null, 'Refreshing...', refreshGrokAiModels);
         bindAsyncActionButtons('grokAiDeleteKey', null, 'Deleting...', deleteGrokAiKey);
         $('#grokAiOpenTextBots')?.addEventListener('click', openGrokTextBotsModal);

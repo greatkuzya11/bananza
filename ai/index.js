@@ -8,6 +8,10 @@ const {
   getAiSettings,
   getOpenAIKey,
   getGrokKey,
+  hasGrokManagementKey,
+  getGrokManagementKey,
+  saveGrokManagementKey,
+  deleteGrokManagementKey,
   getDeepSeekKey,
   getQwenKey,
   getYandexKey,
@@ -35,6 +39,7 @@ const {
   collectImageGenerationCalls,
 } = require('./openai');
 const grokAi = require('./grok');
+const grokBilling = require('./grokBilling');
 const deepseekAi = require('./deepseek');
 const qwenAi = require('./qwen');
 const localImageAi = require('./localImage');
@@ -2571,7 +2576,7 @@ function createAiBotFeature({
     const textBotIds = new Set(textBots.map((bot) => Number(bot.id)));
     const imageBotIds = new Set(imageBots.map((bot) => Number(bot.id)));
     return {
-      settings: sanitizeSettings(getGlobalSettings()),
+      settings: { ...sanitizeSettings(getGlobalSettings()), has_grok_management_key: hasGrokManagementKey(db) },
       bots: textBots,
       imageBots,
       chatSettings: serializeChatSettingsForBotIds(textBotIds),
@@ -10602,6 +10607,37 @@ function createAiBotFeature({
     }
     res.json({ settings, state: serializeGrokAdminState() });
   });
+
+  function grokBillingAction(action) {
+    return async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        res.json({ ok: true, ...await action(req.body) });
+      } catch (error) {
+        const { status, code } = error instanceof grokBilling.BillingError
+          ? error : { status: 500, code: 'GROK_KEY_STORAGE' };
+        res.status(status).json({ ok: false, code, error: code });
+      }
+    };
+  }
+
+  app.put('/api/admin/grok-ai-bots/management-key', auth, adminOnly, grokBillingAction(async body => {
+    const key = typeof body?.grok_management_api_key === 'string' ? body.grok_management_api_key.trim() : '';
+    await grokBilling.validateManagementKey(key);
+    saveGrokManagementKey(db, key, secret);
+    return { has_grok_management_key: true };
+  }));
+
+  app.delete('/api/admin/grok-ai-bots/management-key', auth, adminOnly, grokBillingAction(() => {
+    deleteGrokManagementKey(db);
+    return { has_grok_management_key: false };
+  }));
+
+  app.post('/api/admin/grok-ai-bots/balance', auth, adminOnly, grokBillingAction(async () => {
+    const key = getGrokManagementKey(db, secret);
+    if (!key) throw new grokBilling.BillingError('GROK_KEY_MISSING');
+    return { balance: await grokBilling.getPrepaidBalance(key) };
+  }));
 
   app.post('/api/admin/grok-ai-bots/test-connection', auth, adminOnly, async (req, res) => {
     const settings = getGlobalSettings();

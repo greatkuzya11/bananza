@@ -134,6 +134,26 @@ globalThis.fetch = async function mockedFetch(input, init = {}) {
     });
   }
 
+  if (url.hostname === 'management-api.x.ai') {
+    const auth = init.headers?.Authorization;
+    if (init.method !== 'GET' || init.redirect !== 'error' || !init.signal) return jsonResponse({}, 400);
+    if (!['Bearer fixture-management-one', 'Bearer fixture-management-two', 'Bearer fixture-management-denied'].includes(auth)) {
+      return jsonResponse({ error: 'private upstream error', auth }, 401);
+    }
+    if (url.pathname === '/auth/management-keys/validation') {
+      return jsonResponse({ scope: 'SCOPE_TEAM', scopeId: 'fixture-team',
+        acls: ['team-token:endpoint:ListPrepaidBalanceChanges', 'team-token:endpoint:GetAmountToPay'], redactedApiKey: 'private metadata' });
+    }
+    if (url.pathname === '/v1/billing/teams/fixture-team/postpaid/invoice/preview') {
+      if (auth.endsWith('denied')) return jsonResponse({ auth, error: 'private upstream error' }, 403);
+      return jsonResponse({ coreInvoice: {
+        prepaidCredits: { val: '-232' }, prepaidCreditsUsed: { val: auth.endsWith('one') ? '-29' : '232' },
+        lines: [{ description: 'private invoice' }], amountAfterVat: '1200', vatCost: '90',
+      } });
+    }
+    return jsonResponse({}, 404);
+  }
+
   if (url.hostname === 'api.x.ai') {
     if (url.pathname.endsWith('/stt')) {
       return jsonResponse({ text: 'Mock Grok transcript', model: 'speech-to-text' });

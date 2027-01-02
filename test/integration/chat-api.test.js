@@ -155,6 +155,65 @@ async function createAdminBot(admin, { route, provider = 'openai', kind = 'text'
   return response.data.bot;
 }
 
+test('Grok billing is admin-only and isolated from model settings and bot export', async () => {
+  const { admin, bob } = scenario;
+  const guest = createSession(sandbox.baseUrl);
+  const route = '/api/admin/grok-ai-bots';
+  const keyRoute = route + '/management-key';
+  const balanceRoute = route + '/balance';
+  const first = 'fixture-management-one';
+  const second = 'fixture-management-two';
+  const save = (key, expectedStatus = 200) => admin.request(keyRoute, {
+    method: 'PUT', json: { grok_management_api_key: key }, expectedStatus,
+  });
+  for (const [url, method] of [[keyRoute, 'PUT'], [keyRoute, 'DELETE'], [balanceRoute, 'POST']]) {
+    await guest.request(url, { method, expectedStatus: 401 });
+    await bob.request(url, { method, expectedStatus: 403 });
+  }
+  await admin.request(route + '/settings', { method: 'PUT', json: {
+    grok_api_key: 'fixture-model', grok_management_api_key: first,
+  } });
+  const missing = await admin.request(balanceRoute, { method: 'POST', json: { grok_management_api_key: first }, expectedStatus: 400 });
+  assert.equal(missing.data.code, 'GROK_KEY_MISSING');
+  assert.deepEqual((await save(first)).data, { ok: true, has_grok_management_key: true });
+  const failed = await save('fixture-management-bad', 400);
+  assert.deepEqual(failed.data, { ok: false, code: 'GROK_KEY_INVALID', error: 'GROK_KEY_INVALID' });
+  const state = (await admin.request(route)).data;
+  assert.equal(state.settings.has_grok_key, true);
+  assert.equal(state.settings.has_grok_management_key, true);
+  const bot = await createAdminBot(admin, { route, provider: 'grok', label: 'Billing' });
+  const exported = (await admin.request(route + '/' + bot.id + '/export')).data;
+  const db = new Database(path.join(sandbox.appDir, 'bananza.db'), { readonly: true });
+  try {
+    const encrypted = db.prepare("SELECT value FROM ai_bot_settings WHERE key='grok_management_key'").pluck().get();
+    assert.ok(encrypted.startsWith('v1:') && !encrypted.includes(first));
+    for (const response of [state, exported]) {
+      const body = JSON.stringify(response);
+      assert.ok(!body.includes(encrypted) && !body.includes(first) && !body.includes('private metadata'));
+    }
+    assert.ok(!JSON.stringify(exported).includes('management_key'));
+    const check = await admin.request(balanceRoute, { method: 'POST', json: {
+      teamId: 'other', grok_base_url: 'https://other.invalid', grok_management_api_key: second,
+    } });
+    const { checkedAt } = check.data.balance;
+    assert.ok(Number.isFinite(Date.parse(checkedAt)));
+    assert.deepEqual(check.data, { ok: true, balance: { usd: '2.03', checkedAt } });
+    assert.equal(check.headers['cache-control'], 'no-store');
+    await save(second);
+    await admin.request(route + '/key', { method: 'DELETE' });
+    assert.equal((await admin.request(balanceRoute, { method: 'POST' })).data.balance.usd, '0.00');
+    await save('fixture-management-denied');
+    const denied = await admin.request(balanceRoute, { method: 'POST', expectedStatus: 400 });
+    assert.deepEqual(denied.data, { ok: false, code: 'GROK_ACCESS_DENIED', error: 'GROK_ACCESS_DENIED' });
+    assert.deepEqual((await admin.request(keyRoute, { method: 'DELETE' })).data, { ok: true, has_grok_management_key: false });
+    assert.equal(db.prepare("SELECT count(*) FROM ai_bot_settings WHERE key='grok_management_key'").pluck().get(), 0);
+    assert.equal((await admin.request(route)).data.settings.has_grok_management_key, false);
+    await admin.request(balanceRoute, { method: 'POST', expectedStatus: 400 });
+  } finally {
+    db.close();
+  }
+});
+
 test('Grok image bot update persists image generation permission', async () => {
   const { admin } = scenario;
   const payload = buildBotPayload({ provider: 'grok', kind: 'image', label: 'Grok image permission' });

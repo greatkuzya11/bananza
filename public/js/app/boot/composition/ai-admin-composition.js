@@ -50,6 +50,7 @@
         currentGrokTextBotFormFingerprint refreshGrokTextBotDirtyState syncGrokTextBotFormFingerprint grokImageBotFormPayload grokUniversalBotFormPayload renderGrokChatBotSettings
         renderGrokImageChatBotSettings renderGrokUniversalChatBotSettings renderGrokAiSettings renderGrokTextBotsSettings renderGrokImageBotsSettings renderGrokUniversalBotsSettings
         grokAiSettingsPayload persistGrokAiSettings loadGrokAiState syncGrokBotUser saveGrokAiSettings testGrokAiConnection
+        checkGrokAiBalance saveGrokManagementKey deleteGrokManagementKey
         refreshGrokAiModels deleteGrokAiKey saveGrokBot saveGrokImageBot uploadGrokBotAvatar removeGrokBotAvatar
         disableGrokBot testGrokBot exportGrokBotJson importGrokBotJsonFile saveGrokChatBotSettings saveGrokImageChatBotSettings
         loadGrokUniversalState saveGrokUniversalBot uploadGrokUniversalBotAvatar removeGrokUniversalBotAvatar disableGrokUniversalBot testGrokUniversalBot
