@@ -65,8 +65,17 @@ test('ordinary MP4 with trailing moov is decoded from memory without modifying t
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deepseek-fixture-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'sample.mp4');
-  execFileSync(ffmpeg.command, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=d=15',
-    '-c:a', 'aac', file], { windowsHide: true });
+  // A normal (non-fragmented) MP4 needs seekable output. Let Node create the
+  // fixture and pass the already open file as stdout to the bundled FFmpeg.
+  const protocols = execFileSync(ffmpeg.command, ['-hide_banner', '-protocols'], { windowsHide: true, encoding: 'utf8' });
+  const fd = /^\s*fd\s*$/m.test(protocols) ? fs.openSync(file, 'wx') : null;
+  try {
+    const output = fd === null ? [file] : ['-f', 'mp4', '-fd', '1', 'fd:'];
+    execFileSync(ffmpeg.command, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=d=15',
+      '-c:a', 'aac', ...output], { windowsHide: true, stdio: ['ignore', fd ?? 'ignore', 'pipe'] });
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
   const buffer = fs.readFileSync(file);
   fs.unlinkSync(file);
   assert.ok(buffer.indexOf('moov') > buffer.indexOf('mdat'));

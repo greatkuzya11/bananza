@@ -10,6 +10,7 @@
 - `schema.js` — schema для `voice_messages` и связанных данных.
 - `providers.js` — выбор провайдера и однократный резерв для `vosk`, `whisper`, `openai`, `grok`, `deepseek`.
 - `deepseekAsr.js` — проверка WAV/Ogg, преобразование и нарезка FFmpeg, запросы DeepSeek ASR. Ключ передаётся через функцию чтения из настроек ИИ. См. `DEEPSEEK.md`.
+- `pcm.js` — потоковое декодирование через FFmpeg в моно WAV PCM16 для DeepSeek и нарезки звонков, если FFmpeg не может сам записать сегменты.
 - `queue.js` — async job queue для transcription.
 - `messageMeta.js` — hydration voice metadata в message payload.
 - `crypto.js` — шифрование/дешифрование секретов.

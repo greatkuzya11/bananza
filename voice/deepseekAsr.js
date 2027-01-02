@@ -1,12 +1,9 @@
 const fs = require('node:fs/promises');
-const { spawn } = require('node:child_process');
-const { resolveFfmpegCommand } = require('./ffmpeg');
+const { decodeWavParts, PcmError, BYTES_PER_SECOND } = require('./pcm');
 const { asrErrors } = require('../public/js/i18n');
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_SECONDS = 120;
-const PCM_RATE = 16000;
-const BYTES_PER_SECOND = PCM_RATE * 2;
 const PART_SIZE = Math.min(MAX_BYTES - 44, MAX_SECONDS * BYTES_PER_SECOND);
 const WAV_RATES = new Set([8000, 16000, 22050, 24000, 32000, 44100, 48000]);
 
@@ -96,25 +93,6 @@ function oggDuration(data) {
   return 0;
 }
 
-function pcmPart(pcm) {
-  if (pcm.every(byte => !byte)) return { silent: true, duration: pcm.length / BYTES_PER_SECOND };
-  const bytes = Buffer.allocUnsafe(pcm.length + 44);
-  bytes.write('RIFF', 0);
-  bytes.writeUInt32LE(bytes.length - 8, 4);
-  bytes.write('WAVEfmt ', 8);
-  bytes.writeUInt32LE(16, 16);
-  bytes.writeUInt16LE(1, 20);
-  bytes.writeUInt16LE(1, 22);
-  bytes.writeUInt32LE(PCM_RATE, 24);
-  bytes.writeUInt32LE(BYTES_PER_SECOND, 28);
-  bytes.writeUInt16LE(2, 32);
-  bytes.writeUInt16LE(16, 34);
-  bytes.write('data', 36);
-  bytes.writeUInt32LE(pcm.length, 40);
-  pcm.copy(bytes, 44);
-  return { bytes, format: 'wav', duration: pcm.length / BYTES_PER_SECOND };
-}
-
 // Prefer a quiet 100 ms window near the boundary and avoid a tiny final part.
 function splitPoint(pcm) {
   const windowSize = BYTES_PER_SECOND / 10;
@@ -172,67 +150,6 @@ function streamableMp4(input) {
   return input;
 }
 
-async function* convertParts({ filePath, buffer, signal }, timeout) {
-  const input = buffer && streamableMp4(buffer);
-  const process = spawn(resolveFfmpegCommand(), [
-    '-nostdin', '-v', 'error', '-xerror', '-protocol_whitelist', buffer ? 'pipe' : 'file,pipe',
-    '-i', buffer ? 'pipe:0' : filePath, '-map', '0:a:0', '-vn',
-    '-ac', '1', '-ar', String(PCM_RATE), '-f', 's16le', 'pipe:1',
-  ], { windowsHide: true, stdio: [buffer ? 'pipe' : 'ignore', 'pipe', 'ignore'] });
-  let failure;
-  const stop = () => process.kill();
-  const closed = new Promise(resolve => {
-    process.once('error', () => { failure = 'ffmpeg'; });
-    process.once('close', resolve);
-  });
-  signal?.addEventListener('abort', stop, { once: true });
-  let timer;
-  const arm = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => { failure = 'timeout'; stop(); }, timeout);
-  };
-  try {
-    arm();
-    if (buffer) {
-      // Early decoder exit can close the pipe before the write completes.
-      process.stdin.on('error', () => {});
-      process.stdin.end(input);
-    }
-    const pcm = Buffer.allocUnsafe(PART_SIZE + BYTES_PER_SECOND);
-    let used = 0;
-    for await (const chunk of process.stdout) {
-      arm();
-      for (let i = 0; i < chunk.length;) {
-        const copied = chunk.copy(pcm, used, i);
-        used += copied;
-        i += copied;
-        if (used === pcm.length) {
-          const cut = splitPoint(pcm);
-          clearTimeout(timer);
-          yield pcmPart(pcm.subarray(0, cut));
-          arm();
-          pcm.copyWithin(0, cut, used);
-          used -= cut;
-        }
-      }
-    }
-    const status = await closed;
-    clearTimeout(timer);
-    if (failure || status !== 0 || used % 2) throw new DeepSeekAsrError(failure || 'format');
-    if (!used) throw new DeepSeekAsrError('silence');
-    if (used > PART_SIZE) {
-      const cut = splitPoint(pcm.subarray(0, used));
-      yield pcmPart(pcm.subarray(0, cut));
-      yield pcmPart(pcm.subarray(cut, used));
-    } else yield pcmPart(pcm.subarray(0, used));
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', stop);
-    if (process.exitCode === null) stop();
-    await closed;
-  }
-}
-
 async function* audioParts(ctx, timeout) {
   const size = ctx.buffer ? ctx.buffer.length : (await fs.stat(ctx.filePath)).size;
   if (!size) throw new DeepSeekAsrError('silence');
@@ -246,7 +163,15 @@ async function* audioParts(ctx, timeout) {
     }
   }
   if (ctx.signal?.aborted) throw new DeepSeekAsrError('cancelled');
-  yield* convertParts(ctx, timeout);
+  yield* decodeWavParts({
+    filePath: ctx.filePath,
+    buffer: ctx.buffer && streamableMp4(ctx.buffer),
+    signal: ctx.signal,
+    timeout,
+    seconds: PART_SIZE / BYTES_PER_SECOND,
+    splitPoint,
+    detectSilence: true,
+  });
 }
 
 const STATUS_ERRORS = {
@@ -306,7 +231,7 @@ async function transcribeWithDeepSeek(ctx) {
   } catch (error) {
     if (signal?.aborted) throw new DeepSeekAsrError('cancelled');
     if (error instanceof DeepSeekAsrError) throw error;
-    throw new DeepSeekAsrError('format');
+    throw new DeepSeekAsrError(error instanceof PcmError ? error.code : 'format');
   }
 }
 

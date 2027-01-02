@@ -498,6 +498,23 @@ test('DeepSeek nested parts preserve call, FFmpeg and ASR offsets and clean up a
   assert.equal(fs.existsSync(path.join(root, 'mixed.wav')), true);
 });
 
+test('DeepSeek call splitting keeps offsets when FFmpeg cannot create its segment list', async t => {
+  if (!checkFfmpeg().available) return t.skip('FFmpeg unavailable');
+  const { db, run, record } = setupDeepSeekCall(t);
+  record('mixed', 125000);
+  setCallSettings(db, { call_transcription_strategy: 'mixed', call_transcription_max_chunk_mb: 1, call_transcription_chunk_minutes: 1 });
+  const blocked = t.mock.method(require('node:child_process'), 'execFile', (command, args, options, callback) => {
+    callback(new Error('Output rejected'), '', 'parts.csv: Permission denied');
+  });
+  let requests = 0;
+  global.fetch = async () => deepSeekResponse('Part ' + ++requests);
+  const result = await run();
+  assert.equal(blocked.mock.callCount(), 1);
+  assert.equal(result.status, 'completed', result.error);
+  assert.equal(requests, 3);
+  assert.deepEqual(result.segments.map(s => [s.start_ms, s.end_ms]), [[4500, 64500], [64500, 124500], [124500, 129500]]);
+});
+
 test('call transcript voice provider always inherits voice settings, not later call settings', async () => {
   const db = createDb();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bananza-call-provider-'));

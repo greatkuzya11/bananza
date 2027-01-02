@@ -1,14 +1,14 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { promisify } = require('util');
-const execFileAsync = promisify(require('child_process').execFile);
+const childProcess = require('node:child_process');
 const { createHash, randomBytes, randomUUID } = require('crypto');
 const express = require('express');
 const { AccessToken, EgressClient, RoomServiceClient, WebhookReceiver } = require('livekit-server-sdk');
 const { DirectFileOutput, EncodedFileOutput, EncodedFileType, TrackSource } = require('@livekit/protocol');
 const { AsyncJobQueue } = require('../voice/queue');
 const { resolveFfmpegCommand } = require('../voice/ffmpeg');
+const { decodeWavParts } = require('../voice/pcm');
 const { getDeepSeekKey } = require('../ai/settings');
 const { transcribeAudio, transcribeWithOpenAIDiarization, withTranscriptionFallback } = require('../voice/providers');
 const {
@@ -2376,6 +2376,26 @@ function createCallFeature({
     if (!stillRecording) maybeStartAutoTranscript(recording.call_id);
   }
 
+  // Some FFmpeg installations can read recordings but cannot create a segment
+  // list or output files. In that case stream decoded PCM and let Node own one
+  // reusable temporary WAV. Offsets follow the actual decoded sample count.
+  async function* splitRecordingViaPipe(filePath, dir, chunkSeconds) {
+    const wavPath = path.join(dir, 'decoded.wav');
+    let offsetMs = 0;
+    try {
+      for await (const part of decodeWavParts({
+        filePath, timeout: CALL_REMOTE_TRANSCRIPTION_TIMEOUT_MS, seconds: Math.min(chunkSeconds, 300),
+      })) {
+        await fs.promises.writeFile(wavPath, part.bytes, { mode: 0o600 });
+        const durationMs = Math.round(part.duration * 1000);
+        yield { filePath: wavPath, offsetMs, durationMs };
+        offsetMs += durationMs;
+      }
+    } catch {
+      throw new Error('Could not split call recording');
+    }
+  }
+
   // A generator keeps temporary chunks alive only while their track is being
   // recognized. The finally block also runs if a provider fails mid-recording.
   async function* splitRecordingIntoChunks(filePath, forcedChunkSeconds) {
@@ -2392,16 +2412,26 @@ function createCallFeature({
     try {
       const command = resolveFfmpegCommand();
       const executable = /[\\/]/.test(command) ? path.resolve(command) : command;
-      await execFileAsync(executable, [
+      const args = [
         '-hide_banner', '-nostdin', '-loglevel', 'error', '-xerror', '-protocol_whitelist', 'file,pipe',
         '-i', filePath, '-map', '0:a:0', '-c:a', 'copy',
         '-f', 'segment', '-segment_time', String(chunkSeconds),
         '-reset_timestamps', '1', '-segment_list_type', 'csv', '-segment_list', 'parts.csv',
         `chunk-%06d${ext}`,
-      ], { cwd: dir, windowsHide: true, timeout: CALL_REMOTE_TRANSCRIPTION_TIMEOUT_MS }).catch((error) => {
-        if (error.code === 'ENOENT') throw new Error('FFmpeg is required for large call recordings');
-        throw new Error('Could not split call recording');
+      ];
+      const options = { cwd: dir, windowsHide: true, timeout: CALL_REMOTE_TRANSCRIPTION_TIMEOUT_MS };
+      const segmented = await new Promise((resolve, reject) => {
+        childProcess.execFile(executable, args, options, (error, stdout, stderr) => {
+          if (!error) return resolve(true);
+          if (error.code === 'ENOENT') return reject(new Error('FFmpeg is required for large call recordings'));
+          if (/permission denied|read-only file system/i.test(stderr)) return resolve(false);
+          reject(new Error('Could not split call recording'));
+        });
       });
+      if (!segmented) {
+        yield* splitRecordingViaPipe(filePath, dir, chunkSeconds);
+        return;
+      }
       const list = path.join(dir, 'parts.csv');
       if (!fs.existsSync(list)) throw new Error('Could not split call recording');
       // Packet boundaries may differ from the requested interval. Read actual
