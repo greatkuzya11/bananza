@@ -1,7 +1,7 @@
 const { encryptText, decryptText, maskSecret } = require('../voice/crypto');
 const { DEFAULT_VOICE_SETTINGS, VOICE_SETTINGS_OPTIONS } = require('../voice/settings');
 
-const PROVIDERS = new Set(['vosk', 'whisper', 'openai', 'grok']);
+const PROVIDERS = new Set(VOICE_SETTINGS_OPTIONS.providers.map(({ value }) => value));
 const DEFAULT_BOT_SETTINGS = {
   id: null,
   name: '',
@@ -304,13 +304,14 @@ function buildProviderSettings(telegramSettings, voiceSettings) {
   };
 }
 
-function providerReadiness(settings, voiceSettings, { hasOpenAIKey, hasGrokKey, hasFfmpeg = true } = {}) {
+function providerReadiness(settings, voiceSettings, { hasOpenAIKey, hasGrokKey, hasDeepSeekKey, hasFfmpeg = true } = {}) {
   const localAudioReady = Boolean(hasFfmpeg);
   return {
     vosk: localAudioReady && Boolean(String(voiceSettings?.vosk_helper_url || '').trim()),
     whisper: localAudioReady && Boolean(String(voiceSettings?.whisper_helper_url || '').trim()),
     openai: Boolean(hasOpenAIKey),
     grok: Boolean(hasGrokKey),
+    deepseek: Boolean(hasDeepSeekKey),
     fallback_openai: !settings.fallback_to_openai || Boolean(hasOpenAIKey),
     ffmpeg: localAudioReady,
   };

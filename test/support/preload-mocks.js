@@ -150,6 +150,13 @@ globalThis.fetch = async function mockedFetch(input, init = {}) {
   }
 
   if (url.hostname === 'api.deepseek.com') {
+    if (url.pathname === '/v1/tools/asr') {
+      if (init.method !== 'POST' || !init.headers?.Authorization?.startsWith('Bearer ') ||
+          [...init.body.keys()].join(',') !== 'file' || !init.body.get('file')?.size) {
+        return jsonResponse({}, 400);
+      }
+      return jsonResponse({ text: 'DeepSeek test transcript', duration_ms: 1000, request_id: 'asr-test' });
+    }
     if (url.pathname.endsWith('/models')) {
       return jsonResponse({ data: [{ id: 'deepseek-chat' }] });
     }

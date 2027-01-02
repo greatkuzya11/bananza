@@ -1,6 +1,52 @@
 const { test, expect } = require('./fixtures');
 const { getContext, loginViaUi, createApiSession, openExistingChat } = require('./helpers');
 
+test('editor sends a finished synthetic recording to DeepSeek and inserts it in the chosen field', async ({ page }) => {
+  test.skip(!require('../../voice/ffmpeg').isFfmpegAvailable(), 'Requires FFmpeg for browser audio');
+  const { adminUser } = getContext();
+  const api = createApiSession();
+  await api.login(adminUser);
+  await api.request('/api/admin/deepseek-ai-bots/settings', {
+    method: 'PUT', json: { deepseek_api_key: 'dictation-test-key' },
+  });
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      const tone = context.createOscillator();
+      const audio = context.createMediaStreamDestination();
+      tone.connect(audio);
+      tone.start();
+      await context.resume();
+      window.dictationTrack = audio.stream.getAudioTracks()[0];
+      return audio.stream;
+    };
+  });
+  await loginViaUi(page, adminUser);
+  await page.locator('#settingsBtn').click();
+  await page.locator('#settingsAiBotsPanel').click();
+  await page.locator('#openAiOpenTextBots').click();
+  await page.locator('#aiBotCreateNew').click();
+  const profile = page.locator('#aiBotVoice');
+  await profile.locator('[name=voiceEnabled] + .toggle-slider').click();
+  const panel = profile.locator('details').filter({ has: page.locator('[name=overall]') });
+  await panel.locator('summary').click();
+  const controls = panel.locator('.ai-bot-actions').filter({ has: page.locator('option[value=deepseek]') });
+  const provider = controls.locator('select').last();
+  await expect(provider).toHaveValue('openai');
+  await provider.selectOption('deepseek');
+  await controls.locator('select').first().selectOption('voicePrompt');
+  await expect(panel.locator('div.settings-hint')).toContainText('120');
+  await controls.locator('button').click();
+  await expect(provider).toBeDisabled();
+  // Capture enough frames to encode a complete WebM, even on the mobile viewport.
+  await page.waitForTimeout(700);
+  await controls.locator('button').click();
+  await expect(profile.locator('[name=voicePrompt]')).toHaveValue('DeepSeek test transcript');
+  await expect(profile.locator('[name=overall]')).toHaveValue('');
+  await expect(provider).toBeEnabled();
+  expect(await page.evaluate(() => window.dictationTrack.readyState)).toBe('ended');
+});
+
 test('administrator enables voice on a text bot, has a WebRTC conversation and opens its card', async ({
   page,
 }, info) => {

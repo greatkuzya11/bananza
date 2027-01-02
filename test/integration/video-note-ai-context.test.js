@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { before, after } = require('node:test');
+const { wav } = require('../support/pcmWav');
 
 const { createSandbox } = require('../support/runtimeSandbox');
 const { createBasicChatScenario, sleep, waitFor } = require('../support/scenario');
@@ -79,10 +80,10 @@ async function setVideoTranscriptionMode(mode) {
   });
 }
 
-async function sendVideoNote(chatId, { replyToId = null } = {}) {
+async function sendVideoNote(chatId, { replyToId = null, audio = 'audio-track' } = {}) {
   const form = new FormData();
   form.append('video', new Blob(['video-note'], { type: 'video/webm' }), 'context-note.webm');
-  form.append('audio', new Blob(['audio-track'], { type: 'audio/wav' }), 'context-note.wav');
+  form.append('audio', new Blob([audio], { type: 'audio/wav' }), 'context-note.wav');
   form.append('durationMs', '2200');
   form.append('sampleRate', '16000');
   form.append('videoMime', 'video/webm');
@@ -119,6 +120,46 @@ async function waitForTranscriptReply(chatId, messageId) {
     return { messages, source, reply: replies[0] };
   }, { timeoutMs: 15_000 });
 }
+
+test('DeepSeek video notes use auxiliary audio, inherit voice, respect off and reuse saved text', async () => {
+  const { admin, bob, groupChat } = scenario;
+  const audio = wav();
+  await admin.request('/api/admin/deepseek-ai-bots/settings', {
+    method: 'PUT', json: { deepseek_api_key: 'test-video-asr' },
+  });
+  for (const [mode, provider] of [['manual', 'deepseek'], ['auto', 'voice'], ['off', 'deepseek']]) {
+    const active = provider === 'voice' ? 'deepseek' : 'vosk';
+    await admin.request('/api/admin/voice-settings', {
+      method: 'PUT', json: { active_provider: active, fallback_to_openai: false },
+    });
+    const settings = await admin.request('/api/admin/video-note-settings', {
+      method: 'PUT', json: { video_note_transcription_mode: mode, video_note_transcription_provider: provider },
+    });
+    assert.equal(settings.data.has_deepseek_key, true);
+    assert.equal(settings.data.voice_provider, active);
+    assert.equal(settings.data.publicSettings.has_deepseek_key, undefined);
+    assert.equal(settings.data.publicSettings.video_note_transcription_mode, mode);
+    assert.equal(settings.data.publicSettings.video_note_transcription_provider, provider);
+    const created = await sendVideoNote(groupChat.id, { audio });
+    assert.equal(created.data.transcription_status, mode === 'auto' ? 'pending' : 'idle');
+    const url = `/api/messages/${created.data.id}/transcribe`;
+    if (mode === 'off') {
+      await bob.request(url, { method: 'POST', expectedStatus: 403 });
+      continue;
+    }
+    if (mode === 'manual') await bob.request(url, { method: 'POST' });
+    await waitFor(async () => {
+      const source = (await chatMessages(groupChat.id)).find(({ id }) => id === created.data.id);
+      assert.equal(source?.transcription_status, 'completed');
+      assert.equal(source.transcription_provider, 'deepseek');
+      assert.equal(source.transcription_model, 'deepseek-asr');
+      assert.equal(source.transcription_text, 'DeepSeek test transcript');
+    }, { timeoutMs: 10000 });
+    const saved = await bob.request(url, { method: 'POST' });
+    assert.equal(saved.data.status, 'completed');
+    assert.equal(saved.data.text, 'DeepSeek test transcript');
+  }
+});
 
 test('automatic video transcription delays the bot and supplies transcript context once', async () => {
   const { chatId } = await createPrivateBotChat();

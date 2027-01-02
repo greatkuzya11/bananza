@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
@@ -25,6 +26,7 @@ const {
 const { attachVoiceMetadata } = require('./messageMeta');
 const { AsyncJobQueue } = require('./queue');
 const { transcribeAudio, testProviderModel } = require('./providers');
+const { getDeepSeekKey } = require('../ai/settings');
 
 const MAX_VOICE_FILE_SIZE = 12 * 1024 * 1024;
 const ALLOWED_VOICE_MIME = new Set(['audio/wav', 'audio/x-wav', 'audio/wave']);
@@ -38,6 +40,8 @@ function normalizeClientId(value) {
 }
 
 function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, uploadsDir, broadcastToChatAll, clients, secret, notifyMessageCreated, onMessageCreated, onMessageTextAvailable, getAiBotFeature, getAdditionalPublicFeatures }) {
+  const readDeepSeekKey = () => getDeepSeekKey(db, secret);
+  const withKeyStatus = settings => ({ ...settings, has_deepseek_key: Boolean(readDeepSeekKey()) });
   const replyFallbackLabelSql = `
     CASE
       WHEN rvm.message_id IS NOT NULL THEN
@@ -104,9 +108,9 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
   `);
   const deleteVoiceStmt = db.prepare('DELETE FROM voice_messages WHERE message_id=?');
 
-  const voiceUpload = multer({
+  const createVoiceUpload = destination => multer({
     storage: multer.diskStorage({
-      destination: uploadsDir,
+      destination,
       filename: (_req, _file, cb) => cb(null, `voice-${uuidv4()}.wav`),
     }),
     limits: { fileSize: MAX_VOICE_FILE_SIZE },
@@ -118,6 +122,10 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
       cb(null, true);
     },
   });
+
+  const voiceUpload = createVoiceUpload(uploadsDir);
+  // Keep the transient dictation source outside uploads and backup archives.
+  const dictationUpload = createVoiceUpload(os.tmpdir());
 
   const queue = new AsyncJobQueue({
     getConcurrency: () => getVoiceSettings(db).queue_concurrency,
@@ -237,9 +245,15 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
     }
 
     const baseSettings = getVoiceSettings(db);
-    const isVideoNote = String(voiceJob.note_kind || 'voice') === 'video_note';
-    const settings = isVideoNote
-      ? resolveVideoNoteTranscriptionSettings(baseSettings, getVideoNoteSettings(db))
+    const videoSettings = voiceJob.note_kind === 'video_note' ? getVideoNoteSettings(db) : null;
+    if (videoSettings && (!videoSettings.video_notes_enabled || videoSettings.video_note_transcription_mode === 'off'
+      || (voiceJob.auto_requested && videoSettings.video_note_transcription_mode !== 'auto'))) {
+      updateVoiceStatusStmt.run('idle', null, null, null, null, null, null, 0, messageId);
+      broadcastTranscription(voiceJob.chat_id, messageId);
+      return;
+    }
+    const settings = videoSettings
+      ? resolveVideoNoteTranscriptionSettings(baseSettings, videoSettings)
       : baseSettings;
     const apiKey = getOpenAIKey(db, secret);
     const grokApiKey = getGrokKey(db, secret);
@@ -250,6 +264,7 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
         settings,
         apiKey,
         grokApiKey,
+        getDeepSeekKey: readDeepSeekKey,
       });
       const finalText = await applyVoiceContextBotToText(result.text, settings);
       updateVoiceStatusStmt.run(
@@ -305,7 +320,7 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
 
   function serializeAdminResponse() {
     return {
-      settings: getAdminVoiceSettings(db),
+      settings: withKeyStatus(getAdminVoiceSettings(db)),
       options: VOICE_SETTINGS_OPTIONS,
       contextConvertBots: getVoiceContextConvertBots(),
     };
@@ -335,7 +350,7 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
     const settings = setVoiceSettings(db, req.body || {}, secret);
     broadcastAll({ type: 'voice_settings_updated', settings: getPublicVoiceSettings(db) });
     res.json({
-      settings,
+      settings: withKeyStatus(settings),
       options: VOICE_SETTINGS_OPTIONS,
       contextConvertBots: getVoiceContextConvertBots(),
       publicSettings: getPublicVoiceSettings(db),
@@ -344,12 +359,12 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
 
   app.delete('/api/admin/voice-settings/openai-key', auth, adminOnly, (_req, res) => {
     const settings = deleteOpenAIKey(db);
-    res.json({ settings, options: VOICE_SETTINGS_OPTIONS });
+    res.json({ settings: withKeyStatus(settings), options: VOICE_SETTINGS_OPTIONS });
   });
 
   app.delete('/api/admin/voice-settings/grok-key', auth, adminOnly, (_req, res) => {
     const settings = deleteGrokKey(db);
-    res.json({ settings, options: VOICE_SETTINGS_OPTIONS });
+    res.json({ settings: withKeyStatus(settings), options: VOICE_SETTINGS_OPTIONS });
   });
 
   app.post('/api/admin/voice-settings/test-model', auth, adminOnly, async (req, res) => {
@@ -366,9 +381,13 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
     }
 
     const startedAt = Date.now();
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
     try {
       const result = await testProviderModel({
         filePath: TEST_AUDIO_PATH,
+        getDeepSeekKey: readDeepSeekKey,
+        signal: controller.signal,
         settings: draftSettings,
         apiKey,
         grokApiKey,
@@ -393,7 +412,7 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
           latencyMs,
           testedAt: updated.last_model_test_at,
         },
-        settings: updated,
+        settings: withKeyStatus(updated),
       });
     } catch (error) {
       const latencyMs = Date.now() - startedAt;
@@ -416,7 +435,7 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
           latencyMs,
           testedAt: updated.last_model_test_at,
         },
-        settings: updated,
+        settings: withKeyStatus(updated),
       });
     }
   });
@@ -428,7 +447,7 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
       return;
     }
 
-    voiceUpload.single('file')(req, res, async (err) => {
+    dictationUpload.single('file')(req, res, async (err) => {
       if (err) {
         if (err.code === 'LIMIT_FILE_SIZE') {
           res.status(400).json({ error: 'Voice note is too large' });
@@ -445,9 +464,13 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
           return;
         }
 
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
         const result = await transcribeAudio({
           filePath,
           settings,
+          getDeepSeekKey: readDeepSeekKey,
+          signal: controller.signal,
           apiKey: getOpenAIKey(db, secret),
           grokApiKey: getGrokKey(db, secret),
         });
@@ -581,7 +604,7 @@ function createVoiceFeature({ app, db, auth, adminOnly, msgLimiter, upLimiter, u
     const settings = getVoiceSettings(db);
     const videoNoteSettings = getVideoNoteSettings(db);
     const isVideoNote = String(message.note_kind || 'voice') === 'video_note';
-    if (isVideoNote && !videoNoteSettings.video_notes_enabled) {
+    if (isVideoNote && (!videoNoteSettings.video_notes_enabled || videoNoteSettings.video_note_transcription_mode === 'off')) {
       return res.status(403).json({ error: 'Video note transcription is disabled by administrator' });
     }
     if (!isVideoNote && !settings.voice_notes_enabled) {

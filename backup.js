@@ -538,6 +538,13 @@ function buildBackupManifest({
     },
     optional_components: optionalComponents,
     external_dependencies: {
+      deepseek_asr: {
+        manual: true,
+        included: false,
+        runtime: 'FFmpeg (ffmpeg-static, BANANZA_FFMPEG_PATH or PATH) and HTTPS access to api.deepseek.com',
+        key: 'The encrypted shared AI key in bananza.db requires the matching .secret file.',
+        temporary_audio_included: false,
+      },
       local_image_server: {
         manual: true,
         included: false,
@@ -560,6 +567,7 @@ function buildBackupManifest({
       'Message attachment order and metadata are included in SQLite; all attachment files and video posters are included in uploads/.',
       'Local image provider settings and generated uploads are included; the image server, model weights and its launch configuration are manual external dependencies.',
       'Encrypted integration settings, including Telegram bot tokens, require the included .secret file after restore.',
+      'DeepSeek ASR selections for voice, video notes, calls and Telegram bots are in bananza.db. Restore .secret and FFmpeg. Temporary audio chunks and GPT-Live editor dictation audio are excluded.',
       'Login sessions (user_sessions) are stored in bananza.db and are signed with .secret. Restore revokes every session, so all users and API tokens must sign in again.',
       'UPLOADS_ACCESS_MODE (off/audit/enforce) controls access checks for uploads/ and lives in .env, which is a manual external runtime config unless the .env component is selected.',
       'GPT-Live bot settings, encrypted connections, usage and text transcripts are included in bananza.db. Keep .secret. Audio is not stored. External OpenAI voice IDs, hosted resources and MCP services require the original project or manual reconfiguration.',
@@ -919,6 +927,9 @@ async function createRestorePreview({
     const warnings = [];
     if (!includes.uploads) warnings.push('Backup archive does not include uploads/. An empty uploads folder will be restored.');
     if (!includes.secret) warnings.push('Backup archive does not include .secret. Current JWT secret will be kept.');
+    if (!includes.secret && manifest.external_dependencies?.deepseek_asr) {
+      warnings.push('DeepSeek ASR requires the original .secret or a new API key in AI settings.');
+    }
     if (!includes.vapid) warnings.push('Backup archive does not include .vapid.json. Current push keys will be kept.');
     if (!Array.isArray(manifest.excluded) || !manifest.excluded.includes('.env')) {
       warnings.push('.env is not included by restore. Keep deployment environment variables separately.');

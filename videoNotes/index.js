@@ -4,6 +4,8 @@ const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
 
 const { normalizeShapeSnapshot } = require('./meta');
+const { getDeepSeekKey } = require('../ai/settings');
+const { getVoiceSettings } = require('../voice/settings');
 const {
   VIDEO_NOTE_SETTINGS_OPTIONS,
   getAdminVideoNoteSettings,
@@ -75,6 +77,7 @@ function fallbackShapeSnapshot(shapeId) {
 function createVideoNoteFeature({
   app,
   db,
+  secret,
   auth,
   adminOnly,
   msgLimiter,
@@ -152,6 +155,8 @@ function createVideoNoteFeature({
     return {
       settings: getAdminVideoNoteSettings(db),
       options: VIDEO_NOTE_SETTINGS_OPTIONS,
+      has_deepseek_key: Boolean(getDeepSeekKey(db, secret)),
+      voice_provider: getVoiceSettings(db).active_provider,
     };
   }
 
@@ -160,12 +165,11 @@ function createVideoNoteFeature({
   });
 
   app.put('/api/admin/video-note-settings', auth, adminOnly, (req, res) => {
-    const settings = setVideoNoteSettings(db, req.body || {});
+    setVideoNoteSettings(db, req.body || {});
     const publicSettings = getPublicVideoNoteSettings(db);
     broadcastAll({ type: 'video_note_settings_updated', settings: publicSettings });
     res.json({
-      settings,
-      options: VIDEO_NOTE_SETTINGS_OPTIONS,
+      ...serializeAdminResponse(),
       publicSettings,
     });
   });

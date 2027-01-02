@@ -102,6 +102,7 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
       const sandboxSecret = fs.readFileSync(path.join(sandbox.appDir, '.secret'), 'utf8').trim();
       const telegramBot = createTelegramBot(liveDb, {
         name: 'Backup Telegram bot',
+        active_provider: 'deepseek',
         transcription_enabled: true,
         image_generation_enabled: true,
         generate_image_from_transcription: true,
@@ -155,11 +156,13 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
       liveDb.prepare(`
         INSERT INTO app_settings(key, value, updated_at) VALUES(?, ?, datetime('now'))
         ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
-      `).run('call_settings', JSON.stringify({ call_recording_path: callRecordingsDir }));
+      `).run('call_settings', JSON.stringify({ call_recording_path: callRecordingsDir, call_transcription_provider: 'deepseek' }));
+      require('../../videoNotes/settings').setVideoNoteSettings(liveDb, { video_note_transcription_provider: 'deepseek' });
       liveDb.prepare(`
         INSERT INTO app_settings(key, value, updated_at) VALUES(?, ?, datetime('now'))
         ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
       `).run('voice_settings', JSON.stringify({
+        active_provider: 'deepseek',
         whisper_models_dir: modelsDir, vosk_model_path: modelsDir,
         fallback_to_openai: true, fallback_model: 'ggml-base.bin',
       }));
@@ -223,6 +226,7 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     });
     assert.match(preview.data.restore_id, /^[a-f0-9]{32}$/);
     assert.equal(preview.data.manifest.included.database, 'bananza.db');
+    assert.equal(preview.data.manifest.external_dependencies.deepseek_asr.temporary_audio_included, false);
     assert.ok(preview.data.manifest.notes.some(line=>line.includes('Billiards')));
     assert.ok(preview.data.manifest.notes.some(line=>line.includes('bananzaBotResponse')));
     assert.ok(preview.data.manifest.notes.some(line=>line.includes('cached summaries') && line.includes('Pending jobs resume')));
@@ -292,6 +296,9 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
     require('../../ai/schema').initAiSchema(restoredDb);
     assert.equal(restoredDb.pragma('integrity_check', { simple: true }), 'ok');
     const restoredVoice = require('../../voice/settings').getVoiceSettings(restoredDb);
+    assert.equal(restoredVoice.active_provider, 'deepseek');
+    assert.equal(require('../../calls/settings').getCallSettings(restoredDb).call_transcription_provider, 'deepseek');
+    assert.equal(require('../../videoNotes/settings').getVideoNoteSettings(restoredDb).video_note_transcription_provider, 'deepseek');
     assert.equal(restoredVoice.fallback_to_openai, true);
     assert.equal(restoredVoice.fallback_model, 'ggml-base.bin');
     try {
@@ -357,6 +364,7 @@ test('admin backup restore previews archives, stays admin-only, and applies reco
       assert.equal(restoredDb.prepare('SELECT count(*) FROM chat_members WHERE user_id=?').pluck().get(migrated.user_id), 0);
       assert.equal(restoredDb.prepare('SELECT chat_id FROM ai_voice_chats WHERE bot_id=?').get(liveBot.id).chat_id,scenario.groupChat.id);
       const telegramSettings = readTelegramBot(restoredDb, telegramBotId);
+      assert.equal(telegramSettings.active_provider, 'deepseek');
       const restoredSecret = fs.readFileSync(path.join(sandbox.appDir, '.secret'), 'utf8').trim();
       assert.ok(JSON.parse(require('../../voice/crypto').decryptText(restoredLive.credentials,restoredSecret)).docs.token==='fixture');
       assert.ok(fileRow);

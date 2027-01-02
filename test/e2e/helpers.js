@@ -227,7 +227,7 @@ async function openPrivateChat(page, displayName) {
 }
 
 async function openExistingChat(page, label) {
-  await page.locator('#chatList').getByText(label, { exact: false }).first().click();
+  await page.locator('#chatList .chat-item-name').filter({ hasText: label }).first().click();
   await expect(page.locator('#chatTitle')).toContainText(label);
 }
 

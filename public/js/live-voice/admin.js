@@ -106,14 +106,12 @@
     let closed = false;
     let data,
       bot,
-      rec,
-      recording,
+      dictation,
       fields = {},
       modelList = [];
     function stopRecord() {
-      if (rec?.state === 'recording') rec.stop();
-      recording?.getTracks().forEach((x) => x.stop());
-      recording = null;
+      dictation?.abort();
+      dictation = null;
     }
     function run(action) {
       return async (e) => {
@@ -128,7 +126,7 @@
         } catch (error) {
           if (closed) return;
           status.classList.add('is-error');
-          status.textContent = err(error);
+          status.textContent = error.code === 'deepseek_asr' ? window.BananzaI18n.text(error.message) : err(error);
           status.scrollIntoView({ block: 'nearest' });
         } finally {
           if (target) target.disabled = false;
@@ -301,54 +299,96 @@
       const p = section(body, 'generate');
       add(p, 'overall', 'area', true).maxLength = 32000;
       p.append(node('small', 'settings-hint lv-wide', t('costNote')));
+      // These controls only apply to the current editor. They never enter a Live session or bot export.
+      const targetField = makeInput([], '');
+      targetField.setAttribute('aria-label', t('dictationTarget'));
+      targetField.add(new Option(t('dictationOverall'), 'overall'));
+      targetField.add(new Option(t('voicePrompt'), 'voicePrompt'));
+      targetField.add(new Option(t('dictationInstructions'), 'instructions'));
+      const provider = makeInput([], '');
+      provider.setAttribute('aria-label', t('dictationProvider'));
+      provider.add(new Option(t('dictationOpenAI'), 'openai'));
+      const asr = (key) => window.BananzaI18n.t('deepseekAsr.' + key);
+      provider.add(new Option(asr('label'), 'deepseek'));
+      const hint = node('div', 'settings-hint lv-wide');
+      const settings = node('button', 'weather-action-btn', asr('openAiSettings'));
+      settings.type = 'button';
+      settings.onclick = () => document.getElementById('settingsDeepSeekAiPanel')?.click();
+      hint.append(node('span', '', asr('hint') + ' ' + asr(data.has_deepseek_key ? 'ready' : 'missing')), settings);
+      provider.onchange = () => { hint.hidden = provider.value !== 'deepseek'; };
+      provider.onchange();
+      let finishRecording;
+      function lockDictation(locked) {
+        targetField.disabled = provider.disabled = settings.disabled = locked;
+      }
       const dictate = button(
         'dictate',
         run(async () => {
-          if (rec?.state === 'recording') {
-            stopRecord();
-            return;
-          }
-          const target = fields.overall;
-          recording = await navigator.mediaDevices.getUserMedia({ audio: true });
-          if (closed || modal.classList.contains('hidden') || !enabled.checked || target !== fields.overall) {
-            stopRecord();
-            return;
-          }
+          if (finishRecording) return finishRecording();
+          const target = fields[targetField.value];
+          const selected = provider.value;
+          dictation = new AbortController();
+          const { signal } = dictation;
+          lockDictation(true);
           const chunks = [];
-          try {
-            rec = new MediaRecorder(recording);
-          } catch (error) {
-            stopRecord();
-            throw error;
-          }
-          const currentRec = rec;
-          rec.ondataavailable = (e) => chunks.push(e.data);
-          rec.onstop = run(async () => {
-            if (target !== fields.overall || closed) return;
+          let stream, rec, timer;
+          const release = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', cancel);
+            stream?.getTracks().forEach((track) => track.stop());
+            finishRecording = null;
             dictate.textContent = t('dictate');
-            const f = new FormData(),
-              mime = currentRec.mimeType.split(';')[0];
-            f.set(
-              'audio',
-              new Blob(chunks, { type: mime }),
-              mime === 'audio/mp4' ? 'prompt.mp4' : 'prompt.webm'
-            );
-            target.value = (target.value + ' ' + (await api(base + '/dictate', f)).text)
-              .trim()
-              .slice(0, 32000);
-          });
+          };
+          const cancel = () => {
+            finishRecording?.();
+            release();
+          };
           try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (signal.aborted) return;
+            rec = new MediaRecorder(stream);
+            rec.ondataavailable = (e) => chunks.push(e.data);
             rec.start();
-          } catch (error) {
-            stopRecord();
-            throw error;
+          } finally {
+            if (rec?.state !== 'recording') {
+              release();
+              lockDictation(false);
+            }
           }
+          rec.onstop = run(async () => {
+            release();
+            dictate.disabled = true;
+            try {
+              if (signal.aborted) return;
+              const f = new FormData();
+              const mime = rec.mimeType.split(';')[0];
+              f.set('provider', selected);
+              f.set('audio', new Blob(chunks, { type: mime }), mime === 'audio/mp4' ? 'prompt.mp4' : 'prompt.webm');
+              const result = await api(base + '/dictate', f, 'POST', { signal });
+              if (signal.aborted) return;
+              const text = (target.value + ' ' + result.text).trim();
+              if (target.maxLength > 0 && text.length > target.maxLength) throw { code: 'dictationLimit' };
+              target.value = text;
+              target.dispatchEvent(new Event('input', { bubbles: true }));
+              target.closest('details').open = true;
+              target.focus();
+            } catch (error) {
+              if (!signal.aborted) throw error;
+            } finally {
+              dictate.disabled = false;
+              lockDictation(false);
+            }
+          });
+          finishRecording = () => {
+            if (rec.state === 'recording') rec.stop();
+          };
+          signal.addEventListener('abort', cancel, { once: true });
           dictate.textContent = t('stop');
-          setTimeout(() => {
-            if (rec === currentRec) stopRecord();
-          }, 90000);
+          timer = setTimeout(finishRecording, 90000);
         })
       );
+      row(p, targetField, provider, dictate);
+      p.append(hint);
       const templates = makeInput([''], '');
       for (const id of ['helper', 'teacher', 'host']) templates.add(new Option(t(id), id));
       templates.options[0].textContent = t('templates');
@@ -358,7 +398,6 @@
       row(
         p,
         templates,
-        dictate,
         button(
           'generateBtn',
           run(async () => {

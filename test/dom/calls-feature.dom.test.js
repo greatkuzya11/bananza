@@ -1702,6 +1702,33 @@ test('CallFeature requests remote video subscription when a joined participant h
   assert.equal(remotePublication.pendingTrack.attachCount, 1);
 });
 
+test('CallFeature shows explicit and inherited DeepSeek presets without offering diarization', async (t) => {
+  const state = defaultState();
+  state.adminCallSettings.voice_provider = 'deepseek';
+  state.adminCallSettings.has_deepseek_key = true;
+  const dom = await bootCallFeature(state);
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  dom.window.BananzaCallHooks.onSettingsOpened({ currentUser: state.user });
+  document.getElementById('settingsCallPanel').click();
+  const preset = document.getElementById('callTranscriptionPreset');
+  await waitForCondition(dom.window, () => preset.dataset.voiceProvider === 'deepseek');
+  const info = document.getElementById('callDeepSeekInfo');
+  assert.equal(info.classList.contains('hidden'), false);
+  assert.equal(preset.querySelectorAll('option[value^="deepseek:"]').length, 3);
+  assert.equal(preset.querySelector('option[value="deepseek:openai_diarization"]'), null);
+  for (const value of ['openai:openai_diarization', 'deepseek:hybrid', 'deepseek:per_user', 'deepseek:mixed']) {
+    preset.value = value;
+    preset.dispatchEvent(new dom.window.Event('change'));
+    assert.equal(info.classList.contains('hidden'), value.startsWith('openai'));
+  }
+  document.getElementById('callSaveBtn').click();
+  await waitForCondition(dom.window, () => state.savedAdminPayload);
+  assert.equal(state.savedAdminPayload.call_transcription_provider, 'deepseek');
+  assert.equal(state.savedAdminPayload.call_transcription_strategy, 'mixed');
+  assert.equal(Object.keys(state.savedAdminPayload).some((key) => key.includes('deepseek')), false);
+});
+
 test('CallFeature admin modal saves LiveKit credentials without requiring visible secrets', async (t) => {
   const state = defaultState({
     adminCallSettings: {

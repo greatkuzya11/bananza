@@ -6,6 +6,7 @@ const { ensureLocalVoskHelper, isLocalVoskHelperUrl } = require('./voskRuntime')
 const { ensureLocalWhisperHelper, isLocalWhisperHelperUrl } = require('./whisperRuntime');
 const { resolveFfmpegCommand } = require('./ffmpeg');
 const { getFallbackSettings } = require('./settings');
+const { transcribeWithDeepSeek } = require('./deepseekAsr');
 
 const whisperOperationChains = new Map();
 
@@ -444,6 +445,7 @@ async function transcribeWithGrok({ filePath, settings, grokApiKey }) {
 }
 
 async function runProvider(provider, ctx) {
+  if (provider === 'deepseek') return transcribeWithDeepSeek(ctx);
   if (provider === 'openai') return transcribeWithOpenAI(ctx);
   if (provider === 'grok') return transcribeWithGrok(ctx);
   if (provider === 'vosk') return transcribeWithVosk(ctx);
@@ -451,28 +453,37 @@ async function runProvider(provider, ctx) {
   throw new Error(`Unsupported provider: ${provider}`);
 }
 
-async function transcribeAudio({ filePath, settings, apiKey, grokApiKey }) {
-  const primary = settings.active_provider;
+async function withTranscriptionFallback(ctx, attempt) {
+  const { settings, signal } = ctx;
   try {
-    return await runProvider(primary, { filePath, settings, apiKey, grokApiKey });
+    return await attempt(ctx);
   } catch (error) {
+    if (signal?.aborted || error.name === 'AbortError') throw error;
     const fallback = getFallbackSettings(settings);
     if (!fallback) throw error;
     try {
-      return await runProvider(fallback.active_provider, { filePath, settings: fallback, apiKey, grokApiKey });
+      return await attempt({ ...ctx, settings: fallback });
     } catch (fallbackError) {
+      if (fallbackError.name === 'DeepSeekAsrError' || signal?.aborted) throw fallbackError;
+      if (error.name === 'DeepSeekAsrError') throw error;
       fallbackError.message = `${error.message}; fallback failed: ${fallbackError.message}`;
       throw fallbackError;
     }
   }
 }
 
-async function testProviderModel({ filePath, settings, apiKey, grokApiKey }) {
-  return runProvider(settings.active_provider, { filePath, settings, apiKey, grokApiKey });
+function transcribeAudio(ctx) {
+  return withTranscriptionFallback(ctx, (request) => runProvider(request.settings.active_provider, request));
+}
+
+async function testProviderModel(ctx) {
+  return runProvider(ctx.settings.active_provider, ctx);
 }
 
 module.exports = {
   transcribeAudio,
+  withTranscriptionFallback,
+  transcribeWithDeepSeek,
   transcribeWithOpenAIDiarization,
   testProviderModel,
 };

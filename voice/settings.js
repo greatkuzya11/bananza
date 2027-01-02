@@ -8,6 +8,7 @@ const VOICE_SETTINGS_OPTIONS = {
     { value: 'whisper', label: 'Whisper (local/free)' },
     { value: 'openai', label: 'OpenAI' },
     { value: 'grok', label: 'Grok' },
+    { value: 'deepseek', label: 'DeepSeek ASR' },
   ],
   ui_modes: [
     { value: 'compact', label: 'Компактный' },
@@ -32,6 +33,7 @@ const VOICE_SETTINGS_OPTIONS = {
     grok: [
       { value: 'speech-to-text', label: 'xAI Speech to Text' },
     ],
+    deepseek: [{ value: 'deepseek-asr', label: 'DeepSeek ASR' }],
   },
 };
 
@@ -137,7 +139,7 @@ function normalizeSettings(raw = {}) {
   }
   next.whisper_models_dir = String(next.whisper_models_dir || '').trim();
   next.whisper_language = String(next.whisper_language || DEFAULT_VOICE_SETTINGS.whisper_language).trim() || DEFAULT_VOICE_SETTINGS.whisper_language;
-  if (!['vosk', 'whisper', 'openai', 'grok'].includes(next.active_provider)) {
+  if (!VOICE_SETTINGS_OPTIONS.providers.some(({ value }) => value === next.active_provider)) {
     next.active_provider = DEFAULT_VOICE_SETTINGS.active_provider;
   }
   next.fallback_model = String(next.fallback_model || '').trim();
@@ -315,6 +317,7 @@ function buildDraftSettings(db, incoming, secret) {
 function getProviderModel(settings = {}, provider = settings.active_provider) {
   if (provider === 'openai') return settings.openai_model || DEFAULT_VOICE_SETTINGS.openai_model;
   if (provider === 'grok') return 'speech-to-text';
+  if (provider === 'deepseek') return 'deepseek-asr';
   if (provider === 'whisper') return settings.whisper_model || DEFAULT_VOICE_SETTINGS.whisper_model;
   return settings.vosk_model || DEFAULT_VOICE_SETTINGS.vosk_model;
 }
@@ -331,7 +334,7 @@ function getFallbackSettings(settings) {
     VOICE_SETTINGS_OPTIONS.models[name].some(({ value }) => value === model));
   if (!provider) return null;
   const retry = { ...settings, active_provider: provider, fallback_to_openai: false };
-  if (provider !== 'grok') retry[`${provider}_model`] = model;
+  if (provider !== 'grok' && provider !== 'deepseek') retry[`${provider}_model`] = model;
   // An explicit Vosk path would override the new model name.
   if (provider === 'vosk' && model !== settings.vosk_model) retry.vosk_model_path = '';
   return retry;

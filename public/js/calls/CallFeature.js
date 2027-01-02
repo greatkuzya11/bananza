@@ -885,11 +885,19 @@
                 <option value="vosk:hybrid">Vosk / hybrid</option>
                 <option value="whisper:hybrid">${escapeHtml(t('Whisper / hybrid'))}</option>
                 <option value="grok:hybrid">Grok / hybrid</option>
+                <option value="deepseek:hybrid">${escapeHtml(t('deepseekAsr.label'))} / ${escapeHtml(t('Hybrid mode'))}</option>
+                <option value="deepseek:per_user">${escapeHtml(t('deepseekAsr.label'))} / ${escapeHtml(t('Per-user tracks'))}</option>
+                <option value="deepseek:mixed">${escapeHtml(t('deepseekAsr.label'))} / ${escapeHtml(t('Mixed recording'))}</option>
                 <option value="openai:hybrid">OpenAI / hybrid</option>
                 <option value="openai:openai_diarization">OpenAI diarization</option>
                 <option value="voice:per_user">${escapeHtml(t('Same as voice messages'))} / ${escapeHtml(t('Per-user tracks'))}</option>
                 <option value="voice:mixed">${escapeHtml(t('Same as voice messages'))} / ${escapeHtml(t('Mixed recording'))}</option>
               </select>
+              <div id="callDeepSeekInfo" class="call-admin-hint hidden">
+                ${escapeHtml(t('deepseekAsr.hint'))} ${escapeHtml(t('Timing is approximate'))}.
+                <span id="callDeepSeekKeyState"></span>
+                <button type="button" class="call-admin-btn" id="callDeepSeekSettings">${escapeHtml(t('deepseekAsr.openAiSettings'))}</button>
+              </div>
             </div>
             <div class="field-group">
               <label>${escapeHtml(t('Transcription max chunk, MB'))}</label>
@@ -924,6 +932,10 @@
       document.getElementById('callAdminClose')?.addEventListener('click', () => bridge()?.closeManagedModal?.('callAdminModal'));
       document.getElementById('callSaveBtn')?.addEventListener('click', saveAdminSettings);
       document.getElementById('callTestBtn')?.addEventListener('click', testLiveKit);
+      document.getElementById('callTranscriptionPreset')?.addEventListener('change', syncCallProviderInfo);
+      document.getElementById('callDeepSeekSettings')?.addEventListener('click', () => {
+        document.getElementById('settingsDeepSeekAiPanel')?.click();
+      });
       applyLocalized(modal);
     }
     bridge()?.registerManagedModal?.('callAdminModal');
@@ -2396,7 +2408,7 @@
       };
       document.getElementById('callTranscriptText').textContent = state.transcriptModal.text || t('Transcript is empty');
       syncTranscriptActions();
-      const approximate = runId ? data.run?.timing_approximate : data.ai_notes?.timing_approximate;
+      const approximate = data.run?.timing_approximate ?? data.ai_notes?.timing_approximate;
       transcriptStatus(approximate ? t('Timing is approximate') : '', approximate ? '' : 'success');
     } catch (error) {
       syncTranscriptActions();
@@ -3530,6 +3542,13 @@
     });
   }
 
+  function syncCallProviderInfo() {
+    const preset = document.getElementById('callTranscriptionPreset');
+    const provider = preset.value.split(':')[0];
+    const resolved = provider === 'voice' ? preset.dataset.voiceProvider : provider;
+    document.getElementById('callDeepSeekInfo').classList.toggle('hidden', resolved !== 'deepseek');
+  }
+
   function renderAdminSettings(data = {}) {
     const settings = state.adminSettings || {};
     const livekit = data.livekit_config || {};
@@ -3595,6 +3614,9 @@
       const provider = settings.call_transcription_provider || 'voice';
       const strategy = settings.call_transcription_strategy || 'hybrid';
       preset.value = `${provider}:${strategy}`;
+      preset.dataset.voiceProvider = data.voice_provider || '';
+      document.getElementById('callDeepSeekKeyState').textContent = t(data.has_deepseek_key ? 'deepseekAsr.ready' : 'deepseekAsr.missing');
+      syncCallProviderInfo();
     }
     const maxChunk = document.getElementById('callTranscriptionMaxChunkMb');
     if (maxChunk) maxChunk.value = Number(settings.call_transcription_max_chunk_mb || 24);

@@ -547,7 +547,7 @@
             pushCallMessageMeta(meta, '&#128221;', t('Transcript processing'), 'transcript');
             actions.push(`<button type="button" class="call-message-action" disabled>${esc(t('Transcript processing'))}</button>`);
           } else if (transcriptStatus === 'error') {
-            pushCallMessageMeta(meta, '&#9888;', transcriptRun?.error || t('Transcription error'), 'error');
+            pushCallMessageMeta(meta, '&#9888;', window.BananzaI18n?.text?.(transcriptRun?.error) || transcriptRun?.error || t('Transcription error'), 'error');
             actions.push(`<button type="button" class="call-message-action" data-call-card-transcribe-retry="${Number(call.id || 0)}">${esc(t('Retry'))}</button>`);
           } else {
             actions.push(`<button type="button" class="call-message-action" data-call-card-transcribe="${Number(call.id || 0)}">${esc(t('Transcribe'))}</button>`);
@@ -601,7 +601,7 @@
       };
       const meta = [`${provider} / ${strategy}`];
       if (run.model) meta.push(run.model);
-      if (run.error && status === 'error') meta.push(run.error);
+      if (run.error && status === 'error') meta.push(window.BananzaI18n?.text?.(run.error) || run.error);
       const actions = [];
       if (run.transcript_ready || status === 'completed') {
         actions.push(`<button type="button" class="call-message-action" data-call-transcript-run="${Number(run.id || 0)}">${esc(t('Transcript'))}</button>`);

@@ -233,9 +233,11 @@ test('video note admin settings adds separate admin entry and loads form values'
         },
         options: {
           shapes: [{ value: 'banana-fat', label: 'Banana' }, { value: 'circle', label: 'Circle' }],
-          transcription_modes: [{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }],
-          providers: [{ value: 'voice', label: 'Use voice provider' }, { value: 'openai', label: 'OpenAI' }],
+          transcription_modes: [{ value: 'manual', label: 'Manual' }, { value: 'auto', label: 'Automatic' }, { value: 'off', label: 'Disabled' }],
+          providers: [{ value: 'voice', label: 'Use voice provider' }, { value: 'openai', label: 'OpenAI' }, { value: 'deepseek', label: 'DeepSeek ASR' }],
         },
+        voice_provider: 'deepseek',
+        has_deepseek_key: false,
       };
     },
   });
@@ -255,6 +257,19 @@ test('video note admin settings adds separate admin entry and loads form values'
   assert.equal(dom.window.document.getElementById('videoNoteTranscriptionMode').value, 'auto');
   assert.equal(dom.window.document.getElementById('videoNoteTranscriptionProvider').value, 'openai');
   assert.equal(dom.window.document.getElementById('videoNoteMaxDurationMs').value, '45000');
+  const provider = dom.window.document.getElementById('videoNoteTranscriptionProvider');
+  const info = dom.window.document.getElementById('videoNoteDeepSeekInfo');
+  assert.equal(info.classList.contains('hidden'), true);
+  for (const value of ['voice', 'deepseek']) {
+    provider.value = value;
+    provider.dispatchEvent(new dom.window.Event('change'));
+    assert.equal(info.classList.contains('hidden'), false);
+  }
+  const mode = dom.window.document.getElementById('videoNoteTranscriptionMode');
+  mode.value = 'off';
+  mode.dispatchEvent(new dom.window.Event('change'));
+  assert.equal(provider.disabled, true);
+  assert.equal(info.classList.contains('hidden'), true);
 });
 
 test('video note feature settings reflect public feature flags', () => {

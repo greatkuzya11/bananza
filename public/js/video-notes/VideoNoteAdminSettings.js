@@ -101,6 +101,11 @@
                 <label>${t('Transcription provider')}</label>
                 <select id="videoNoteTranscriptionProvider" class="modal-input"></select>
                 <div class="voice-form-hint">${t('Use voice provider inherits the active voice transcription settings.')}</div>
+                <div id="videoNoteDeepSeekInfo" class="voice-form-hint hidden">
+                  ${escapeHtml(t('deepseekAsr.hint'))}
+                  <span id="videoNoteDeepSeekKeyState"></span>
+                  <button type="button" class="btn-secondary" id="videoNoteDeepSeekSettings">${escapeHtml(t('deepseekAsr.openAiSettings'))}</button>
+                </div>
               </div>
               <div class="field-group">
                 <label>${t('Maximum video note length, ms')}</label>
@@ -128,6 +133,11 @@
     if (!modal || modal.dataset.bound === '1') return;
     modal.dataset.bound = '1';
     document.getElementById('videoNoteAdminClose')?.addEventListener('click', hideVideoNoteAdminModal);
+    document.getElementById('videoNoteTranscriptionMode')?.addEventListener('change', syncProviderInfo);
+    document.getElementById('videoNoteTranscriptionProvider')?.addEventListener('change', syncProviderInfo);
+    document.getElementById('videoNoteDeepSeekSettings')?.addEventListener('click', () => {
+      document.getElementById('settingsDeepSeekAiPanel')?.click();
+    });
     modal.addEventListener('click', (event) => {
       if (event.target === modal) hideVideoNoteAdminModal();
     });
@@ -180,8 +190,7 @@
     setAdminStatus('Loading settings...', 'pending');
     try {
       const data = await getBridge().api('/api/admin/video-note-settings');
-      state.admin.settings = data.settings;
-      state.admin.options = data.options;
+      Object.assign(state.admin, data);
       fillAdminForm();
       setAdminStatus('', '');
     } catch (error) {
@@ -196,9 +205,17 @@
     if (!select) return;
     const normalizedItems = Array.isArray(items) ? items : [];
     select.innerHTML = normalizedItems
-      .map((item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(tx(item.label))}</option>`)
+      .map((item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(item.value === 'deepseek' ? t('deepseekAsr.label') : tx(item.label))}</option>`)
       .join('');
     select.value = selectedValue || (normalizedItems[0] ? normalizedItems[0].value : '');
+  }
+
+  function syncProviderInfo() {
+    const select = document.getElementById('videoNoteTranscriptionProvider');
+    select.disabled = document.getElementById('videoNoteTranscriptionMode').value === 'off';
+    const provider = select.value === 'voice' ? state.admin.voice_provider : select.value;
+    document.getElementById('videoNoteDeepSeekInfo').classList.toggle('hidden', select.disabled || provider !== 'deepseek');
+    document.getElementById('videoNoteDeepSeekKeyState').textContent = t(state.admin.has_deepseek_key ? 'deepseekAsr.ready' : 'deepseekAsr.missing');
   }
 
   function fillAdminForm() {
@@ -209,6 +226,7 @@
     fillSelect('videoNoteDefaultShape', options.shapes, settings.video_note_default_shape_id || 'banana-fat');
     fillSelect('videoNoteTranscriptionMode', options.transcription_modes, settings.video_note_transcription_mode || 'manual');
     fillSelect('videoNoteTranscriptionProvider', options.providers, settings.video_note_transcription_provider || 'voice');
+    syncProviderInfo();
     document.getElementById('videoNoteMaxDurationMs').value = Number(settings.video_note_max_duration_ms || 30000);
   }
 
@@ -228,8 +246,7 @@
       method: 'PUT',
       body: serializeAdminForm(),
     });
-    state.admin.settings = data.settings;
-    state.admin.options = data.options;
+    Object.assign(state.admin, data);
     fillAdminForm();
     window.BananzaVoiceHooks?.handleWSMessage?.({
       type: 'video_note_settings_updated',

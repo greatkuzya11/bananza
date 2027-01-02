@@ -1,11 +1,39 @@
 (function () {
   'use strict';
 
+  // Telegram also sends these safe diagnostics directly from the server.
+  const asrErrors = {
+    missing: ['DeepSeek API key is missing in AI settings.', 'В настройках ИИ нет ключа DeepSeek.'],
+    auth: ['DeepSeek rejected the API key.', 'DeepSeek отклонил ключ API.'],
+    balance: ['Insufficient DeepSeek balance.', 'Недостаточно средств на балансе DeepSeek.'],
+    format: ['DeepSeek ASR cannot read this audio format.', 'DeepSeek ASR не удалось прочитать аудио в этом формате.'],
+    limit: ['DeepSeek ASR audio exceeds 120 seconds or 8 MiB.', 'Аудио для DeepSeek ASR превышает 120 секунд или 8 МиБ.'],
+    busy: ['DeepSeek ASR is busy. Try again later.', 'DeepSeek ASR перегружен. Повторите попытку позже.'],
+    rate: ['DeepSeek ASR request limit reached. Try again later.', 'Достигнут лимит запросов DeepSeek ASR. Повторите попытку позже.'],
+    timeout: ['DeepSeek ASR timed out.', 'Истекло время ожидания DeepSeek ASR.'],
+    upload: ['DeepSeek ASR upload timed out.', 'Истекло время загрузки аудио в DeepSeek ASR.'],
+    silence: ['DeepSeek ASR detected no speech.', 'DeepSeek ASR не обнаружил речь.'],
+    response: ['Invalid response from DeepSeek ASR.', 'Некорректный ответ DeepSeek ASR.'],
+    unavailable: ['DeepSeek ASR is unavailable. Try again later.', 'DeepSeek ASR недоступен. Повторите попытку позже.'],
+    ffmpeg: ['FFmpeg is required to convert this audio for DeepSeek ASR.', 'Для преобразования этого аудио для DeepSeek ASR нужен FFmpeg.'],
+    cancelled: ['DeepSeek ASR transcription cancelled.', 'Расшифровка DeepSeek ASR отменена.'],
+  };
+  if (typeof window === 'undefined' && typeof module !== 'undefined') {
+    module.exports = { asrErrors };
+    return;
+  }
+
   const STORAGE_KEY = 'bananza.uiLanguage';
   const SUPPORTED = new Set(['ru', 'en']);
   const DEFAULT_LANGUAGE = 'ru';
 
   const RU = {
+    'This key is shared by text bots and DeepSeek ASR speech recognition.': 'Этот ключ используется для текстовых ботов и распознавания речи DeepSeek ASR.',
+    'deepseekAsr.label': 'DeepSeek ASR',
+    'deepseekAsr.hint': 'Язык определяется автоматически. До 120 секунд и 8 МиБ на запрос. Длинные записи делятся на части.',
+    'deepseekAsr.ready': 'Общий ключ DeepSeek настроен.',
+    'deepseekAsr.missing': 'Общий ключ DeepSeek не настроен.',
+    'deepseekAsr.openAiSettings': 'Открыть настройки ИИ для DeepSeek',
     "Delete for me": "Удалить у меня",
     "Delete for everyone": "Удалить у всех",
     "Delete this message for everyone?": "Удалить это сообщение у всех?",
@@ -542,6 +570,7 @@
     'Backup database failed integrity check': 'База из бэкапа не прошла integrity check',
     'Backup archive does not include uploads/. An empty uploads folder will be restored.': 'В архиве нет uploads/. Будет восстановлена пустая папка uploads.',
     'Backup archive does not include .secret. Current JWT secret will be kept.': 'В архиве нет .secret. Текущий JWT secret будет сохранен.',
+    'DeepSeek ASR requires the original .secret or a new API key in AI settings.': 'Для DeepSeek ASR нужен исходный файл .secret или новый ключ API в настройках ИИ.',
     'Backup archive does not include .vapid.json. Current push keys will be kept.': 'В архиве нет .vapid.json. Текущие push-ключи будут сохранены.',
     '.env is not included by restore. Keep deployment environment variables separately.': '.env не восстанавливается. Храните переменные окружения деплоя отдельно.',
     'Could not upload backup archive': 'Не удалось загрузить архив бэкапа',
@@ -926,6 +955,8 @@
     'One numeric ID per line. Only private chats are accepted.': 'Один числовой ID на строку. Принимаются только личные чаты.',
     'Maximum file size, MB': 'Максимальный размер файла, МБ',
     'Provider is configured in voice settings': 'Провайдер настроен в разделе голосовых сообщений',
+    'OpenAI fallback requires an API key in voice settings': 'Для резерва OpenAI укажите API-ключ в настройках голосовых сообщений',
+    'Install FFmpeg to convert or split Telegram audio.': 'Установите FFmpeg для преобразования или нарезки аудио из Telegram.',
     'Provider credentials or helper are missing in voice settings': 'В разделе голосовых сообщений не хватает ключа или helper-настроек провайдера',
     'FFmpeg is unavailable. Install project dependencies or set BANANZA_FFMPEG_PATH.': 'FFmpeg недоступен. Установите зависимости проекта или задайте BANANZA_FFMPEG_PATH.',
     'Open voice provider settings': 'Открыть настройки голосового провайдера',
@@ -980,6 +1011,10 @@
     'Whisper Base (multilingual)': 'Whisper Base (мультиязычная)',
     'Whisper Base Q5 (multilingual)': 'Whisper Base Q5 (мультиязычная)',
     'Whisper / hybrid': 'Whisper / hybrid',
+    'Hybrid mode': 'Гибридный режим',
+    'Transcription returned empty text': 'На записи не удалось распознать речь',
+    'FFmpeg is required for large call recordings': 'Для обработки длинных записей звонков нужен FFmpeg',
+    'Could not split call recording': 'Не удалось разделить запись звонка на части',
     'The path must exist on the machine running whisper-server.': 'Путь должен существовать на машине, где запущен whisper-server.',
     'Vosk model': 'Модель Vosk',
     'Vosk model path (optional)': 'Путь к модели Vosk (необязательно)',
@@ -1052,6 +1087,7 @@
     'Transcription provider': 'Провайдер расшифровки',
     'Maximum video note length, ms': 'Максимальная длина видео-заметки, мс',
     'Use voice provider': 'Использовать провайдер голоса',
+    'Video note transcription is disabled by administrator': 'Администратор отключил расшифровку видеокружков',
     'Use voice provider inherits the active voice transcription settings.': 'Использует активные настройки провайдера из голосовых сообщений.',
     'Manual': 'Вручную',
     'Automatic': 'Автоматически',
@@ -1382,7 +1418,7 @@
     'No Grok universal bots yet. Create the first one.': 'Универсальных Grok-ботов пока нет. Создайте первого.',
     'No convert bots yet. Create the first one.': 'Ботов преобразования пока нет. Создайте первого.',
     'Delete OpenAI API key for AI bots?': 'Удалить OpenAI API key для AI-ботов?',
-    'Delete DeepSeek API key for AI bots?': 'Удалить DeepSeek API key для AI-ботов?',
+    'Delete DeepSeek API key for AI bots?': 'Удалить общий ключ DeepSeek для ИИ-ботов и распознавания речи?',
     'Delete Qwen API key for AI bots?': 'Удалить Qwen API key для AI-ботов?',
     'Delete Yandex API key for AI bots?': 'Удалить Yandex API key для AI-ботов?',
     'Delete Grok API key for AI bots?': 'Удалить Grok API key для AI-ботов?',
@@ -2059,9 +2095,16 @@
   "You": "Вы",
   "First to 5": "До 5 голов"
 });
+  for (const [en, ru] of Object.values(asrErrors)) RU[en] = ru;
   const EN = {};
   Object.keys(RU).forEach((key) => { EN[key] = key; });
   Object.assign(EN, {
+    'deepseekAsr.label': 'DeepSeek ASR',
+    'deepseekAsr.hint': 'Language is detected automatically. Up to 120 seconds and 8 MiB per request. Longer recordings are split into parts.',
+    'deepseekAsr.ready': 'The shared DeepSeek key is configured.',
+    'deepseekAsr.missing': 'The shared DeepSeek key is missing.',
+    'deepseekAsr.openAiSettings': 'Open DeepSeek AI settings',
+    'Delete DeepSeek API key for AI bots?': 'Delete the shared DeepSeek key for AI bots and speech recognition?',
     'BananZa Login': 'BananZa - Login',
     'AI-Яндекс': 'Yandex AI',
     '🐓 AI-Яндекс': '🐓 Yandex AI',
@@ -2178,7 +2221,6 @@
     'Боты отвечают только на @mention или reply на сообщение конкретного бота.': 'Bots answer only to @mention or reply to that specific bot.',
     'Embedding model глобальная для долговременной памяти: все боты используют один vector index.': 'The embedding model is global for long-term memory: all bots use one vector index.',
     'Hybrid memory достраивает долговременную память в фоне. Simple context не удаляет уже созданную память.': 'Hybrid memory builds long-term memory in the background. Simple context does not delete existing memory.',
-    'DeepSeek в этой версии работает только как text-only провайдер. OCR, vision, audio/STT и native hybrid memory не включены, потому что в официальном API для них нет подтверждённой документации.': 'In this version DeepSeek works only as a text-only provider. OCR, vision, audio/STT, and native hybrid memory are not enabled because official API documentation does not confirm them.',
     'DeepSeek-боты отвечают только на @mention или reply. Hybrid memory для них недоступен, поэтому здесь всегда используется только simple context.': 'DeepSeek bots answer only to @mention or reply. Hybrid memory is unavailable, so this always uses simple context.',
     'Выбирайте `deepseek-chat` для обычного текстового режима и `deepseek-reasoner` для reasoning-сценариев. Hybrid memory для DeepSeek отключён.': 'Use `deepseek-chat` for regular text mode and `deepseek-reasoner` for reasoning scenarios. Hybrid memory is disabled for DeepSeek.',
     'Идентификатор каталога (Folder ID)': 'Folder ID',
@@ -2998,7 +3040,13 @@
   "lv_avatar": "Аватар",
   "lv_generate": "Создать из описания",
   "lv_overall": "Общее описание агента · до 32 000 символов",
-  "lv_costNote": "Диктовка, генерация, прослушивание и тест расходуют баланс OpenAI.",
+  "lv_costNote": "Диктовку оплачиваете у выбранного провайдера. Генерация, прослушивание, тест и живой разговор со своей расшифровкой остаются в OpenAI.",
+  "lv_dictationProvider": "Распознавание диктовки",
+  "lv_dictationTarget": "Куда вставить текст",
+  "lv_dictationOpenAI": "OpenAI",
+  "lv_dictationOverall": "Общее описание",
+  "lv_dictationInstructions": "Инструкции Responses",
+  "lv_dictationLimit": "Текст не помещается в поле. Сократите описание и повторите диктовку.",
   "lv_dictate": "Надиктовать",
   "lv_stop": "Остановить",
   "lv_helper": "Помощник",
@@ -3048,7 +3096,13 @@
   "lv_avatar": "Avatar",
   "lv_generate": "Start from a prompt",
   "lv_overall": "Overall prompt · up to 32,000 characters",
-  "lv_costNote": "Dictation, prompt generation, preview and testing use your OpenAI balance.",
+  "lv_costNote": "The selected provider bills for dictation. OpenAI still handles and bills for prompt generation, preview, testing, live calls and live transcripts.",
+  "lv_dictationProvider": "Dictation provider",
+  "lv_dictationTarget": "Insert text into",
+  "lv_dictationOpenAI": "OpenAI",
+  "lv_dictationOverall": "Overall prompt",
+  "lv_dictationInstructions": "Responses instructions",
+  "lv_dictationLimit": "The text does not fit. Shorten the prompt and dictate again.",
   "lv_dictate": "Dictate",
   "lv_stop": "Stop",
   "lv_helper": "Assistant",

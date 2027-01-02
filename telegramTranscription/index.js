@@ -6,7 +6,7 @@ const { v4: uuidv4 } = require('uuid');
 
 const { createTelegramClient, TelegramApiError } = require('./client');
 const { extractTelegramAudio, extractTelegramImage, safeAudioExtension, splitUnicodeText } = require('./helpers');
-const { telegramText } = require('./messages');
+const { telegramLanguage, telegramText } = require('./messages');
 const {
   DEFAULT_SETTINGS,
   listBots,
@@ -29,6 +29,8 @@ const {
   getProviderModel,
 } = require('../voice/settings');
 const { transcribeAudio, testProviderModel } = require('../voice/providers');
+const { getDeepSeekKey } = require('../ai/settings');
+const { localizeAsrError } = require('../voice/deepseekAsr');
 const { isFfmpegAvailable } = require('../voice/ffmpeg');
 const { TEST_AUDIO_PATH } = require('../voice');
 
@@ -393,10 +395,20 @@ function createTelegramTranscriptionFeature({
     )) || null;
   }
 
+  function transcriptionKeys() {
+    return {
+      apiKey: getOpenAIKey(db, secret),
+      grokApiKey: getGrokKey(db, secret),
+      getDeepSeekKey: () => getDeepSeekKey(db, secret),
+    };
+  }
+
   function readiness(settings) {
+    const keys = transcriptionKeys();
     return providerReadiness(settings, getVoiceSettings(db), {
-      hasOpenAIKey: Boolean(getOpenAIKey(db, secret)),
-      hasGrokKey: Boolean(getGrokKey(db, secret)),
+      hasOpenAIKey: Boolean(keys.apiKey),
+      hasGrokKey: Boolean(keys.grokApiKey),
+      hasDeepSeekKey: Boolean(keys.getDeepSeekKey()),
       hasFfmpeg: isFfmpegAvailable(),
     });
   }
@@ -405,7 +417,9 @@ function createTelegramTranscriptionFeature({
     if (!settings.transcription_enabled) return;
     const availability = readiness(settings);
     if (!availability[settings.active_provider]) {
-      const error = new Error(`Provider ${settings.active_provider} is not configured in voice settings`);
+      const error = new Error(settings.active_provider === 'deepseek'
+        ? 'DeepSeek API key is missing in AI settings.'
+        : `Provider ${settings.active_provider} is not configured in voice settings`);
       error.status = 400;
       throw error;
     }
@@ -504,11 +518,16 @@ function createTelegramTranscriptionFeature({
   }
 
   function adminPayload() {
+    const providerStatus = readiness(DEFAULT_SETTINGS);
     return {
+      providerReadiness: providerStatus,
       bots: listBots(db).map((bot) => ({
         ...sanitizeBot(bot),
         runtime: serializedState(bot.id),
-        providerReadiness: readiness(bot),
+        providerReadiness: {
+          ...providerStatus,
+          fallback_openai: !bot.fallback_to_openai || providerStatus.openai,
+        },
       })),
       options: VOICE_SETTINGS_OPTIONS,
       contextConvertBots: listContextBots(),
@@ -919,7 +938,12 @@ function createTelegramTranscriptionFeature({
       try {
         await retryTelegram(() => client.editMessageText(job.telegram_chat_id, job.status_message_id, text));
         return Number(job.status_message_id);
-      } catch {}
+      } catch (error) {
+        // A restart may replay an edit that Telegram already applied.
+        if (error instanceof TelegramApiError && error.errorCode === 400 && /message is not modified/i.test(error.message)) {
+          return Number(job.status_message_id);
+        }
+      }
     }
     const sent = await retryTelegram(() => client.sendMessage(job.telegram_chat_id, text, job.telegram_message_id,
       { messageThreadId: job.telegram_message_thread_id || undefined }));
@@ -935,21 +959,23 @@ function createTelegramTranscriptionFeature({
     return messageId;
   }
 
-  async function deliverTranscript(client, job, finalText, contextWarning = false) {
+  async function deliverTranscript(client, job, finalText, profile) {
     const parts = splitUnicodeText(finalText, 4000);
     if (!parts.length) throw new Error('Transcription returned empty text');
-    await updateStatusMessage(client, job, parts[0]);
-    for (let index = 1; index < parts.length; index += 1) {
-      await retryTelegram(() => client.sendMessage(job.telegram_chat_id, parts[index], job.telegram_message_id,
-        { messageThreadId: job.telegram_message_thread_id || undefined }));
-    }
-    if (contextWarning) {
-      await retryTelegram(() => client.sendMessage(
-        job.telegram_chat_id,
-        telegramText(job.language_code, 'contextWarning'),
-        job.telegram_message_id,
-        { messageThreadId: job.telegram_message_thread_id || undefined }
-      ));
+    if (profile.context_warning) parts.push(telegramText(job.language_code, 'contextWarning'));
+    // Keep progress with the persisted job so recovery skips acknowledged Telegram messages.
+    for (let index = positiveInteger(profile.delivered_parts); index < parts.length; index += 1) {
+      if (index === 0) {
+        await updateStatusMessage(client, job, parts[index]);
+      } else {
+        await retryTelegram(() => client.sendMessage(job.telegram_chat_id, parts[index], job.telegram_message_id,
+          { messageThreadId: job.telegram_message_thread_id || undefined }));
+      }
+      if (index + 1 < parts.length) {
+        db.prepare(`UPDATE telegram_transcription_jobs
+          SET profile_json=json_set(profile_json, '$.delivered_parts', ?), updated_at=datetime('now')
+          WHERE id=?`).run(index + 1, job.id);
+      }
     }
     db.prepare(`
       UPDATE telegram_transcription_jobs
@@ -986,14 +1012,16 @@ function createTelegramTranscriptionFeature({
     const client = createClient(token);
     const profile = { ...DEFAULT_SETTINGS, ...JSON.parse(job.profile_json || '{}') };
     const language = job.language_code || '';
-    await updateStatusMessage(client, job, telegramText(language, 'accepted'));
+    if (!job.status_message_id && !profile.delivered_parts) {
+      await updateStatusMessage(client, job, telegramText(language, 'accepted'));
+    }
 
     if (String(job.transcript_text || '').trim()) {
       const transcript = String(job.transcript_text).trim();
       if (shouldGenerateImageFromTranscript(profile)) {
-        handoffTranscriptToImage(job, transcript, job.transcription_provider, job.transcription_model, false, profile);
+        handoffTranscriptToImage(job, transcript, job.transcription_provider, job.transcription_model, profile.context_warning, profile);
       } else {
-        await deliverTranscript(client, job, transcript);
+        await deliverTranscript(client, job, transcript, profile);
       }
       return;
     }
@@ -1020,19 +1048,19 @@ function createTelegramTranscriptionFeature({
       const result = await transcribeAudio({
         filePath,
         settings: providerSettings,
-        apiKey: getOpenAIKey(db, secret),
-        grokApiKey: getGrokKey(db, secret),
+        ...transcriptionKeys(),
       });
       const converted = await applyContextBot(String(result.text || '').trim(), profile);
       const finalText = String(converted.text || '').trim();
       if (!finalText) throw new Error('Transcription returned empty text');
+      profile.context_warning = Boolean(converted.warning);
 
       db.prepare(`
         UPDATE telegram_transcription_jobs
         SET status='delivering', transcript_text=?, transcription_provider=?, transcription_model=?,
-          error=NULL, updated_at=datetime('now')
+          profile_json=json_set(profile_json, '$.context_warning', ?), error=NULL, updated_at=datetime('now')
         WHERE id=?
-      `).run(finalText, result.provider || profile.active_provider, result.model || '', job.id);
+      `).run(finalText, result.provider || profile.active_provider, result.model || '', Number(profile.context_warning), job.id);
 
       if (shouldGenerateImageFromTranscript(profile)) {
         handoffTranscriptToImage(
@@ -1044,7 +1072,7 @@ function createTelegramTranscriptionFeature({
           profile,
         );
       } else {
-        await deliverTranscript(client, job, finalText, converted.warning);
+        await deliverTranscript(client, job, finalText, profile);
       }
     } finally {
       await fs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
@@ -1060,7 +1088,10 @@ function createTelegramTranscriptionFeature({
     `).run(message, job.id);
     try {
       const client = createClient(currentToken(job.telegram_bot_id));
-      await updateStatusMessage(client, job, telegramText(job.language_code, error?.userMessageKey || 'failed'));
+      const reply = error?.name === 'DeepSeekAsrError'
+        ? localizeAsrError(message, telegramLanguage(job.language_code))
+        : telegramText(job.language_code, error?.userMessageKey || 'failed');
+      await updateStatusMessage(client, job, reply);
     } catch {}
     console.warn('[telegram-transcription] job failed:', message);
   }
@@ -1686,15 +1717,15 @@ function createTelegramTranscriptionFeature({
     const current = readBot(db, req.body?.telegram_bot_id) || {};
     const draft = buildDraftBot(current, { ...req.body, transcription_enabled: true }, secret);
     try {
-      validateConfiguration(draft);
+      // The test only runs the selected provider, even before configuring a fallback or context bot.
+      validateConfiguration({ ...draft, fallback_to_openai: false, context_bot_enabled: false });
       if (!fs.existsSync(TEST_AUDIO_PATH)) throw new Error('Model test audio is missing');
       const providerSettings = buildProviderSettings(draft, getVoiceSettings(db));
       const startedAt = Date.now();
       const result = await testProviderModel({
         filePath: TEST_AUDIO_PATH,
         settings: providerSettings,
-        apiKey: getOpenAIKey(db, secret),
-        grokApiKey: getGrokKey(db, secret),
+        ...transcriptionKeys(),
       });
       return res.json({
         ok: true,

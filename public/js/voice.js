@@ -908,6 +908,13 @@
                 </div>
               </div>
 
+              <div id="voiceProviderDeepSeek" class="voice-provider-panel hidden">
+                <strong>${t('deepseekAsr.label')}</strong>
+                <div class="voice-form-hint">${t('deepseekAsr.hint')}</div>
+                <div id="voiceDeepSeekKeyState" class="voice-key-state"></div>
+                <button type="button" id="voiceDeepSeekSettings" class="btn-sm voice-inline-btn">${t('deepseekAsr.openAiSettings')}</button>
+              </div>
+
               <div class="voice-inline-actions voice-admin-actions">
                 <div id="voiceSelectedModelMeta" class="voice-selected-model-meta"></div>
                 <button type="button" id="voiceTestModelBtn" class="btn-sm voice-inline-btn">${t('Test model')}</button>
@@ -959,6 +966,11 @@
 
     document.getElementById('voiceActiveProvider')?.addEventListener('change', syncProviderPanels);
     document.getElementById('voiceFallbackToggle')?.addEventListener('change', syncProviderPanels);
+    document.getElementById('voiceFallbackModel')?.addEventListener('change', syncProviderPanels);
+    document.getElementById('voiceDeepSeekSettings')?.addEventListener('click', () => {
+      hideVoiceAdminModal({ immediate: true });
+      document.getElementById('settingsDeepSeekAiPanel')?.click();
+    });
     document.getElementById('voiceVoskModel')?.addEventListener('change', syncProviderPanels);
     document.getElementById('voiceWhisperModel')?.addEventListener('change', syncProviderPanels);
     document.getElementById('voiceOpenAIModel')?.addEventListener('change', syncProviderPanels);
@@ -1000,6 +1012,7 @@
     } catch {}
     syncSendButtonState();
     refreshVisibleVoiceRows();
+    window.BananzaVideoNoteHooks?.refreshRows?.();
   }
 
   function syncSendButtonState() {
@@ -1291,6 +1304,7 @@
     document.getElementById('voiceEnabledToggle').checked = Boolean(settings.voice_notes_enabled);
     document.getElementById('voiceAutoTranscribeToggle').checked = Boolean(settings.auto_transcribe_on_send);
     document.getElementById('voiceFallbackToggle').checked = Boolean(settings.fallback_to_openai);
+    document.getElementById('voiceFallbackModel').value = '';
     document.getElementById('voiceContextBotToggle').checked = Boolean(settings.context_bot_enabled);
     fillVoiceContextBotSelect(settings.context_bot_id);
     fillSelect('voiceNoteUiMode', options.ui_modes || [
@@ -1345,7 +1359,7 @@
     const options = state.admin.options;
     const choices = (options?.providers || []).flatMap(({ value, label }) =>
       (options.models?.[value] || []).filter((model) => model.value !== selectedModel)
-        .map((model) => ({ value: model.value, label: `${tx(label)} — ${tx(model.label)}` })));
+        .map((model) => ({ value: model.value, label: label === model.label ? tx(label) : `${tx(label)} — ${tx(model.label)}` })));
     const alternative = options?.models?.[provider]?.find((model) => model.value !== selectedModel);
     const selected = choices.some((item) => item.value === preferred)
       ? preferred : alternative?.value || openai;
@@ -1358,24 +1372,23 @@
     const providerHint = document.getElementById('voiceProviderHint');
     const selectedMeta = document.getElementById('voiceSelectedModelMeta');
     const testBtn = document.getElementById('voiceTestModelBtn');
-    const selectedModel = provider === 'openai'
-      ? (document.getElementById('voiceOpenAIModel')?.value || t('not selected'))
-      : provider === 'grok'
-        ? (document.getElementById('voiceGrokModel')?.value || 'speech-to-text')
-        : provider === 'whisper'
-          ? (document.getElementById('voiceWhisperModel')?.value || t('not selected'))
-          : (document.getElementById('voiceVoskModel')?.value || t('not selected'));
-    const providerLabel = provider === 'openai'
-      ? 'OpenAI'
-      : (provider === 'grok' ? 'Grok' : (provider === 'whisper' ? 'Whisper' : 'Vosk'));
+    const labels = { openai: 'OpenAI', grok: 'Grok', whisper: 'Whisper', vosk: 'Vosk', deepseek: 'DeepSeek' };
+    const providerLabel = labels[provider];
+    const selectedModel = provider === 'deepseek' ? 'deepseek-asr'
+      : document.getElementById(`voice${providerLabel}Model`)?.value || t('not selected');
 
     syncFallbackModel(provider, selectedModel);
+    const fallback = document.getElementById('voiceFallbackModel');
+    const usesDeepSeek = provider === 'deepseek' || (!fallback.disabled && fallback.value === 'deepseek-asr');
+    document.getElementById('voiceProviderDeepSeek').classList.toggle('hidden', !usesDeepSeek);
+    document.getElementById('voiceDeepSeekKeyState').textContent =
+      t(state.admin.settings?.has_deepseek_key ? 'deepseekAsr.ready' : 'deepseekAsr.missing');
     document.getElementById('voiceProviderVosk')?.classList.toggle('hidden', provider !== 'vosk');
     document.getElementById('voiceProviderWhisper')?.classList.toggle('hidden', provider !== 'whisper');
     document.getElementById('voiceProviderOpenAI')?.classList.toggle('hidden', provider !== 'openai');
     document.getElementById('voiceProviderGrok')?.classList.toggle('hidden', provider !== 'grok');
     if (providerHint) {
-      providerHint.textContent = provider === 'openai'
+      providerHint.textContent = provider === 'deepseek' ? t('deepseekAsr.label') : provider === 'openai'
         ? t('Choose an OpenAI model below. A saved API key is required for testing.')
         : provider === 'grok'
           ? t('Choose a Grok STT profile below. A saved Grok API key is required for testing.')
@@ -1488,8 +1501,8 @@
         body: serializeAdminForm(),
       });
       state.admin.settings = data.settings || state.admin.settings;
-      fillAdminForm();
-      renderLastTest(data.result);
+      syncProviderPanels();
+      renderLastTest({ ...data.result, error: data.error });
       setAdminStatus(
         data.ok === false ? (data.error || 'Model test failed') : 'Model test passed',
         data.ok === false ? 'error' : 'success'
@@ -1525,7 +1538,7 @@
     const testedAt = result.testedAt ? new Date(result.testedAt).toLocaleString() : '—';
     const bodyText = result.status === 'success'
       ? escapeHtml(result.text || '—')
-      : escapeHtml(result.error || t('Error'));
+      : escapeHtml(tx(result.error || t('Error')));
     el.className = `voice-last-test ${result.status === 'success' ? 'success' : 'error'}`;
     el.innerHTML = `
       <div class="voice-last-test-title">${t('Last model test')}</div>
@@ -1563,6 +1576,7 @@
       };
       state.featuresLoaded = true;
       syncSendButtonState();
+      window.BananzaVideoNoteHooks?.refreshRows?.();
       return;
     }
 
@@ -1776,7 +1790,7 @@
       panel.innerHTML = `
         <div class="voice-transcription-block error">
           <div class="voice-transcription-label">${t('Transcription error')}</div>
-          <div class="voice-transcription-text">${escapeHtml(message.transcription_error || t('Could not get text'))}</div>
+          <div class="voice-transcription-text">${escapeHtml(tx(message.transcription_error || t('Could not get text')))}</div>
           <button type="button" class="voice-transcribe-btn retry">${t('Retry')}</button>
         </div>
       `;
@@ -1803,7 +1817,7 @@
     if (status === 'error') {
       panel.innerHTML = `
         <div class="voice-transcription-inline error">
-          <span class="voice-transcription-inline-text">${escapeHtml(message.transcription_error || t('Transcription error'))}</span>
+          <span class="voice-transcription-inline-text">${escapeHtml(tx(message.transcription_error || t('Transcription error')))}</span>
           <button type="button" class="voice-transcribe-btn compact retry">${t('Retry')}</button>
         </div>
       `;

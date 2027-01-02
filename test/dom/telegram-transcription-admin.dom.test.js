@@ -46,12 +46,13 @@ function payload(bots = [bot(1)], selectedBotId = null) {
     bots,
     selected_bot_id: selectedBotId,
     options: {
-      providers: ['vosk', 'whisper', 'openai', 'grok'].map((value) => ({ value, label: value })),
+      providers: ['vosk', 'whisper', 'openai', 'grok', 'deepseek'].map((value) => ({ value, label: value })),
       models: {
         vosk: [{ value: 'vosk-model-small-ru-0.22', label: 'Vosk small' }],
         whisper: [{ value: 'ggml-tiny.bin', label: 'Whisper tiny' }],
         openai: [{ value: 'gpt-4o-mini-transcribe', label: 'OpenAI mini' }],
         grok: [{ value: 'speech-to-text', label: 'Grok STT' }],
+        deepseek: [{ value: 'deepseek-asr', label: 'DeepSeek ASR' }],
       },
     },
     contextConvertBots: [{ id: 42, name: 'Cleanup', provider: 'openai', enabled: true, provider_enabled: true }],
@@ -62,6 +63,60 @@ function payload(bots = [bot(1)], selectedBotId = null) {
     }],
   };
 }
+
+test('Telegram tests DeepSeek before saving the first bot and leaves language and fallback settings independent', async (t) => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const draft = { ...payload([]), providerReadiness: { deepseek: true, openai: false, grok: true } };
+  const tests = [];
+  installAppBridge(dom, {
+    t: (key, params = {}) => key.replace(/\{(\w+)\}/g, (_, name) => params[name]),
+    async api(url, options = {}) {
+      if (url === '/api/admin/telegram-bots') return draft;
+      assert.equal(url, '/api/admin/telegram-bots/test-transcription');
+      tests.push(options.body);
+      return { provider: 'deepseek', model: 'deepseek-asr', latency_ms: 42 };
+    },
+  });
+  loadBrowserScript(dom, 'public/js/telegram-transcription.js');
+  const { document, Event } = dom.window;
+  document.dispatchEvent(new Event('DOMContentLoaded'));
+  await tick();
+  const byId = (id) => document.getElementById(id);
+  byId('settingsTelegramBots').click();
+  await tick();
+  byId('telegramBotTranscriptionEnabled').click();
+  const provider = byId('telegramBotProvider');
+  provider.value = 'deepseek';
+  provider.dispatchEvent(new Event('change'));
+  assert.equal(byId('telegramBotModel').value, 'deepseek-asr');
+  assert.equal(byId('telegramBotModel').disabled, true);
+  assert.equal(byId('telegramBotLanguage').value, 'Automatic');
+  assert.equal(byId('telegramBotLanguage').disabled, true);
+  assert.equal(byId('telegramBotDeepSeekHint').classList.contains('hidden'), false);
+  assert.equal(byId('telegramBotProviderReadiness').textContent, 'deepseekAsr.ready');
+  byId('telegramBotFallback').click();
+  assert.match(byId('telegramBotProviderReadiness').textContent, /OpenAI fallback/);
+  byId('telegramBotTestTranscription').click();
+  await tick();
+  assert.equal(tests.length, 1);
+  assert.equal(tests[0].active_provider, 'deepseek');
+  assert.equal(tests[0].fallback_to_openai, true);
+  assert.ok(!Object.keys(tests[0]).some(key => /_language$|_model$|deepseek|api_key/.test(key)));
+  assert.match(byId('telegramBotsStatus').textContent, /deepseek-asr, 42 ms/);
+  assert.equal(byId('telegramBotTestTranscription').disabled, false);
+  provider.value = 'grok';
+  provider.dispatchEvent(new Event('change'));
+  assert.equal(byId('telegramBotModel').value, 'speech-to-text');
+  assert.equal(byId('telegramBotLanguage').disabled, false);
+  assert.equal(byId('telegramBotOpenDeepSeek').classList.contains('hidden'), true);
+  provider.value = 'deepseek';
+  provider.dispatchEvent(new Event('change'));
+  let opened = false;
+  byId('settingsDeepSeekAiPanel').addEventListener('click', () => { opened = true; });
+  byId('telegramBotOpenDeepSeek').click();
+  assert.equal(opened, true);
+});
 
 test('Telegram bots admin edits capabilities and creates a second independent bot', async (t) => {
   const dom = createAppDom();

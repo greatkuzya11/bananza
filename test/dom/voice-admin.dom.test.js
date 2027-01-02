@@ -115,3 +115,46 @@ test('voice admin switches to Whisper and saves its selected model', async () =>
   assert.equal(savedBody.whisper_model, 'ggml-tiny-q5_1.bin');
   assert.equal(savedBody.whisper_models_dir, '/opt/bananza/voice/models');
 });
+
+test('DeepSeek voice draft keeps the fixed model separate from Grok, including fallback and key state', async t => {
+  const dom = createAppDom();
+  t.after(() => dom.window.close());
+  const settings = { ...DEFAULT_VOICE_SETTINGS, active_provider: 'grok', fallback_to_openai: true,
+    fallback_model: 'deepseek-asr', has_deepseek_key: false };
+  let tested;
+  loadBrowserScript(dom, 'public/js/i18n.js');
+  installAppBridge(dom, {
+    t: dom.window.BananzaI18n.t, tx: dom.window.BananzaI18n.text,
+    async api(url, options) {
+      if (url === '/api/admin/voice-settings/test-model') {
+        tested = options.body;
+        return { ok: false, settings, result: { status: 'error' }, error: 'DeepSeek API key is missing in AI settings.' };
+      }
+      return { options: VOICE_SETTINGS_OPTIONS, settings };
+    },
+  });
+  loadBrowserScript(dom, 'public/js/voice.js');
+  dom.window.document.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
+  const get = id => dom.window.document.getElementById(id);
+  get('settingsVoicePanel').click();
+  await waitTick();
+  const fallback = get('voiceFallbackModel');
+  assert.equal(fallback.value, 'deepseek-asr');
+  assert.match(get('voiceDeepSeekKeyState').textContent, /не настроен/);
+  const select = get('voiceActiveProvider');
+  select.value = 'deepseek';
+  select.dispatchEvent(new dom.window.Event('change'));
+  assert.ok(![...fallback.options].some(o => o.value === 'deepseek-asr'));
+  assert.ok([...fallback.options].some(o => o.value === 'speech-to-text'));
+  assert.ok(get('voiceProviderGrok').classList.contains('hidden'));
+  assert.equal(get('voiceProviderDeepSeek').querySelector('input,select'), null);
+  get('voiceTestModelBtn').click();
+  await waitTick();
+  assert.equal(tested.active_provider, 'deepseek');
+  assert.equal(select.value, 'deepseek');
+  assert.equal(tested.deepseek_api_key, undefined);
+  assert.match(get('voiceLastTest').textContent, /нет ключа DeepSeek/);
+  dom.window.BananzaI18n.setLanguage('en');
+  assert.equal(dom.window.BananzaI18n.t('deepseekAsr.label'), 'DeepSeek ASR');
+  assert.match(dom.window.BananzaI18n.t('deepseekAsr.hint'), /120 seconds and 8 MiB/);
+});

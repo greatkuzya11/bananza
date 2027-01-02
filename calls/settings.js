@@ -1,7 +1,9 @@
 const { encryptText, decryptText, maskSecret } = require('../voice/crypto');
+const { VOICE_SETTINGS_OPTIONS } = require('../voice/settings');
 
 const CALL_SETTINGS_KEY = 'call_settings';
 const CALL_LIVEKIT_CONFIG_KEY = 'call_livekit_config';
+const CALL_TRANSCRIPTION_PROVIDERS = ['voice', ...VOICE_SETTINGS_OPTIONS.providers.map(({ value }) => value)];
 
 const DEFAULT_CALL_SETTINGS = {
   calls_enabled: false,
@@ -74,7 +76,7 @@ function normalizeCallSettings(raw = {}) {
     next.call_transcription_mode = DEFAULT_CALL_SETTINGS.call_transcription_mode;
   }
   next.call_transcription_provider = String(next.call_transcription_provider || DEFAULT_CALL_SETTINGS.call_transcription_provider).trim();
-  if (!['voice', 'vosk', 'whisper', 'openai', 'grok'].includes(next.call_transcription_provider)) {
+  if (!CALL_TRANSCRIPTION_PROVIDERS.includes(next.call_transcription_provider)) {
     next.call_transcription_provider = DEFAULT_CALL_SETTINGS.call_transcription_provider;
   }
   next.call_transcription_strategy = String(next.call_transcription_strategy || DEFAULT_CALL_SETTINGS.call_transcription_strategy).trim();
@@ -328,6 +330,7 @@ function getPublicCallSettings(db, secretOrEnv = '', env = process.env) {
 }
 
 module.exports = {
+  CALL_TRANSCRIPTION_PROVIDERS,
   CALL_SETTINGS_KEY,
   CALL_LIVEKIT_CONFIG_KEY,
   DEFAULT_CALL_SETTINGS,

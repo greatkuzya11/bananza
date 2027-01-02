@@ -133,6 +133,12 @@ test('buildBackupManifest records included and excluded backup parts', () => {
   assert.equal(manifest.included.manifest, 'backup-manifest.json');
   assert.deepEqual(manifest.uploads, { files: 3, bytes: 42 });
   assert.ok(manifest.notes.some(note=>note.includes('GPT-Live') && note.includes('.secret')));
+  const asr = manifest.external_dependencies.deepseek_asr;
+  assert.equal(asr.manual, true);
+  assert.equal(asr.included, false);
+  assert.equal(asr.temporary_audio_included, false);
+  assert.match(asr.runtime, /FFmpeg/);
+  assert.match(asr.key, /\.secret/);
   assert.ok(manifest.notes.some(note=>note.includes('cached summaries') && note.includes('Pending jobs resume')));
   assert.ok(manifest.excluded.includes('.env'));
   assert.ok(manifest.excluded.includes('node_modules/'));
@@ -350,6 +356,7 @@ test('selected optional env restore replaces only the explicitly selected file',
     fs.writeFileSync(path.join(tempDir, '.env'), 'CURRENT=1');
     session = await createRestorePreview({ archivePath: backup.archivePath, tempDir, rootDir: tempDir });
     assert.ok(session.preview.manifest.excluded.includes('logs/'));
+    assert.ok(session.preview.warnings.some((warning) => warning.includes('DeepSeek ASR') && warning.includes('.secret')));
     const result = await applyRestoreSession({
       db,
       session,
@@ -563,6 +570,69 @@ test('backup restores local image settings and generated uploads while declaring
     if (session) fs.rmSync(session.sessionRoot, { recursive: true, force: true });
     if (backup) await backup.cleanup().catch(() => {});
     fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('DeepSeek ASR shares the encrypted AI key across staged restore and retains the current key in rollback', async () => {
+  const { randomUUID } = require('node:crypto');
+  const { getDeepSeekKey, saveAiSettings } = require('../../ai/settings');
+  const { getVoiceSettings, setVoiceSettings } = require('../../voice/settings');
+  const migrate = (db) => {
+    require('../../ai/schema').initAiSchema(db);
+    require('../../voice/schema').initVoiceSchema(db);
+  };
+  const rootDir = makeTempDir();
+  const uploadsDir = path.join(rootDir, 'uploads');
+  const location = { rootDir, uploadsDir, tempDir: rootDir };
+  const dbPath = path.join(rootDir, 'bananza.db');
+  const secretPath = path.join(rootDir, '.secret');
+  const savedKey = randomUUID();
+  const currentKey = randomUUID();
+  let db, backup, session;
+  function writeSettings(key, provider) {
+    const secret = randomUUID();
+    fs.writeFileSync(secretPath, secret);
+    saveAiSettings(db, { deepseek_api_key: key }, secret);
+    setVoiceSettings(db, { active_provider: provider }, secret);
+  }
+  try {
+    createRestoreDatabase(dbPath);
+    fs.mkdirSync(uploadsDir);
+    db = new Database(dbPath);
+    migrate(db);
+    writeSettings(savedKey, 'deepseek');
+    backup = await createBackupArchive({ db, ...location });
+    writeSettings(currentKey, 'vosk');
+    session = await createRestorePreview({ archivePath: backup.archivePath, ...location });
+    assert.ok(session.preview.includes.secret);
+    assert.ok(!JSON.stringify(session.preview).includes(savedKey));
+    const snapshot = path.join(session.extractDir, 'bananza.db');
+    assert.ok(!fs.readFileSync(snapshot).includes(Buffer.from(savedKey)));
+    assert.equal(session.preview.uploads.files, 0);
+    const result = await applyRestoreSession({
+      db, session, rootDir, uploadsDir, deferRuntimeReplace: true,
+      recoveryAdmin: { username: 'restore_admin', password: 'restore-password' },
+    });
+    assert.ok(result.pending_restart);
+    assert.equal(getVoiceSettings(db).active_provider, 'vosk');
+    const rollback = new Database(path.join(result.rollback_dir, 'bananza.db'), { readonly: true });
+    try {
+      const previousSecret = fs.readFileSync(path.join(result.rollback_dir, '.secret'), 'utf8');
+      assert.ok(getDeepSeekKey(rollback, previousSecret) === currentKey);
+      assert.equal(rollback.pragma('integrity_check', { simple: true }), 'ok');
+    } finally { rollback.close(); }
+    db.close();
+    applyPendingRestoreOnStartup({ rootDir, uploadsDir });
+    db = new Database(dbPath);
+    migrate(db);
+    assert.ok(getDeepSeekKey(db, fs.readFileSync(secretPath, 'utf8')) === savedKey);
+    assert.equal(getVoiceSettings(db).active_provider, 'deepseek');
+    assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
+  } finally {
+    if (db?.open) db.close();
+    if (session) fs.rmSync(session.sessionRoot, { recursive: true, force: true });
+    if (backup) await backup.cleanup();
+    fs.rmSync(rootDir, { recursive: true, force: true });
   }
 });
 

@@ -6,6 +6,67 @@ const { createBasicChatScenario, waitFor } = require('../support/scenario');
 const { validate, buildSession } = require('../../ai/live/config');
 const base = '/api/admin/openai-voice-bots';
 
+test('editor dictation defaults to OpenAI and sends WebM and MP4 to DeepSeek in memory using the current shared key', async (t) => {
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const os = require('node:os');
+  const ffmpeg = require('../../voice/ffmpeg').checkFfmpeg();
+  if (!ffmpeg.available) return t.skip('Requires FFmpeg for the WebM and MP4 fixtures');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bananza-dictation-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const sandbox = await createSandbox({ name: 'live-dictation', env: { TMPDIR: tempDir, TEMP: tempDir, TMP: tempDir } });
+  t.after(() => sandbox.stop());
+  const admin = createSession(sandbox.baseUrl);
+  const user = createSession(sandbox.baseUrl);
+  await admin.register();
+  await user.register();
+  const uploads = path.join(sandbox.appDir, 'uploads');
+  const initialUploads = fs.readdirSync(uploads, { recursive: true });
+  const initialTemp = fs.readdirSync(tempDir, { recursive: true });
+  const fixtures = {};
+  for (const format of ['webm', 'mp4']) {
+    const encoding = format === 'webm' ? ['-c:a', 'libopus'] : ['-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov'];
+    const audio = spawnSync(ffmpeg.command, [
+      '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=600:duration=1', ...encoding, '-f', format, 'pipe:1',
+    ], { windowsHide: true });
+    assert.equal(audio.status, 0, audio.stderr.toString());
+    fixtures[format] = audio.stdout;
+  }
+  const dictate = async (client, provider, format, expectedStatus = 200) => {
+    const formData = new FormData();
+    formData.set('audio', new Blob([fixtures[format]], { type: 'audio/' + format }), 'dictation.' + format);
+    if (provider) formData.set('provider', provider);
+    return (await client.request(base + '/dictate', { method: 'POST', formData, expectedStatus })).data;
+  };
+  await dictate(user, 'deepseek', 'webm', 403);
+  assert.equal((await dictate(admin, 'unknown', 'webm', 400)).code, 'invalid');
+  assert.equal((await admin.request(base)).data.has_deepseek_key, false);
+  await admin.request('/api/admin/deepseek-ai-bots/settings', {
+    method: 'PUT', json: { deepseek_api_key: 'dictation-test-key' },
+  });
+  const metadata = (await admin.request(base)).data;
+  assert.equal(metadata.has_deepseek_key, true);
+  assert.ok(!JSON.stringify(metadata).includes('dictation-test-key'));
+  for (const format of ['webm', 'mp4']) {
+    assert.deepEqual(await dictate(admin, 'deepseek', format), { text: 'DeepSeek test transcript' });
+  }
+  fixtures.wav = Buffer.alloc(0);
+  assert.match((await dictate(admin, 'deepseek', 'wav', 400)).error, /no speech/);
+  await admin.request('/api/admin/ai-bots/settings', {
+    method: 'PUT', json: { enabled: true, openai_api_key: 'live-openai-fixture' },
+  });
+  assert.equal((await dictate(admin, undefined, 'webm')).text, 'Mock OpenAI transcript');
+  assert.equal((await dictate(admin, 'openai', 'mp4')).text, 'Mock OpenAI transcript');
+  await admin.request('/api/admin/deepseek-ai-bots/key', { method: 'DELETE' });
+  assert.equal((await admin.request(base)).data.has_deepseek_key, false);
+  const failure = await dictate(admin, 'deepseek', 'webm', 400);
+  assert.equal(failure.code, 'deepseek_asr');
+  assert.match(failure.error, /DeepSeek API key/);
+  assert.deepEqual(fs.readdirSync(uploads, { recursive: true }), initialUploads);
+  assert.deepEqual(fs.readdirSync(tempDir, { recursive: true }), initialTemp);
+});
+
 test('live configuration only permits safe WebRTC and Responses settings', () => {
   const config = validate({
     standby: true,

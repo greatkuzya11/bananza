@@ -9,6 +9,9 @@ const { initCallSchema } = require('../../calls/schema');
 const { createCallFeature } = require('../../calls');
 const { setCallSettings } = require('../../calls/settings');
 const { setVoiceSettings } = require('../../voice/settings');
+const { saveAiSettings, deleteDeepSeekKey } = require('../../ai/settings');
+const { checkFfmpeg } = require('../../voice/ffmpeg');
+const { wav } = require('../support/pcmWav');
 
 function createDb() {
   const db = new Database(':memory:');
@@ -336,6 +339,163 @@ test('call transcript run accepts Whisper as an explicit video-call provider', (
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+function setupDeepSeekCall(t, overrides = {}) {
+  const db = createDb();
+  const app = createRoutingAppStub();
+  const secret = 'call-asr-test';
+  const feature = createFeature(db, { app, secret, ...overrides });
+  const originalFetch = global.fetch;
+  t.after(() => {
+    global.fetch = originalFetch;
+    feature.stopWorkers();
+    db.close();
+  });
+  db.exec('CREATE TABLE ai_bot_settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)');
+  seedUsersAndChat(db);
+  saveAiSettings(db, { deepseek_api_key: 'test-call-key' }, secret);
+  setVoiceSettings(db, { active_provider: 'deepseek', fallback_to_openai: false }, secret);
+  setCallSettings(db, { call_transcription_provider: 'deepseek' });
+  const { callId } = seedCall(db);
+  db.prepare("UPDATE call_sessions SET started_at='2026-01-01T10:00:00.000Z' WHERE id=?").run(callId);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bananza-transcript-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  function record(scope, duration_ms = 1000) {
+    const file = path.join(root, scope + '.wav');
+    fs.writeFileSync(file, wav(duration_ms * 16));
+    const id = seedCompletedMixedRecording(db, callId, file, { scope, track_id: scope, duration_ms });
+    db.prepare("UPDATE call_recordings SET started_at='2026-01-01T10:00:04.500Z' WHERE id=?").run(id);
+    return id;
+  }
+  async function run(retry = false) {
+    const { rawRun } = feature._private.createOrReusePrimaryTranscriptRun(callId, 1, { enqueue: false, retry });
+    await feature._private.processTranscriptRun({ runId: rawRun.id });
+    return {
+      ...db.prepare('SELECT * FROM call_transcript_runs WHERE id=?').get(rawRun.id),
+      segments: db.prepare('SELECT * FROM call_transcript_run_segments WHERE run_id=? ORDER BY start_ms').all(rawRun.id),
+    };
+  }
+  return { db, secret, run, record, app, callId, root };
+}
+
+function deepSeekResponse(text) {
+  return Response.json({ text, duration_ms: 1000, request_id: 'mock-call' });
+}
+
+test('DeepSeek call tracks retain participant identity, estimated offsets and the actual profile on retry', async (t) => {
+  const { db, secret, run, record, app, callId } = setupDeepSeekCall(t);
+  const participant = record('participant');
+  record('mixed');
+  let requests = 0;
+  global.fetch = async (input, init) => {
+    assert.equal(input, 'https://api.deepseek.com/v1/tools/asr');
+    assert.equal(init.headers.Authorization, 'Bearer test-call-key');
+    return deepSeekResponse(`Track ${++requests}`);
+  };
+  for (const [provider, strategy] of [['deepseek', 'per_user'], ['voice', 'mixed'], ['deepseek', 'hybrid']]) {
+    setCallSettings(db, { call_transcription_provider: provider, call_transcription_strategy: strategy });
+    const result = await run();
+    assert.equal(result.status, 'completed', result.error);
+    assert.equal(result.provider, provider);
+    assert.equal(result.resolved_provider, 'deepseek');
+    assert.equal(result.model, 'deepseek-asr');
+    assert.equal(result.timing_approximate, 1);
+    assert.equal(result.segments.length, 1);
+    const [segment] = result.segments;
+    assert.equal(segment.speaker_name, strategy === 'mixed' ? 'Разговор' : 'Alice');
+    assert.equal(segment.start_ms, 4500);
+    assert.equal(segment.timing_approximate, 1);
+    assert.equal((await run()).id, result.id);
+  }
+  assert.equal(requests, 4);
+  deleteDeepSeekKey(db);
+  const failed = await run(true);
+  assert.equal(failed.status, 'error');
+  assert.match(failed.error, /DeepSeek/);
+  assert.equal(requests, 4);
+  saveAiSettings(db, { deepseek_api_key: 'test-call-key' }, secret);
+  const retried = await run(true);
+  assert.equal(retried.id, failed.id);
+  assert.equal(retried.status, 'completed');
+  const forced = setCallSettings(db, { call_transcription_provider: 'deepseek', call_transcription_strategy: 'openai_diarization' });
+  assert.equal(forced.call_transcription_provider, 'openai');
+
+  setCallSettings(db, { call_transcription_provider: 'deepseek', call_transcription_strategy: 'per_user' });
+  db.prepare("UPDATE call_recordings SET status='error' WHERE id=?").run(participant);
+  const retryNotes = app.routes.find(({ pathname }) => pathname === '/api/calls/:callId/ai-notes/retry').handlers.at(-1);
+  retryNotes({ params: { callId }, user: { id: 1 } }, { json() {} });
+  const read = db.prepare('SELECT * FROM call_recordings WHERE id=?');
+  for (let n = 0; n < 100 && read.get(participant).status === 'processing'; n++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const retriedTrack = read.get(participant);
+  assert.equal(retriedTrack.status, 'completed', retriedTrack.transcription_error);
+  assert.equal(retriedTrack.transcription_model, 'deepseek-asr');
+  const segment = db.prepare('SELECT * FROM call_transcript_segments WHERE recording_id=?').get(participant);
+  assert.equal(segment.start_ms, 4500);
+  assert.equal(segment.timing_approximate, 1);
+  assert.equal(segment.speaker_name, 'Alice');
+});
+
+test('a late DeepSeek call failure discards all tracks before fallback or context processing', async (t) => {
+  const transformed = [];
+  const { db, secret, run, record } = setupDeepSeekCall(t, {
+    getAiBotFeature: () => ({ transformTextWithContextBot({ text }) { transformed.push(text); return { text }; } }),
+  });
+  record('mixed');
+  record('participant');
+  setCallSettings(db, { call_transcription_provider: 'voice', call_transcription_strategy: 'hybrid' });
+  setVoiceSettings(db, { context_bot_enabled: true, context_bot_id: 42, grok_api_key: 'test-fallback' }, secret);
+  let attempts = 0;
+  let fallbackRequests = 0;
+  global.fetch = async (input) => {
+    if (new URL(input).hostname === 'api.x.ai') return Response.json({ text: `Fallback ${++fallbackRequests}` });
+    return ++attempts % 2 ? deepSeekResponse('partial') : new Response('private response', { status: 503 });
+  };
+  const failed = await run();
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.segments.length, 0);
+  assert.doesNotMatch(failed.error, /private response/);
+  assert.deepEqual(transformed, []);
+  setVoiceSettings(db, { fallback_to_openai: true, fallback_model: 'speech-to-text' }, secret);
+  const result = await run(true);
+  assert.equal(result.status, 'completed', result.error);
+  assert.equal(result.resolved_provider, 'grok');
+  assert.equal(result.model, 'speech-to-text');
+  assert.equal(fallbackRequests, 2);
+  assert.deepEqual(transformed, ['Fallback 1', 'Fallback 2']);
+  assert.doesNotMatch(result.transcript_text, /partial/);
+});
+
+test('DeepSeek nested parts preserve call, FFmpeg and ASR offsets and clean up after success and failure', async (t) => {
+  const ffmpeg = checkFfmpeg();
+  if (!ffmpeg.available) return t.skip('FFmpeg unavailable');
+  const { db, run, record, root } = setupDeepSeekCall(t);
+  record('mixed', 185000);
+  setCallSettings(db, { call_transcription_strategy: 'mixed', call_transcription_max_chunk_mb: 1, call_transcription_chunk_minutes: 3 });
+  let n = 0;
+  const dirs = [];
+  const mkdtemp = fs.mkdtempSync;
+  t.mock.method(fs, 'mkdtempSync', (prefix, ...args) => {
+    const dir = mkdtemp(prefix, ...args);
+    if (prefix.endsWith('bananza-call-asr-')) dirs.push(dir);
+    return dir;
+  });
+  global.fetch = async () => ++n === 5 ? new Response('', { status: 401 }) : deepSeekResponse(`Part ${n}`);
+  const result = await run();
+  assert.equal(result.status, 'completed', result.error);
+  assert.deepEqual(result.segments.map((row) => row.text), ['Part 1', 'Part 2', 'Part 3']);
+  assert.equal(result.segments[0].start_ms, 4500);
+  assert.equal(result.segments[1].start_ms, result.segments[0].end_ms);
+  assert.equal(result.segments[2].start_ms, result.segments[1].end_ms);
+  assert.equal(result.segments[2].end_ms, 189500);
+  const failed = await run(true);
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.segments.length, 0);
+  assert.equal(dirs.length, 2);
+  assert.ok(dirs.every((dir) => !fs.existsSync(dir)));
+  assert.equal(fs.existsSync(path.join(root, 'mixed.wav')), true);
 });
 
 test('call transcript voice provider always inherits voice settings, not later call settings', async () => {

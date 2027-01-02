@@ -44,6 +44,11 @@
       || String(key || '');
   }
 
+  function canTranscribe() {
+    const settings = window.BananzaVoiceHooks?.getFeatures?.();
+    return settings?.video_notes_enabled !== false && settings?.video_note_transcription_mode !== 'off';
+  }
+
   function applyMaskStyle(node, maskUrl) {
     if (!node) return;
     const imageValue = maskUrl ? `url("${maskUrl}")` : '';
@@ -666,6 +671,7 @@
       const expanded = this.expandedIds.has(Number(message.id || 0));
 
       const status = String(message.transcription_status || 'idle');
+      transcriptBtn.classList.toggle('hidden', status !== 'completed' && !canTranscribe());
       if (status === 'completed' && String(message.transcription_text || '').trim()) {
         transcript.innerHTML = `<div class="video-note-transcript-text">${escapeHtml(message.transcription_text)}</div>`;
         transcriptBtn.classList.remove('is-pending', 'is-error');
@@ -674,7 +680,8 @@
         transcriptBtn.classList.add('is-pending');
         transcriptBtn.classList.remove('is-error');
       } else if (status === 'error') {
-        transcript.innerHTML = `<div class="video-note-transcript-status error">${escapeHtml(message.transcription_error || t(TEXT.defaultError))}</div>`;
+        const error = message.transcription_error;
+        transcript.innerHTML = `<div class="video-note-transcript-status error">${escapeHtml(window.BananzaI18n?.text?.(error) || error || t(TEXT.defaultError))}</div>`;
         transcriptBtn.classList.remove('is-pending');
         transcriptBtn.classList.add('is-error');
       } else {
@@ -682,7 +689,7 @@
         transcriptBtn.classList.remove('is-pending', 'is-error');
       }
 
-      this.syncTranscriptState(row, expanded);
+      this.syncTranscriptState(row, expanded && !transcriptBtn.classList.contains('hidden'));
       this.refreshPlaybackUi(row);
       this.refreshProgressUi(row);
       if (!video.paused && !video.ended) this.startProgressLoop(row);
@@ -719,6 +726,7 @@
 
       const status = String(message.transcription_status || 'idle');
       if (status === 'idle' || status === 'error') {
+        if (!canTranscribe()) return;
         this.expandedIds.add(messageId);
         this.updateMessage(row, {
           transcription_status: 'pending',

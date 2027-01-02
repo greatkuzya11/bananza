@@ -2,6 +2,9 @@
 const multer = require('multer');
 const { defaults, voices, actions, hosted, validate, buildSession, check } = require('./config');
 const provider = require('./provider');
+const { getDeepSeekKey } = require('../settings');
+const { getVoiceSettings } = require('../../voice/settings');
+const { transcribeWithDeepSeek } = require('../../voice/providers');
 
 module.exports = function register(services) {
   const { app, db, auth, adminOnly, upLimiter, msgLimiter, getApiKey, getGlobalSettings } = services;
@@ -10,10 +13,14 @@ module.exports = function register(services) {
   const admin = '/api/admin/openai-voice-bots';
   const base = '/api/voice-sessions/:id';
   const api = () => (services.provider || provider)(getApiKey());
+  const dictationKey = () => getDeepSeekKey(db, services.secret);
   const route = (fn) => async (req, res) => {
     try {
       res.json(await fn(req));
     } catch (error) {
+      if (error.name === 'DeepSeekAsrError') {
+        return res.status(400).json({ code: 'deepseek_asr', error: error.message });
+      }
       const code =
         error.liveCode ||
         (['TimeoutError', 'AbortError'].includes(error.name) || error.cause?.code ? 'network' : 'invalid');
@@ -42,6 +49,7 @@ module.exports = function register(services) {
     defaults,
     tools: [...hosted, ...Object.keys(actions)],
     available: !!(getGlobalSettings().enabled && getApiKey()),
+    has_deepseek_key: Boolean(dictationKey()),
   }));
   adminRoute('get', '/stats', stats);
   adminRoute('get', '/models', async () => {
@@ -92,6 +100,25 @@ module.exports = function register(services) {
   );
   adminRoute('post', '/dictate', upLimiter, file(upload.single('audio')), async (req) => {
     check(req.file);
+    const selected = req.body.provider ?? 'openai';
+    check(selected === 'openai' || selected === 'deepseek');
+    if (selected === 'deepseek') {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      req.res.once('close', cancel);
+      try {
+        const { text } = await transcribeWithDeepSeek({
+          buffer: req.file.buffer,
+          getDeepSeekKey: dictationKey,
+          settings: { transcription_timeout_ms: getVoiceSettings(db).transcription_timeout_ms },
+          signal: controller.signal,
+        });
+        return { text };
+      } finally {
+        req.res.off('close', cancel);
+      }
+    }
+    check(req.file.size);
     const form = new FormData();
     form.set('model', 'gpt-4o-mini-transcribe');
     form.set('file', new Blob([req.file.buffer], { type: req.file.mimetype }), req.file.originalname);

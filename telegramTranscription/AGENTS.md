@@ -13,9 +13,11 @@
 - Optional conversation memory lives in `telegram_conversation_messages`, including image bytes. It is scoped by bot/chat/user, defaults to 50 messages (user and assistant), and uses the existing image queue with `operation_kind=conversation`. Answers are persisted before delivery. Clearing/disabling memory increments `memory_revision` so in-flight jobs cannot recreate cleared memory. SQLite backup includes these bytes; no additional runtime directory is needed.
 - Polling, webhook conflicts, authentication errors, queues, workers, token changes, and deletion guards are isolated by bot ID.
 - Transcription transport is reused from `voice/providers.js`; Telegram owns only its independent provider profile and delivery flow.
+- DeepSeek ASR uses the shared encrypted AI key at request time. Never store it in a bot or job profile. The provider is `deepseek`, its fixed model ID is `deepseek-asr`, and the only optional Telegram fallback is OpenAI.
 
 ## Runtime contract
 - Each bot's polling offset and accepted work are persisted before Telegram updates are acknowledged.
+- Transcript delivery resumes from `transcript_text` and the acknowledged part count in `profile_json.delivered_parts`. Preserve the original topic and `profile_json.context_warning` when resuming. Never pass an incomplete transcription to a context or image bot.
 - Private chats and explicitly allowed numeric Telegram user IDs may enqueue transcription or image-generation work. When `group_transcription_enabled` is on, groups/supergroups may also enqueue incoming audio from allowed users. Group traffic is transcription-only, without image handoff; other group messages, bots and anonymous/chat senders are silently skipped. Persist `telegram_message_thread_id` on transcription jobs so delivery/recovery stays in the original topic. Channels remain unsupported.
 - Long polling is the only supported v1 transport. Existing webhooks may only be removed by the explicit claim action.
 - Keep Telegram API errors sanitized: URLs may contain the bot token.

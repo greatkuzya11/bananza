@@ -1,19 +1,25 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(require('child_process').execFile);
 const { createHash, randomBytes, randomUUID } = require('crypto');
 const express = require('express');
 const { AccessToken, EgressClient, RoomServiceClient, WebhookReceiver } = require('livekit-server-sdk');
 const { DirectFileOutput, EncodedFileOutput, EncodedFileType, TrackSource } = require('@livekit/protocol');
 const { AsyncJobQueue } = require('../voice/queue');
-const { transcribeAudio, transcribeWithOpenAIDiarization } = require('../voice/providers');
+const { resolveFfmpegCommand } = require('../voice/ffmpeg');
+const { getDeepSeekKey } = require('../ai/settings');
+const { transcribeAudio, transcribeWithOpenAIDiarization, withTranscriptionFallback } = require('../voice/providers');
 const {
   getVoiceSettings,
   getOpenAIKey: getVoiceOpenAIKey,
   getGrokKey: getVoiceGrokKey,
+  getFallbackSettings,
   getProviderModel,
 } = require('../voice/settings');
 const {
+  CALL_TRANSCRIPTION_PROVIDERS,
   getCallSettings,
   setCallSettings,
   getLiveKitConfig,
@@ -930,13 +936,13 @@ function createCallFeature({
       ? 'openai'
       : String(settings.call_transcription_provider || 'voice').trim();
     return {
-      provider: ['voice', 'vosk', 'whisper', 'openai', 'grok'].includes(provider) ? provider : 'voice',
+      provider: CALL_TRANSCRIPTION_PROVIDERS.includes(provider) ? provider : 'voice',
       strategy: ['per_user', 'mixed', 'hybrid', 'openai_diarization'].includes(strategy) ? strategy : 'hybrid',
     };
   }
 
   function validateTranscriptRunInput(callId, provider, strategy) {
-    if (!['voice', 'vosk', 'whisper', 'openai', 'grok'].includes(provider)) {
+    if (!CALL_TRANSCRIPTION_PROVIDERS.includes(provider) || (strategy === 'openai_diarization' && provider !== 'openai')) {
       return { ok: false, status: 400, message: 'Unsupported transcription provider', code: 'unsupported_provider' };
     }
     if (!['per_user', 'mixed', 'hybrid', 'openai_diarization'].includes(strategy)) {
@@ -1774,7 +1780,7 @@ function createCallFeature({
             text: segmentText,
             start_ms: startMs + Math.max(0, Number(segment.start_ms || 0)),
             end_ms: startMs + Math.max(Number(segment.end_ms || 0), Number(segment.start_ms || 0)),
-            timing_approximate: 0,
+            timing_approximate: result.provider === 'deepseek' || segment.approximate ? 1 : 0,
           };
         })
         .filter(Boolean);
@@ -1819,101 +1825,27 @@ function createCallFeature({
       return;
     }
     updateRecordingEndedStmt.run('processing', recording.ended_at || new Date().toISOString(), recording.duration_ms || null, recording.size_bytes || null, '', '', recording.id);
-    const callSettings = getCallSettings(db);
-    const voiceSettings = getVoiceSettings(db);
-    const inheritVoiceContext = callSettings.call_transcription_provider === 'voice';
-    const activeProvider = inheritVoiceContext
-      ? voiceSettings.active_provider
-      : callSettings.call_transcription_provider;
-    const settings = {
-      ...voiceSettings,
-      active_provider: activeProvider,
-      transcription_timeout_ms: Math.max(
-        Number(voiceSettings.transcription_timeout_ms || 0),
-        activeProvider === 'whisper'
-          ? CALL_WHISPER_TRANSCRIPTION_TIMEOUT_MS
-          : (activeProvider === 'vosk' ? CALL_VOSK_TRANSCRIPTION_TIMEOUT_MS : 0)
-      ),
-    };
-    console.info('[calls] transcript started:', {
-      recordingId: recording.id,
-      callId: recording.call_id,
-      userId: recording.user_id,
-      provider: settings.active_provider,
-      filePath: filepath,
-    });
+    const { call_transcription_provider: provider } = getCallSettings(db);
+    const settings = settingsForProvider(provider);
     try {
       deleteSegmentsForRecordingStmt.run(recording.id);
-      const chunks = splitRecordingIntoChunks(filepath, recording.id, {
-        forceChunkSeconds: settings.active_provider === 'whisper'
-          ? CALL_WHISPER_CHUNK_SECONDS
-          : (settings.active_provider === 'vosk' ? CALL_VOSK_CHUNK_SECONDS : 0),
-      });
-      const speakerRef = recordingSpeaker(recording);
-      const speaker = speakerRef.name;
-      const callRow = callByIdStmt.get(recording.call_id);
-      const callStart = parseTimeMs(callRow?.started_at);
-      const recordingStart = parseTimeMs(recording.started_at) || callStart;
-      const baseStartMs = callStart && recordingStart ? Math.max(0, recordingStart - callStart) : 0;
-      const texts = [];
-      let provider = settings.active_provider;
-      let model = '';
-      for (const chunk of chunks) {
-        console.info('[calls] transcript chunk:', {
-          recordingId: recording.id,
-          provider,
-          filePath: chunk.filePath,
-          offsetMs: chunk.offsetMs || 0,
-        });
-        const result = await transcribeAudio({
-          filePath: chunk.filePath,
-          settings,
-          apiKey: getVoiceOpenAIKey(db, secret),
-          grokApiKey: getVoiceGrokKey(db, secret),
-        });
-        const contextResult = await applyInheritedVoiceContextBotToText(result.text, voiceSettings, { inheritVoiceContext });
-        const text = contextResult.text;
-        provider = result.provider || provider;
-        model = result.model || model;
-        if (!text) continue;
-        texts.push(text);
-        const startMs = baseStartMs + Number(chunk.offsetMs || 0);
-        const chunkDuration = Math.min(
-          Math.max(0, Number(getCallSettings(db).call_transcription_chunk_minutes || 12) * 60 * 1000),
-          Math.max(0, Number(recording.duration_ms || 0) - Number(chunk.offsetMs || 0))
-        );
-        const segmentResult = contextResult.transformed
-          ? { ...result, text, segments: [] }
-          : { ...result, text };
-        transcriptSegmentsForResult({ ...segmentResult, provider }, startMs, chunkDuration).forEach((segment) => {
+      const [result] = await transcribeCallTracks([recording], provider, settings);
+      db.transaction(() => {
+        for (const segment of result.segments) {
           insertTranscriptSegmentStmt.run(
-            recording.call_id,
-            recording.id,
-            speakerRef.userId || null,
-            speakerRef.guestId || '',
-            speakerRef.guestDisplayName || '',
-            speaker,
-            segment.start_ms,
-            segment.end_ms,
-            segment.text,
-            Number(segment.timing_approximate) !== 0 ? 1 : 0
+            recording.call_id, recording.id, segment.user_id, segment.guest_id,
+            segment.guest_display_name, segment.speaker_name, segment.start_ms,
+            segment.end_ms, segment.text, segment.timing_approximate
           );
-        });
-      }
-      updateRecordingTranscriptStmt.run('completed', texts.join('\n').trim(), provider, model, '', recording.id);
-      console.info('[calls] transcript completed:', {
-        recordingId: recording.id,
-        callId: recording.call_id,
-        provider,
-        model,
-        textLength: texts.join('\n').trim().length,
-      });
+        }
+        updateRecordingTranscriptStmt.run('completed', result.text, result.provider, result.model, '', recording.id);
+      })();
     } catch (error) {
       console.warn('[calls] transcript failed:', {
         recordingId: recording.id,
         callId: recording.call_id,
         provider: settings.active_provider,
-        error: error.message || String(error || ''),
+        error: error.message || 'Transcription failed',
       });
       updateRecordingTranscriptStmt.run(
         'error',
@@ -1932,16 +1864,14 @@ function createCallFeature({
     console.info('[calls] transcript queued:', { recordingId, queued });
   }
 
-  function settingsForProvider(provider, options = {}) {
-    const voiceSettings = getVoiceSettings(db);
+  function settingsForProvider(provider, voiceSettings = getVoiceSettings(db)) {
     const requested = String(provider || 'voice').trim();
     const activeProvider = requested === 'voice' ? voiceSettings.active_provider : requested;
-    const resolvedProvider = ['vosk', 'whisper', 'openai', 'grok'].includes(activeProvider) ? activeProvider : voiceSettings.active_provider;
+    const resolvedProvider = CALL_TRANSCRIPTION_PROVIDERS.includes(activeProvider) ? activeProvider : voiceSettings.active_provider;
     let minTimeout = Number(voiceSettings.transcription_timeout_ms || 0);
-    if (options.diarize) minTimeout = CALL_DIARIZATION_TIMEOUT_MS;
-    else if (resolvedProvider === 'vosk') minTimeout = CALL_VOSK_TRANSCRIPTION_TIMEOUT_MS;
+    if (resolvedProvider === 'vosk') minTimeout = CALL_VOSK_TRANSCRIPTION_TIMEOUT_MS;
     else if (resolvedProvider === 'whisper') minTimeout = CALL_WHISPER_TRANSCRIPTION_TIMEOUT_MS;
-    else if (['openai', 'grok'].includes(resolvedProvider)) minTimeout = CALL_REMOTE_TRANSCRIPTION_TIMEOUT_MS;
+    else if (['openai', 'grok', 'deepseek'].includes(resolvedProvider)) minTimeout = CALL_REMOTE_TRANSCRIPTION_TIMEOUT_MS;
     return {
       ...voiceSettings,
       active_provider: resolvedProvider,
@@ -1975,80 +1905,93 @@ function createCallFeature({
     return /returned empty transcription|returned empty text|empty transcription/i.test(String(error?.message || error || ''));
   }
 
-  async function transcribeRecordingToSegments({ recording, provider, diarize = false }) {
+  async function transcribeCallTracks(recordings, provider, settings, diarize = false) {
+    // When DeepSeek participates, retry the entire job on one profile. No
+    // partial track should reach the context bot or the transcript tables.
+    async function recognize(profile, requireComplete = false) {
+      const tracks = [];
+      for (const recording of recordings) {
+        tracks.push(await recognizeTrack(recording, profile, {
+          diarize: diarize && recording.scope === 'mixed',
+          requireComplete,
+        }));
+      }
+      return tracks;
+    }
+
+    let tracks;
+    if (diarize) {
+      tracks = await recognize({ ...settings, active_provider: 'openai', fallback_to_openai: false });
+    } else if (settings.active_provider === 'deepseek' || getFallbackSettings(settings)?.active_provider === 'deepseek') {
+      tracks = await withTranscriptionFallback({ settings }, ({ settings: profile }) => recognize({
+        ...settingsForProvider(profile.active_provider, profile),
+        fallback_to_openai: false,
+      }, true));
+    } else {
+      tracks = await recognize(settings);
+    }
+    const results = [];
+    for (const track of tracks) {
+      results.push(await formatTrack(track, settings, provider === 'voice' && !diarize));
+    }
+    return results;
+  }
+
+  async function recognizeTrack(recording, settings, { diarize, requireComplete }) {
     const filepath = path.resolve(recording.file_path || '');
-    if (!filepath || !fs.existsSync(filepath)) throw new Error(`Recording file not found: ${recording.file_path || recording.id}`);
-    const requestedProvider = String(provider || 'voice').trim();
-    const inheritVoiceContext = requestedProvider === 'voice' && !diarize;
-    const settings = settingsForProvider(requestedProvider, { diarize });
-    const callRow = callByIdStmt.get(recording.call_id);
-    const callStart = parseTimeMs(callRow?.started_at);
-    const recordingStart = parseTimeMs(recording.started_at) || callStart;
-    const baseStartMs = callStart && recordingStart ? Math.max(0, recordingStart - callStart) : 0;
+    if (!fs.existsSync(filepath)) throw new Error('Recording file not found');
     const forcedChunkSeconds = diarize || settings.active_provider === 'openai'
       ? CALL_OPENAI_CHUNK_SECONDS
       : (settings.active_provider === 'vosk'
         ? CALL_VOSK_CHUNK_SECONDS
         : (settings.active_provider === 'whisper' ? CALL_WHISPER_CHUNK_SECONDS : 0));
-    const chunks = splitRecordingIntoChunks(filepath, `${recording.id}-${diarize ? 'diarized' : settings.active_provider}`, {
-      forceChunkSeconds: forcedChunkSeconds,
-    });
+    const results = [];
+    for await (const chunk of splitRecordingIntoChunks(filepath, forcedChunkSeconds)) {
+      const request = {
+        filePath: chunk.filePath,
+        settings: {
+          ...settings,
+          transcription_timeout_ms: Math.max(
+            settings.transcription_timeout_ms,
+            Number(chunk.durationMs || 0) * (diarize ? 4 : 3) + 120_000,
+            diarize ? CALL_DIARIZATION_TIMEOUT_MS : 0
+          ),
+        },
+        apiKey: getVoiceOpenAIKey(db, secret),
+        grokApiKey: getVoiceGrokKey(db, secret),
+        getDeepSeekKey: () => getDeepSeekKey(db, secret),
+      };
+      try {
+        const result = diarize
+          ? await transcribeWithOpenAIDiarization(request)
+          : await transcribeAudio(request);
+        results.push({ chunk, result });
+      } catch (error) {
+        if (requireComplete || !isEmptyTranscriptionError(error)) throw error;
+      }
+    }
+    return { recording, results, provider: settings.active_provider, diarize };
+  }
+
+  async function formatTrack({ recording, results, provider, diarize }, settings, inheritVoiceContext) {
+    const callRow = callByIdStmt.get(recording.call_id);
+    const callStart = parseTimeMs(callRow?.started_at);
+    const recordingStart = parseTimeMs(recording.started_at) || callStart;
+    const baseStartMs = callStart && recordingStart ? Math.max(0, recordingStart - callStart) : 0;
     const texts = [];
     const allSegments = [];
-    let resolvedProvider = diarize ? 'openai' : settings.active_provider;
+    let resolvedProvider = provider;
     let model = diarize ? 'gpt-4o-transcribe-diarize' : '';
     const speaker = recordingSpeaker(recording);
 
-    for (const chunk of chunks) {
-      let result;
-      try {
-        result = diarize
-          ? await transcribeWithOpenAIDiarization({
-              filePath: chunk.filePath,
-              settings: {
-                ...settings,
-                transcription_timeout_ms: Math.max(
-                  settings.transcription_timeout_ms,
-                  Number(chunk.durationMs || 0) * 4 + 120_000,
-                  CALL_DIARIZATION_TIMEOUT_MS
-                ),
-              },
-              apiKey: getVoiceOpenAIKey(db, secret),
-            })
-          : await transcribeAudio({
-              filePath: chunk.filePath,
-              settings: {
-                ...settings,
-                transcription_timeout_ms: Math.max(
-                  settings.transcription_timeout_ms,
-                  Number(chunk.durationMs || 0) * 3 + 120_000
-                ),
-              },
-              apiKey: getVoiceOpenAIKey(db, secret),
-              grokApiKey: getVoiceGrokKey(db, secret),
-            });
-      } catch (error) {
-        if (isEmptyTranscriptionError(error)) {
-          console.info('[calls] empty transcription chunk skipped:', {
-            callId: recording.call_id,
-            recordingId: recording.id,
-            provider: diarize ? 'openai_diarization' : settings.active_provider,
-            offsetMs: chunk.offsetMs || 0,
-          });
-          continue;
-        }
-        throw error;
-      }
+    for (const { chunk, result } of results) {
       const contextResult = await applyInheritedVoiceContextBotToText(result.text, settings, { inheritVoiceContext });
       const text = contextResult.text;
       if (text) texts.push(text);
       resolvedProvider = result.provider || resolvedProvider;
       model = result.model || model;
       const chunkStartMs = baseStartMs + Number(chunk.offsetMs || 0);
-      const chunkDuration = Math.min(
-        Math.max(0, Number(chunk.durationMs || 0) || Number(getCallSettings(db).call_transcription_chunk_minutes || 12) * 60 * 1000),
-        Math.max(0, Number(recording.duration_ms || 0) - Number(chunk.offsetMs || 0))
-      );
+      const chunkDuration = chunk.durationMs || recording.duration_ms || result.segments?.at(-1)?.end_ms || 0;
       const segmentResult = contextResult.transformed
         ? { ...result, text, segments: [] }
         : { ...result, text };
@@ -2217,52 +2160,37 @@ function createCallFeature({
         throw new Error('Mixed recording is not available');
       }
 
-      let provider = '';
-      let model = '';
-      let segments = [];
-
+      const diarize = strategy === 'openai_diarization';
+      const providerChoice = diarize ? 'openai' : run.provider;
+      const selectedTracks = strategy === 'per_user'
+        ? participantRecordings
+        : (strategy === 'mixed' ? [mixedRecording] : [mixedRecording, ...participantRecordings]);
+      const results = await transcribeCallTracks(selectedTracks, providerChoice, settingsForProvider(providerChoice), diarize);
+      const primary = results.find((result) => result.text) || results[0];
+      const provider = diarize ? 'openai' : primary.provider;
+      const model = diarize ? 'gpt-4o-transcribe-diarize' : primary.model;
+      let segments;
       if (strategy === 'per_user') {
-        const results = [];
-        for (const recording of participantRecordings) {
-          results.push(await transcribeRecordingToSegments({ recording, provider: run.provider }));
-        }
         segments = results.flatMap((result) => result.segments);
-        provider = results.find((result) => result.provider)?.provider || '';
-        model = results.find((result) => result.model)?.model || '';
-      } else if (strategy === 'mixed') {
-        const result = await transcribeRecordingToSegments({ recording: mixedRecording, provider: run.provider });
-        segments = result.segments.map((segment) => ({ ...segment, speaker_name: 'Разговор', user_id: null }));
-        provider = result.provider;
-        model = result.model;
-      } else if (strategy === 'hybrid') {
-        const mixed = await transcribeRecordingToSegments({ recording: mixedRecording, provider: run.provider });
-        const refs = [];
-        for (const recording of participantRecordings) {
-          const result = await transcribeRecordingToSegments({ recording, provider: run.provider });
-          refs.push(...result.segments);
+      } else {
+        const [mixed, ...participants] = results;
+        const refs = participants.flatMap((result) => result.segments);
+        segments = mixed.segments;
+        if (strategy === 'hybrid') {
+          segments = segments.length ? assignSegmentsByOverlap(segments, refs) : refs;
+        } else if (diarize) {
+          segments = mapDiarizedSpeakersToUsers(segments, refs);
         }
-        segments = mixed.segments.length
-          ? (refs.length ? assignSegmentsByOverlap(mixed.segments, refs) : mixed.segments)
-          : refs;
-        provider = mixed.provider;
-        model = mixed.model;
-      } else if (strategy === 'openai_diarization') {
-        const mixed = await transcribeRecordingToSegments({ recording: mixedRecording, provider: 'openai', diarize: true });
-        const refs = [];
-        for (const recording of participantRecordings) {
-          const result = await transcribeRecordingToSegments({ recording, provider: 'openai' });
-          refs.push(...result.segments);
-        }
-        segments = refs.length ? mapDiarizedSpeakersToUsers(mixed.segments, refs) : mixed.segments;
-        provider = 'openai';
-        model = 'gpt-4o-transcribe-diarize';
       }
 
-      insertRunSegments(run, segments);
-      const transcript = transcriptTextForRun(run.id);
-      const timingApproximate = transcriptRunSegmentsStmt.all(run.id).some((segment) => Number(segment.timing_approximate) !== 0) ? 1 : 0;
-      if (!String(transcript || '').trim()) throw new Error('Transcription returned empty text');
-      updateTranscriptRunStatusStmt.run('completed', provider, model, '', transcript, timingApproximate, 'completed', 'completed', run.id);
+      db.transaction(() => {
+        insertRunSegments(run, segments);
+        const rows = transcriptRunSegmentsStmt.all(run.id);
+        const transcript = transcriptTextFromRows(rows);
+        const timingApproximate = rows.some((segment) => Number(segment.timing_approximate) !== 0) ? 1 : 0;
+        if (!transcript.trim()) throw new Error('Transcription returned empty text');
+        updateTranscriptRunStatusStmt.run('completed', provider, model, '', transcript, timingApproximate, 'completed', 'completed', run.id);
+      })();
       broadcastTranscriptRunMessage(run.id);
       const callAfter = getCall(run.call_id);
       if (callAfter) broadcastCallMessageUpdated(callAfter);
@@ -2448,48 +2376,48 @@ function createCallFeature({
     if (!stillRecording) maybeStartAutoTranscript(recording.call_id);
   }
 
-  function splitRecordingIntoChunks(filePath, recordingId, options = {}) {
+  // A generator keeps temporary chunks alive only while their track is being
+  // recognized. The finally block also runs if a provider fails mid-recording.
+  async function* splitRecordingIntoChunks(filePath, forcedChunkSeconds) {
     const settings = getCallSettings(db);
-    const maxBytes = Math.max(1, Number(settings.call_transcription_max_chunk_mb || 24)) * 1024 * 1024;
-    const forcedChunkSeconds = Math.max(0, Number(options.forceChunkSeconds || 0));
-    const stat = fs.statSync(filePath);
-    if (stat.size <= maxBytes && forcedChunkSeconds < 60) return [{ filePath, offsetMs: 0, durationMs: 0, temp: false }];
-
-    const configuredChunkSeconds = Math.max(60, Number(settings.call_transcription_chunk_minutes || 12) * 60);
-    const chunkSeconds = forcedChunkSeconds >= 60
-      ? Math.min(configuredChunkSeconds, forcedChunkSeconds)
-      : configuredChunkSeconds;
+    const maxBytes = settings.call_transcription_max_chunk_mb * 1024 * 1024;
+    if (fs.statSync(filePath).size <= maxBytes && !forcedChunkSeconds) {
+      yield { filePath, offsetMs: 0, durationMs: 0 };
+      return;
+    }
+    const configuredSeconds = settings.call_transcription_chunk_minutes * 60;
+    const chunkSeconds = Math.min(configuredSeconds, forcedChunkSeconds || configuredSeconds);
     const ext = path.extname(filePath) || '.ogg';
-    const dir = path.join(path.dirname(filePath), `chunks-${recordingId}`);
-    fs.mkdirSync(dir, { recursive: true });
-    const pattern = path.join(dir, `chunk-%03d${ext}`);
-    const result = spawnSync('ffmpeg', [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-i',
-      filePath,
-      '-f',
-      'segment',
-      '-segment_time',
-      String(chunkSeconds),
-      '-c',
-      'copy',
-      pattern,
-    ], { encoding: 'utf8' });
-    if (result.error) throw new Error(`ffmpeg is required for large call recordings: ${result.error.message}`);
-    if (result.status !== 0) throw new Error(`ffmpeg split failed: ${result.stderr || result.stdout || 'unknown error'}`);
-    const files = fs.readdirSync(dir)
-      .filter((name) => name.startsWith('chunk-'))
-      .sort()
-      .map((name, index) => ({
-        filePath: path.join(dir, name),
-        offsetMs: index * chunkSeconds * 1000,
-        durationMs: chunkSeconds * 1000,
-        temp: true,
-      }));
-    if (!files.length) throw new Error('ffmpeg did not create transcription chunks');
-    return files;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bananza-call-asr-'));
+    try {
+      const command = resolveFfmpegCommand();
+      const executable = /[\\/]/.test(command) ? path.resolve(command) : command;
+      await execFileAsync(executable, [
+        '-hide_banner', '-nostdin', '-loglevel', 'error', '-xerror', '-protocol_whitelist', 'file,pipe',
+        '-i', filePath, '-map', '0:a:0', '-c:a', 'copy',
+        '-f', 'segment', '-segment_time', String(chunkSeconds),
+        '-reset_timestamps', '1', '-segment_list_type', 'csv', '-segment_list', 'parts.csv',
+        `chunk-%06d${ext}`,
+      ], { cwd: dir, windowsHide: true, timeout: CALL_REMOTE_TRANSCRIPTION_TIMEOUT_MS }).catch((error) => {
+        if (error.code === 'ENOENT') throw new Error('FFmpeg is required for large call recordings');
+        throw new Error('Could not split call recording');
+      });
+      const list = path.join(dir, 'parts.csv');
+      if (!fs.existsSync(list)) throw new Error('Could not split call recording');
+      // Packet boundaries may differ from the requested interval. Read actual
+      // start times so nested ASR parts retain the original call timeline.
+      for (const line of fs.readFileSync(list, 'utf8').trim().split(/\r?\n/)) {
+        const [name, start, end] = line.split(',');
+        const offsetMs = Math.round(Number(start) * 1000);
+        const durationMs = Math.round(Number(end) * 1000) - offsetMs;
+        if (!/^chunk-\d+\.\w+$/.test(name) || !Number.isFinite(offsetMs) || !(durationMs > 0)) {
+          throw new Error('Could not split call recording');
+        }
+        yield { filePath: path.join(dir, name), offsetMs, durationMs };
+      }
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 
   async function createTokenForCall(call, user) {
@@ -3304,6 +3232,8 @@ function createCallFeature({
     const config = livekitConfig();
     res.json({
       settings: getCallSettings(db),
+      has_deepseek_key: Boolean(getDeepSeekKey(db, secret)),
+      voice_provider: getVoiceSettings(db).active_provider,
       livekit_ready: config.ready,
       livekit_ws_url_present: config.wsUrlPresent,
       livekit_ws_url: config.wsUrl ? config.wsUrl.replace(/\/\/.*@/, '//') : '',
@@ -3401,6 +3331,8 @@ function createCallFeature({
     broadcastAll({ type: 'call_settings_updated', settings: publicPayload });
     res.json({
       settings,
+      has_deepseek_key: Boolean(getDeepSeekKey(db, secret)),
+      voice_provider: getVoiceSettings(db).active_provider,
       publicSettings: publicPayload,
       livekit_ready: config.ready,
       livekit_ws_url_present: config.wsUrlPresent,

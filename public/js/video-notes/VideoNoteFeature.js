@@ -47,6 +47,7 @@
     renderAttachment: (message) => createFeature().renderer.renderAttachment(message),
     decorateMessageRow: (row, message) => createFeature().renderer.decorateMessageRow(row, message),
     handleWSMessage: (msg) => createFeature().renderer.handleWSMessage(msg),
+    refreshRows: () => feature?.renderer.refreshAllRows(),
     refreshComposerState: (state) => createFeature().controller.refreshComposerState(state || null),
   });
 

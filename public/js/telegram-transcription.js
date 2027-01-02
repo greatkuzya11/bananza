@@ -5,6 +5,7 @@
     bots: [],
     selectedBotId: null,
     options: { providers: [], models: {} },
+    providerReadiness: null,
     contextBots: [],
     imageBots: [],
     universalBots: [],
@@ -151,11 +152,16 @@
                       <div class="field-group"><label>${esc(t('Maximum file size, MB'))}</label><input id="telegramBotMaxSize" class="modal-input" type="number" min="1" max="20"></div>
                       <div id="telegramBotVoskPathGroup" class="field-group hidden"><label>${esc(t('Vosk model path (optional)'))}</label><input id="telegramBotVoskPath" class="modal-input"></div>
                     </div>
+                    <div id="telegramBotDeepSeekHint" class="voice-form-hint hidden">${esc(t('deepseekAsr.hint'))}</div>
                     <div class="settings-item settings-toggle-item"><span>${esc(t('Fallback to OpenAI'))}</span><label class="toggle-switch"><input type="checkbox" id="telegramBotFallback"><span class="toggle-slider"></span></label></div>
                     <div class="settings-item settings-toggle-item"><span>${esc(t('Use context bot'))}</span><label class="toggle-switch"><input type="checkbox" id="telegramBotContextEnabled"><span class="toggle-slider"></span></label></div>
                     <div class="field-group"><label>${esc(t('Context convert bot'))}</label><select id="telegramBotContextBot" class="modal-input"></select></div>
                     <div id="telegramBotProviderReadiness" class="telegram-provider-readiness"></div>
-                    <div class="voice-inline-actions"><button id="telegramBotTestTranscription" type="button" class="btn-sm voice-inline-btn">${esc(t('Test model'))}</button><button id="telegramBotOpenVoice" type="button" class="weather-action-btn">${esc(t('Open voice provider settings'))}</button></div>
+                    <div class="voice-inline-actions">
+                      <button id="telegramBotTestTranscription" type="button" class="btn-sm voice-inline-btn">${esc(t('Test model'))}</button>
+                      <button id="telegramBotOpenDeepSeek" type="button" class="weather-action-btn hidden">${esc(t('deepseekAsr.openAiSettings'))}</button>
+                      <button id="telegramBotOpenVoice" type="button" class="weather-action-btn">${esc(t('Open voice provider settings'))}</button>
+                    </div>
                   </section>
                   <section id="telegramBotImageSection" class="telegram-feature-section">
                     <h4>${esc(t('Image generation'))}</h4>
@@ -230,7 +236,8 @@
     $('#telegramBotTestTranscription')?.addEventListener('click', testTranscription);
     $('#telegramBotTestImage')?.addEventListener('click', testImage);
     $('#telegramBotTestUniversal')?.addEventListener('click', testUniversal);
-    $('#telegramBotProvider')?.addEventListener('change', renderProviderFields);
+    $('#telegramBotProvider')?.addEventListener('change', () => renderProviderFields());
+    $('#telegramBotFallback')?.addEventListener('change', renderProviderReadiness);
     $('#telegramBotContextEnabled')?.addEventListener('change', syncContextBot);
     $('#telegramBotTranscriptionEnabled')?.addEventListener('change', syncFeatureSections);
     $('#telegramBotImageEnabled')?.addEventListener('change', syncFeatureSections);
@@ -239,6 +246,7 @@
     $('#telegramBotImageBot')?.addEventListener('change', renderImageReadiness);
     $('#telegramBotUniversalBot')?.addEventListener('change', renderUniversalReadiness);
     $('#telegramBotOpenVoice')?.addEventListener('click', () => { closeModal(); $('#settingsVoicePanel')?.click(); });
+    $('#telegramBotOpenDeepSeek')?.addEventListener('click', () => { closeModal(); $('#settingsDeepSeekAiPanel')?.click(); });
     $('#telegramBotsList')?.addEventListener('click', (event) => {
       const item = event.target.closest('[data-telegram-bot-id]');
       if (!item) return;
@@ -371,7 +379,7 @@
         ${item.response_text ? `<details open><summary>${esc(t('Bot reply'))}</summary><pre>${esc(item.response_text)}</pre></details>` : ''}
         ${item.image_job_id && item.has_image ? `<button type="button" class="telegram-history-image" data-telegram-history-image="${Number(item.image_job_id)}" aria-label="${esc(t('Open image fullscreen'))}"><span>${esc(t('Generated image'))}</span></button>` : ''}
         ${item.image_job_id && !item.has_image && !item.response_text && item.image_status === 'completed' ? `<div class="telegram-history-missing-image">${esc(t('Image file is unavailable'))}</div>` : ''}
-        ${item.error ? `<div class="telegram-runtime-error">${esc(item.error)}</div>` : ''}
+        ${item.error ? `<div class="telegram-runtime-error">${esc(t(item.error))}</div>` : ''}
       </article>`;
     }).join('') : `<div class="settings-hint">${esc(t('No Telegram history yet.'))}</div>`;
     $('#telegramHistoryPage').textContent = t('Page {page} of {pages}', { page: data.page || 1, pages: data.total_pages || 1 });
@@ -477,10 +485,12 @@
       const data = await bridge().api('/api/admin/telegram-bots');
       state.bots = Array.isArray(data.bots) ? data.bots : state.bots;
       state.options = data.options || state.options;
+      state.providerReadiness = data.providerReadiness || state.providerReadiness;
       state.contextBots = Array.isArray(data.contextConvertBots) ? data.contextConvertBots : state.contextBots;
       state.imageBots = Array.isArray(data.imageBots) ? data.imageBots : state.imageBots;
       state.universalBots = Array.isArray(data.universalBots) ? data.universalBots : state.universalBots;
       renderList();
+      renderProviderReadiness();
       const bot = selectedBot();
       if (bot) {
         renderRuntime(bot);
@@ -492,6 +502,7 @@
   function applyPayload(data = {}, { preserveDraft = false } = {}) {
     state.bots = Array.isArray(data.bots) ? data.bots : state.bots;
     state.options = data.options || state.options;
+    state.providerReadiness = data.providerReadiness || state.providerReadiness;
     state.contextBots = Array.isArray(data.contextConvertBots) ? data.contextConvertBots : state.contextBots;
     state.imageBots = Array.isArray(data.imageBots) ? data.imageBots : state.imageBots;
     state.universalBots = Array.isArray(data.universalBots) ? data.universalBots : state.universalBots;
@@ -581,11 +592,12 @@
   function providerModelKey(provider) {
     if (provider === 'openai') return 'openai_model';
     if (provider === 'whisper') return 'whisper_model';
-    if (provider === 'grok') return null;
+    if (provider === 'grok' || provider === 'deepseek') return null;
     return 'vosk_model';
   }
 
   function providerLanguageKey(provider) {
+    if (provider === 'deepseek') return null;
     if (provider === 'whisper') return 'whisper_language';
     if (provider === 'grok') return 'grok_language';
     return 'openai_language';
@@ -593,14 +605,17 @@
 
   function renderProviderFields(source = selectedBot() || defaultDraft()) {
     const provider = $('#telegramBotProvider').value || 'whisper';
+    const deepseek = provider === 'deepseek';
     const models = state.options.models?.[provider] || [];
-    $('#telegramBotModel').innerHTML = models.length
-      ? models.map((item) => `<option value="${esc(item.value)}">${esc(t(item.label))}</option>`).join('')
-      : '<option value="speech-to-text">speech-to-text</option>';
+    $('#telegramBotModel').innerHTML = models.map((item) =>
+      `<option value="${esc(item.value)}">${esc(t(item.label))}</option>`).join('');
     const modelKey = providerModelKey(provider);
-    $('#telegramBotModel').value = modelKey ? (source[modelKey] || models[0]?.value || '') : 'speech-to-text';
-    $('#telegramBotModel').disabled = provider === 'grok';
-    $('#telegramBotLanguage').value = source[providerLanguageKey(provider)] || 'ru';
+    $('#telegramBotModel').value = (modelKey && source[modelKey]) || models[0]?.value || '';
+    $('#telegramBotModel').disabled = !modelKey;
+    $('#telegramBotLanguage').value = deepseek ? t('Automatic') : source[providerLanguageKey(provider)] || 'ru';
+    $('#telegramBotLanguage').disabled = deepseek;
+    $('#telegramBotDeepSeekHint').classList.toggle('hidden', !deepseek);
+    $('#telegramBotOpenDeepSeek').classList.toggle('hidden', !deepseek);
     $('#telegramBotVoskPathGroup').classList.toggle('hidden', provider !== 'vosk');
     renderProviderReadiness();
   }
@@ -665,12 +680,20 @@
 
   function renderProviderReadiness() {
     const bot = selectedBot();
-    const readyMap = bot?.providerReadiness || state.bots[0]?.providerReadiness || {};
+    const readyMap = bot?.providerReadiness || state.providerReadiness || state.bots[0]?.providerReadiness || {};
     const provider = $('#telegramBotProvider').value || 'whisper';
-    const ready = Boolean(readyMap[provider]) && readyMap.fallback_openai !== false;
+    const fallback = $('#telegramBotFallback').checked;
+    const ready = Boolean(readyMap[provider]);
+    const deepseek = provider === 'deepseek';
+    $('#telegramBotOpenVoice').classList.toggle('hidden', deepseek && !fallback);
     const node = $('#telegramBotProviderReadiness');
-    node.className = `telegram-provider-readiness ${ready ? 'ready' : 'error'}`;
-    node.textContent = ready ? t('Provider is configured in voice settings') : t('Provider credentials or helper are missing in voice settings');
+    const messages = [deepseek
+      ? t(ready ? 'deepseekAsr.ready' : 'deepseekAsr.missing')
+      : t(ready ? 'Provider is configured in voice settings' : 'Provider credentials or helper are missing in voice settings')];
+    if (deepseek && readyMap.ffmpeg === false) messages.push(t('Install FFmpeg to convert or split Telegram audio.'));
+    if (fallback && !readyMap.openai) messages.push(t('OpenAI fallback requires an API key in voice settings'));
+    node.className = `telegram-provider-readiness ${ready && messages.length === 1 ? 'ready' : 'error'}`;
+    node.textContent = messages.join(' ');
   }
 
   function renderImageReadiness() {
@@ -734,7 +757,8 @@
     };
     const modelKey = providerModelKey(provider);
     if (modelKey) body[modelKey] = $('#telegramBotModel').value;
-    body[providerLanguageKey(provider)] = $('#telegramBotLanguage').value || 'ru';
+    const languageKey = providerLanguageKey(provider);
+    if (languageKey) body[languageKey] = $('#telegramBotLanguage').value || 'ru';
     return body;
   }
 
@@ -814,15 +838,16 @@
   }
 
   async function testTranscription(event) {
-    setBusy(event.currentTarget, true, 'Testing...');
+    const button = event.currentTarget;
+    setBusy(button, true, 'Testing...');
     setStatus('Testing...', 'pending');
     try {
       const data = await bridge().api('/api/admin/telegram-bots/test-transcription', {
         method: 'POST', body: { ...serializeForm(), telegram_bot_id: state.selectedBotId },
       });
-      setStatus(t('Model works: {provider} / {model}, {latency} ms', data), 'success');
+      setStatus(t('Model works: {provider} / {model}, {latency} ms', { ...data, latency: data.latency_ms }), 'success');
     } catch (error) { setStatus(error.message || 'Model test failed', 'error'); }
-    finally { setBusy(event.currentTarget, false); }
+    finally { setBusy(button, false); }
   }
 
   async function testImage(event) {

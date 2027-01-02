@@ -1,3 +1,5 @@
+const { VOICE_SETTINGS_OPTIONS } = require('../voice/settings');
+
 const VIDEO_NOTE_SETTINGS_KEY = 'video_note_settings';
 
 const DEFAULT_VIDEO_NOTE_SETTINGS = {
@@ -16,13 +18,11 @@ const VIDEO_NOTE_SETTINGS_OPTIONS = {
   transcription_modes: [
     { value: 'manual', label: 'Manual' },
     { value: 'auto', label: 'Automatic' },
+    { value: 'off', label: 'Disabled' },
   ],
   providers: [
     { value: 'voice', label: 'Use voice provider' },
-    { value: 'vosk', label: 'Vosk (local/free)' },
-    { value: 'whisper', label: 'Whisper (local/free)' },
-    { value: 'openai', label: 'OpenAI' },
-    { value: 'grok', label: 'Grok' },
+    ...VOICE_SETTINGS_OPTIONS.providers,
   ],
 };
 

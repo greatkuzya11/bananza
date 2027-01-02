@@ -23,11 +23,21 @@ const {
 const { extractTelegramAudio, extractTelegramImage, splitUnicodeText } = require('../../telegramTranscription/helpers');
 const { createTelegramClient } = require('../../telegramTranscription/client');
 const { createTelegramTranscriptionFeature, safeErrorMessage } = require('../../telegramTranscription');
+const { saveAiSettings, deleteDeepSeekKey } = require('../../ai/settings');
+const { setVoiceSettings } = require('../../voice/settings');
+const { isFfmpegAvailable } = require('../../voice/ffmpeg');
+const { TEST_AUDIO_PATH } = require('../../voice');
+const { wav } = require('../support/pcmWav');
 
 function createDb() {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE ai_bot_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
       updated_at TEXT DEFAULT (datetime('now'))
@@ -111,6 +121,175 @@ test('Telegram stop cancels the pending retry after a failed poll', { timeout: 5
   assert.equal(pending.aborted, true);
   assert.equal(getEventListeners(pending, 'abort').length, 0);
   assert.equal(feature.getRuntimeState(bot.id).state, 'stopped');
+});
+
+test('Telegram DeepSeek readiness and draft tests use the shared AI key without saving or testing fallback', async (t) => {
+  const db = createDb();
+  t.after(() => db.close());
+  const app = fakeApp();
+  const feature = createTelegramTranscriptionFeature({ app, db, secret: 'secret' });
+  feature.stop();
+  const calls = [];
+  t.mock.method(global, 'fetch', async (url, init) => {
+    calls.push({ url, rotated: init.headers.Authorization === 'Bearer rotated-test-value' });
+    if (calls.length > 1) return new Response('private response body', { status: 402 });
+    return Response.json({ text: 'Model tested', request_id: 'test', duration_ms: 6037 });
+  });
+  const admin = () => app.routes.get('GET /api/admin/telegram-bots')({}, { json: data => data });
+  const run = () => app.routes.get('POST /api/admin/telegram-bots/test-transcription')({
+    body: { active_provider: 'deepseek', deepseek_api_key: 'ignored', fallback_to_openai: true },
+  }, {
+    status(code) { this.code = code; return this; },
+    json(data) { return { ...data, status: this.code || 200 }; },
+  });
+  assert.equal(admin().providerReadiness.deepseek, false);
+  assert.match((await run()).error, /AI settings/);
+  saveAiSettings(db, { deepseek_api_key: 'shared-test-value' }, 'secret');
+  assert.equal(admin().providerReadiness.deepseek, true);
+  assert.doesNotMatch(JSON.stringify(admin()), /shared-test-value|deepseek_key/);
+  const result = await run();
+  assert.equal(result.status, 200);
+  assert.equal(result.provider, 'deepseek');
+  assert.equal(result.model, 'deepseek-asr');
+  saveAiSettings(db, { deepseek_api_key: 'rotated-test-value' }, 'secret');
+  setVoiceSettings(db, { openai_api_key: 'test-openai' }, 'secret');
+  const failed = await run();
+  assert.match(failed.error, /balance/i);
+  assert.doesNotMatch(failed.error, /private response body|test-value/);
+  deleteDeepSeekKey(db);
+  assert.equal(admin().providerReadiness.deepseek, false);
+  assert.equal((await run()).status, 400);
+  assert.deepEqual(calls, [
+    { url: 'https://api.deepseek.com/v1/tools/asr', rotated: false },
+    { url: 'https://api.deepseek.com/v1/tools/asr', rotated: true },
+  ]);
+  assert.deepEqual(listBots(db), []);
+});
+
+function telegramAudioHarness(t, audio = fs.readFileSync(TEST_AUDIO_PATH)) {
+  const db = createDb();
+  t.after(() => db.close());
+  const requests = [];
+  const converted = [];
+  const feature = createTelegramTranscriptionFeature({
+    app: fakeApp(), db, secret: 'secret',
+    getAiBotFeature: () => ({
+      listTelegramImageBots: () => [{ id: 8, name: 'Image bot', provider: 'openai' }],
+      transformTextWithContextBot: async ({ text }) => {
+        converted.push(text);
+        return { text: 'Edited ' + text };
+      },
+    }),
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/getFile')) return Response.json({ ok: true, result: { file_path: 'audio.wav' } });
+      if (url.endsWith('/audio.wav')) return new Response(audio);
+      requests.push(JSON.parse(init.body));
+      return Response.json({ ok: true, result: { message_id: 500 + requests.length } });
+    },
+  });
+  feature.stop();
+  const enqueue = async (botId, id, type, group = false) => {
+    await feature.handleUpdate({
+      update_id: id,
+      message: {
+        message_id: id,
+        from: { id: 777, language_code: 'en' },
+        chat: group ? { id: -10, type: 'supergroup' } : { id: 777, type: 'private' },
+        message_thread_id: group ? 80 : undefined,
+        [type]: { file_id: 'file', mime_type: 'audio/wav', file_name: 'test.wav', file_size: audio.length },
+      },
+    }, {}, botId);
+    return db.prepare('SELECT * FROM telegram_transcription_jobs WHERE telegram_bot_id=? AND update_id=?').get(botId, id);
+  };
+  const saved = job => db.prepare('SELECT * FROM telegram_transcription_jobs WHERE id=?').get(job.id);
+  const bot = settings => setSettings(db, {
+    bot_token: '123456:test', enabled: true, allowed_user_ids: ['777'], group_transcription_enabled: true,
+    active_provider: 'deepseek', ...settings,
+  }, 'secret');
+  saveAiSettings(db, { deepseek_api_key: 'shared-test-value' }, 'secret');
+  return { db, requests, converted, feature, enqueue, saved, bot };
+}
+
+test('Telegram workers isolate provider snapshots, topics, credential rotation and fallback per bot', async (t) => {
+  const { db, requests, feature, enqueue, saved, bot } = telegramAudioHarness(t);
+  const deepseek = bot({ name: 'Shared', fallback_to_openai: true });
+  const grok = bot({ name: 'Grok', active_provider: 'grok' });
+  setVoiceSettings(db, {
+    active_provider: 'whisper', fallback_to_openai: true, fallback_model: 'speech-to-text',
+    openai_api_key: 'test-openai', grok_api_key: 'test-grok',
+  }, 'secret');
+  const first = await enqueue(deepseek.id, 1, 'voice', true);
+  const second = await enqueue(grok.id, 1, 'audio');
+  const third = await enqueue(deepseek.id, 2, 'document', true);
+  assert.equal(first.transcription_model, 'deepseek-asr');
+  assert.equal(second.transcription_model, 'speech-to-text');
+  assert.doesNotMatch(first.profile_json, /test-value|api_key|key_encrypted|bot_token/);
+  updateBot(db, deepseek.id, { active_provider: 'vosk', fallback_to_openai: false }, 'secret');
+  saveAiSettings(db, { deepseek_api_key: 'rotated-test-value' }, 'secret');
+  const calls = [];
+  t.mock.method(global, 'fetch', async (url, init) => {
+    const host = new URL(url).hostname;
+    calls.push(host);
+    if (host === 'api.deepseek.com' && init.headers.Authorization !== 'Bearer rotated-test-value') {
+      return new Response(null, { status: 401 });
+    }
+    return Response.json({ text: host, duration_ms: 6037, request_id: 'test' });
+  });
+  await feature.processJob(first);
+  await feature.processJob(second);
+  deleteDeepSeekKey(db);
+  await feature.processJob(third);
+  assert.deepEqual(calls, ['api.deepseek.com', 'api.x.ai', 'api.openai.com']);
+  assert.deepEqual([first, second, third].map(job => saved(job).transcription_provider), ['deepseek', 'grok', 'openai']);
+  assert.equal(saved(third).transcription_model, deepseek.openai_model);
+  assert.equal(saved(third).transcript_text, 'api.openai.com');
+  assert.equal(requests.filter(req => req.message_thread_id === 80 && req.chat_id === '-10').length, 2);
+});
+
+test('Telegram sends only a complete five-minute transcript to context and image bots, or retries the original in OpenAI', async (t) => {
+  if (!isFfmpegAvailable()) return t.skip('FFmpeg required to split audio');
+  const pcm = wav(300 * 8000, 8000);
+  const { db, requests, converted, feature, enqueue, saved, bot } = telegramAudioHarness(t, pcm);
+  const first = bot({
+    image_generation_enabled: true, generate_image_from_transcription: true, image_bot_id: 8,
+    context_bot_enabled: true, context_bot_id: 42,
+  });
+  setVoiceSettings(db, { openai_api_key: 'test-openai', fallback_to_openai: true }, 'secret');
+  let part = 0;
+  let fail = true;
+  let retriedBytes = 0;
+  t.mock.method(global, 'fetch', async (url, init) => {
+    if (url.startsWith('https://api.openai.com/')) {
+      retriedBytes = init.body.get('file').size;
+      return Response.json({ text: 'Full retry' });
+    }
+    part += 1;
+    if (fail && part === 2) return new Response('sensitive raw data', { status: 503 });
+    return Response.json({ text: 'Part' + part, duration_ms: 10000, request_id: 'test' });
+  });
+  const interrupted = await enqueue(first.id, 1, 'document');
+  await assert.rejects(feature.processJob(interrupted), { name: 'DeepSeekAsrError', code: 'busy' });
+  assert.equal(saved(interrupted).transcript_text, null);
+  assert.equal(retriedBytes, 0);
+  assert.deepEqual(converted, []);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_image_generation_jobs').get().n, 0);
+  assert.doesNotMatch(JSON.stringify(requests), /Part1|sensitive/);
+  part = 0;
+  fail = false;
+  const complete = await enqueue(first.id, 2, 'audio');
+  await feature.processJob(complete);
+  assert.ok(part >= 3);
+  const transcript = Array.from({ length: part }, (_, i) => 'Part' + (i + 1)).join(' ');
+  assert.deepEqual(converted, [transcript]);
+  assert.equal(saved(complete).transcript_text, 'Edited ' + transcript);
+  assert.equal(db.prepare('SELECT prompt_text FROM telegram_image_generation_jobs').get().prompt_text, 'Edited ' + transcript);
+  part = 0;
+  fail = true;
+  const fallback = await enqueue(bot({ fallback_to_openai: true }).id, 1, 'voice');
+  await feature.processJob(fallback);
+  assert.equal(retriedBytes, pcm.length);
+  assert.equal(saved(fallback).transcript_text, 'Full retry');
+  assert.equal(saved(fallback).transcription_provider, 'openai');
 });
 
 test('Telegram groups automatically queue only authorized audio when the option is enabled', async (t) => {
@@ -201,6 +380,75 @@ test('Telegram transcript recovery delivers every chunk in the original group to
   const output = requests.filter(request => request.method === 'editMessageText' || request.body.text.startsWith('Transcribed'));
   assert.equal(output.map(request => request.body.text).join(' '), transcript);
   assert.equal(db.prepare('SELECT status FROM telegram_transcription_jobs').get().status, 'completed');
+});
+
+test('Telegram restart skips acknowledged DeepSeek transcript chunks and never downloads the source again', async (t) => {
+  const db = createDb();
+  t.after(() => db.close());
+  const bot = setSettings(db, { bot_token: '123456:test', enabled: true, active_provider: 'deepseek' }, 'secret');
+  const transcript = 'A'.repeat(4000) + 'B'.repeat(4000) + 'End';
+  db.prepare(`INSERT INTO telegram_transcription_jobs(
+    telegram_bot_id, update_id, telegram_chat_id, telegram_user_id, telegram_message_id, telegram_message_thread_id,
+    file_id, status, status_message_id, transcript_text, transcription_provider, transcription_model, profile_json
+  ) VALUES(?, 1, '-100123', '777', 10, 45, 'voice', 'delivering', 77, ?, 'deepseek', 'deepseek-asr', ?)`)
+    .run(bot.id, transcript, JSON.stringify({ active_provider: 'deepseek' }));
+  const delivered = [];
+  let interrupted = false;
+  const restart = () => {
+    const feature = createTelegramTranscriptionFeature({
+      app: fakeApp(), db, secret: 'secret',
+      fetchImpl: async (url, init) => {
+        const body = JSON.parse(init.body);
+        assert.ok(url.endsWith('/editMessageText') || url.endsWith('/sendMessage'));
+        if (url.endsWith('/sendMessage')) assert.equal(body.message_thread_id, 45);
+        if (body.text === 'End' && !interrupted) {
+          interrupted = true;
+          return Response.json({ ok: false, error_code: 400, description: 'Simulated exit' }, { status: 400 });
+        }
+        delivered.push(body.text);
+        return Response.json({ ok: true, result: { message_id: 77 } });
+      },
+    });
+    feature.stop();
+    const job = db.prepare('SELECT * FROM telegram_transcription_jobs').get();
+    assert.equal(job.status, 'queued');
+    db.prepare("UPDATE telegram_transcription_jobs SET status='processing' WHERE id=?").run(job.id);
+    return feature.processJob(job);
+  };
+  await assert.rejects(restart(), /Simulated exit/);
+  const { profile_json } = db.prepare('SELECT profile_json FROM telegram_transcription_jobs').get();
+  assert.equal(JSON.parse(profile_json).delivered_parts, 2);
+  await restart();
+  assert.deepEqual(delivered, splitUnicodeText(transcript, 4000));
+  assert.equal(db.prepare('SELECT status FROM telegram_transcription_jobs').get().status, 'completed');
+});
+
+test('Telegram sends a safe localized error when the shared DeepSeek key is removed before processing', { timeout: 5000 }, async (t) => {
+  const db = createDb();
+  const bot = setSettings(db, { bot_token: '123456:test', enabled: false, active_provider: 'deepseek' }, 'secret');
+  db.prepare(`INSERT INTO telegram_transcription_jobs(
+    telegram_bot_id, update_id, telegram_chat_id, telegram_user_id, telegram_message_id, file_id, profile_json, language_code
+  ) VALUES(?, 1, '777', '777', 10, 'voice', ?, 'ru')`).run(bot.id, JSON.stringify({ active_provider: 'deepseek' }));
+  const replies = [];
+  const feature = createTelegramTranscriptionFeature({
+    app: fakeApp(), db, secret: 'secret',
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/getFile')) return Response.json({ ok: true, result: { file_path: 'audio.wav' } });
+      if (url.endsWith('/audio.wav')) return new Response(fs.readFileSync(TEST_AUDIO_PATH));
+      replies.push(JSON.parse(init.body).text);
+      return Response.json({ ok: true, result: { message_id: 88 } });
+    },
+  });
+  t.after(() => { feature.stop(); db.close(); });
+  const log = t.mock.method(console, 'warn', () => {});
+  feature.pumpWorker(bot.id);
+  while (log.mock.callCount() === 0) await sleep(5, undefined, { signal: t.signal });
+  assert.match(replies.at(-1), /ключа DeepSeek/);
+  const failed = db.prepare('SELECT status, error, transcript_text FROM telegram_transcription_jobs').get();
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.transcript_text, null);
+  assert.match(failed.error, /DeepSeek API key/);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /123456:test|audio.wav/);
 });
 
 test('Telegram group settings and topic columns migrate idempotently with private-only defaults', (t) => {

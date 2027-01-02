@@ -626,6 +626,7 @@ const messageCopyService = createMessageCopyService({
 videoNoteFeature = createVideoNoteFeature({
   app,
   db,
+  secret: JWT_SECRET,
   auth,
   adminOnly,
   msgLimiter,
